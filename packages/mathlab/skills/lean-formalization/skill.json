@@ -1,0 +1,22 @@
+{
+  "name": "Lean Formalization",
+  "slug": "lean-formalization",
+  "version": "1.0.0",
+  "applicableDomains": [
+    "lean",
+    "formal",
+    "mathlib",
+    "theorem prover"
+  ],
+  "inputRequirements": [
+    "frozen research statement"
+  ],
+  "toolRequirements": [
+    "lean.verify"
+  ],
+  "outputSchema": "role schema of the calling node (CandidateOutput / ReviewOutput / \u2026)",
+  "permissions": [],
+  "evaluationCases": [
+    "evals/lean-formalization.json"
+  ]
+}

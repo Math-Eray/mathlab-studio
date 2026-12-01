@@ -1,0 +1,20 @@
+{
+  "name": "Adversarial Review",
+  "slug": "adversarial-review",
+  "version": "1.0.0",
+  "applicableDomains": [
+    "review",
+    "referee",
+    "error",
+    "gap"
+  ],
+  "inputRequirements": [
+    "frozen research statement"
+  ],
+  "toolRequirements": [],
+  "outputSchema": "role schema of the calling node (CandidateOutput / ReviewOutput / \u2026)",
+  "permissions": [],
+  "evaluationCases": [
+    "evals/adversarial-review.json"
+  ]
+}

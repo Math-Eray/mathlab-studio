@@ -1,0 +1,19 @@
+{
+  "name": "Proof by Contradiction",
+  "slug": "proof-by-contradiction",
+  "version": "1.0.0",
+  "applicableDomains": [
+    "contradiction",
+    "contrapositive",
+    "indirect"
+  ],
+  "inputRequirements": [
+    "frozen research statement"
+  ],
+  "toolRequirements": [],
+  "outputSchema": "role schema of the calling node (CandidateOutput / ReviewOutput / \u2026)",
+  "permissions": [],
+  "evaluationCases": [
+    "evals/proof-by-contradiction.json"
+  ]
+}

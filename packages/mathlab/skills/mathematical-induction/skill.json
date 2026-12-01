@@ -1,0 +1,19 @@
+{
+  "name": "Mathematical Induction",
+  "slug": "mathematical-induction",
+  "version": "1.0.0",
+  "applicableDomains": [
+    "induction",
+    "recursive",
+    "recurrence"
+  ],
+  "inputRequirements": [
+    "frozen research statement"
+  ],
+  "toolRequirements": [],
+  "outputSchema": "role schema of the calling node (CandidateOutput / ReviewOutput / \u2026)",
+  "permissions": [],
+  "evaluationCases": [
+    "evals/mathematical-induction.json"
+  ]
+}

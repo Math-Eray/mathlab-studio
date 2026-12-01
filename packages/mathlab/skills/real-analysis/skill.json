@@ -1,0 +1,22 @@
+{
+  "name": "Real Analysis",
+  "slug": "real-analysis",
+  "version": "1.0.0",
+  "applicableDomains": [
+    "analysis",
+    "limit",
+    "continuity",
+    "series",
+    "integral",
+    "sequence"
+  ],
+  "inputRequirements": [
+    "frozen research statement"
+  ],
+  "toolRequirements": [],
+  "outputSchema": "role schema of the calling node (CandidateOutput / ReviewOutput / \u2026)",
+  "permissions": [],
+  "evaluationCases": [
+    "evals/real-analysis.json"
+  ]
+}

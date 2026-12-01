@@ -1,0 +1,23 @@
+{
+  "name": "Number Theory",
+  "slug": "number-theory",
+  "version": "1.0.0",
+  "applicableDomains": [
+    "number theory",
+    "divisibility",
+    "primes",
+    "congruences",
+    "diophantine"
+  ],
+  "inputRequirements": [
+    "frozen research statement"
+  ],
+  "toolRequirements": [
+    "sympy.run"
+  ],
+  "outputSchema": "role schema of the calling node (CandidateOutput / ReviewOutput / \u2026)",
+  "permissions": [],
+  "evaluationCases": [
+    "evals/number-theory.json"
+  ]
+}

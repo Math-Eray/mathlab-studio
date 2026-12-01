@@ -1,0 +1,20 @@
+{
+  "name": "LaTeX Paper Writing",
+  "slug": "latex-paper-writing",
+  "version": "1.0.0",
+  "applicableDomains": [
+    "latex",
+    "paper",
+    "manuscript",
+    "writing"
+  ],
+  "inputRequirements": [
+    "frozen research statement"
+  ],
+  "toolRequirements": [],
+  "outputSchema": "role schema of the calling node (CandidateOutput / ReviewOutput / \u2026)",
+  "permissions": [],
+  "evaluationCases": [
+    "evals/latex-paper-writing.json"
+  ]
+}

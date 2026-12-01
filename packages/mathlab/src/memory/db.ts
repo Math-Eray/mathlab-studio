@@ -83,6 +83,8 @@ CREATE TABLE IF NOT EXISTS artifacts (
 CREATE TABLE IF NOT EXISTS usage (
   id TEXT PRIMARY KEY, research_id TEXT, provider TEXT NOT NULL, model TEXT, slot TEXT, tokens INTEGER NOT NULL DEFAULT 0,
   cost_usd REAL NOT NULL DEFAULT 0, limit_status TEXT, billing TEXT NOT NULL, ts TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS counters (research_id TEXT NOT NULL, key TEXT NOT NULL, value REAL NOT NULL DEFAULT 0, PRIMARY KEY (research_id, key));
+CREATE TABLE IF NOT EXISTS leases (research_id TEXT PRIMARY KEY, pid INTEGER NOT NULL, heartbeat_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS handoffs (
   id TEXT PRIMARY KEY, research_id TEXT NOT NULL, node TEXT NOT NULL, slot TEXT NOT NULL, provider TEXT NOT NULL,
   request_path TEXT NOT NULL, prompt TEXT NOT NULL, schema_json TEXT, status TEXT NOT NULL, response_json TEXT,
@@ -151,6 +153,34 @@ export class MemoryStore {
     return id;
   }
 
+  // ─── Atomic counters (never clobbered by a stale working-memory snapshot) ──────
+  incr(researchId: string, key: string, delta: number): number {
+    this.run('INSERT INTO counters (research_id, key, value) VALUES (?,?,?) ON CONFLICT(research_id, key) DO UPDATE SET value = value + excluded.value', researchId, key, delta);
+    return Number(this.get<{ v: number }>('SELECT value AS v FROM counters WHERE research_id = ? AND key = ?', researchId, key)!.v);
+  }
+  maxCounter(researchId: string, key: string, value: number): void {
+    this.run('INSERT INTO counters (research_id, key, value) VALUES (?,?,?) ON CONFLICT(research_id, key) DO UPDATE SET value = max(value, excluded.value)', researchId, key, value);
+  }
+  counters(researchId: string): Record<string, number> {
+    return Object.fromEntries(this.all<{ key: string; value: number }>('SELECT key, value FROM counters WHERE research_id = ?', researchId).map((r) => [r.key, Number(r.value)]));
+  }
+
+  // ─── Cross-process run lease ───────────────────────────────────────────────────
+  acquireLease(researchId: string, pid: number, staleMs = 30_000): boolean {
+    return this.tx(() => {
+      const l = this.get<{ pid: number; heartbeat_at: number }>('SELECT pid, heartbeat_at FROM leases WHERE research_id = ?', researchId);
+      if (l && l.pid !== pid && Date.now() - Number(l.heartbeat_at) < staleMs && pidAlive(Number(l.pid))) return false;
+      this.run('INSERT INTO leases (research_id, pid, heartbeat_at) VALUES (?,?,?) ON CONFLICT(research_id) DO UPDATE SET pid = excluded.pid, heartbeat_at = excluded.heartbeat_at', researchId, pid, Date.now());
+      return true;
+    });
+  }
+  heartbeat(researchId: string, pid: number): void { this.run('UPDATE leases SET heartbeat_at = ? WHERE research_id = ? AND pid = ?', Date.now(), researchId, pid); }
+  releaseLease(researchId: string, pid: number): void { this.run('DELETE FROM leases WHERE research_id = ? AND pid = ?', researchId, pid); }
+  leaseHolder(researchId: string, staleMs = 30_000): number | null {
+    const l = this.get<{ pid: number; heartbeat_at: number }>('SELECT pid, heartbeat_at FROM leases WHERE research_id = ?', researchId);
+    return l && Date.now() - Number(l.heartbeat_at) < staleMs && pidAlive(Number(l.pid)) ? Number(l.pid) : null;
+  }
+
   // ─── Semantic knowledge (status-tracked) ───────────────────────────────────────
   addKnowledge(k: { scope: 'project' | 'global'; researchId?: string; kind: string; title: string; content: string; status: string; source: string; provenance: unknown; supersedes?: string }): string {
     const id = newId('kn');
@@ -205,6 +235,8 @@ export function failureSignature(text: string): string {
   const words = [...new Set(text.toLowerCase().replace(/[^a-z0-9α-ω\s]/g, ' ').split(/\s+/).filter((w) => w.length > 2 && !stop.has(w)))].sort();
   return words.slice(0, 24).join(' ');
 }
+
+function pidAlive(pid: number): boolean { try { process.kill(pid, 0); return true; } catch (e) { return (e as NodeJS.ErrnoException).code === 'EPERM'; } }
 
 function toSql(v: unknown): unknown {
   if (v === undefined) return null;

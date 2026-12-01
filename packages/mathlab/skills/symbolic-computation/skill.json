@@ -1,0 +1,23 @@
+{
+  "name": "Symbolic Computation",
+  "slug": "symbolic-computation",
+  "version": "1.0.0",
+  "applicableDomains": [
+    "sympy",
+    "symbolic",
+    "identity",
+    "simplify",
+    "algebra"
+  ],
+  "inputRequirements": [
+    "frozen research statement"
+  ],
+  "toolRequirements": [
+    "sympy.run"
+  ],
+  "outputSchema": "role schema of the calling node (CandidateOutput / ReviewOutput / \u2026)",
+  "permissions": [],
+  "evaluationCases": [
+    "evals/symbolic-computation.json"
+  ]
+}

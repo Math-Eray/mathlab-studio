@@ -1,0 +1,22 @@
+{
+  "name": "Counterexample Search",
+  "slug": "counterexample-search",
+  "version": "1.0.0",
+  "applicableDomains": [
+    "counterexample",
+    "false",
+    "disprove",
+    "search"
+  ],
+  "inputRequirements": [
+    "frozen research statement"
+  ],
+  "toolRequirements": [
+    "sympy.run"
+  ],
+  "outputSchema": "role schema of the calling node (CandidateOutput / ReviewOutput / \u2026)",
+  "permissions": [],
+  "evaluationCases": [
+    "evals/counterexample-search.json"
+  ]
+}

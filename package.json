@@ -12,7 +12,8 @@
     "packages/api-client",
     "packages/cezar",
     "packages/web",
-    "packages/mathlab"
+    "packages/mathlab",
+    "packages/mathlab-web"
   ],
   "scripts": {
     "build": "npm run build:server && npm run build:web && npm run check:pack",
@@ -44,7 +45,8 @@
     "typecheck:contract": "npm run typecheck -w @open-mercato/cezar-contract",
     "typecheck:release": "tsc -p scripts/tsconfig.release.json",
     "test:mathlab": "npm test -w @mathlab/engine",
-    "mathlab": "npm run cli -w @mathlab/engine --"
+    "mathlab": "npm run cli -w @mathlab/engine --",
+    "build:mathlab-web": "npm run build -w @mathlab/web"
   },
   "devDependencies": {
     "@ai-sdk/openai": "^4.0.91",

@@ -1,0 +1,21 @@
+{
+  "name": "Probability Theory",
+  "slug": "probability",
+  "version": "1.0.0",
+  "applicableDomains": [
+    "probability",
+    "random variable",
+    "expectation",
+    "distribution",
+    "martingale"
+  ],
+  "inputRequirements": [
+    "frozen research statement"
+  ],
+  "toolRequirements": [],
+  "outputSchema": "role schema of the calling node (CandidateOutput / ReviewOutput / \u2026)",
+  "permissions": [],
+  "evaluationCases": [
+    "evals/probability.json"
+  ]
+}

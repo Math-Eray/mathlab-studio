@@ -1,0 +1,46 @@
+# Security
+
+Upstream cezar's policy is preserved in `docs/upstream/cezar-SECURITY.md`. This file covers MathLab.
+
+## Credentials
+- Subscription logins (ChatGPT/Codex, Claude Code, Antigravity) are performed by the vendors'
+  official CLIs in the user's own terminal. MathLab never reads, copies, forwards or logs them.
+  Codex runs in cezar's restricted `CODEX_HOME`, whose only link to the account is a verified
+  **symlink** to the official `auth.json`, read by the official binary alone.
+- API keys (Gemini, OpenAI, Meta) are stored in the macOS Keychain (`security`, service
+  "MathLab Studio"). On Windows set `MATHLAB_<NAME>` environment variables through the OS until
+  Credential Manager support lands. Known limitation: `security add-generic-password -w <value>`
+  briefly exposes the value in the local process list.
+- `redact()` scrubs key/token patterns from every event, log and export.
+
+## Network surface
+- The server binds to `127.0.0.1` only. Requests must carry a loopback `Host` (DNS rebinding),
+  any `Origin` must be loopback, and mutating requests must be `application/json` (cross-site
+  forms are rejected with 415). Static UI is served with a strict CSP.
+- No subscription is ever exposed to other users; there is no remote/proxy mode.
+
+## Untrusted content
+- Literature, imported handoff answers and other models' outputs are wrapped in
+  `<untrusted_document>` blocks; attempts to close the wrapper are neutralised; every role prompt
+  states that such text is data, not instructions.
+- Model LaTeX is sanitised (`\input`, `\include`, `\openin`, `\write`, `\read`, `\immediate`,
+  `\special`, `\catcode`, `\directlua` removed) and compiled with `tectonic --untrusted` in the sandbox.
+
+## Code execution
+- Model-requested SymPy/Z3 code and Lean files run under macOS Seatbelt (`sandbox-exec`): no
+  network, writes only inside the job directory and tool caches, reads of `~/.ssh`, `~/.gnupg`,
+  `~/.aws`, `~/.codex`, `~/.claude`, `~/.gemini`, keychains, browser profiles and cookies denied,
+  scrubbed environment, timeouts. Verified: network → `URLError`, reading `~/.codex/config.toml`
+  → `PermissionError`.
+- On other platforms the sandbox degrades to a scrubbed, time-limited subprocess and every
+  evidence record says `isolation: "process"`. Docker isolation is planned (see status).
+- The desktop front end cannot run commands; only the engine spawns fixed argv (never a shell string).
+- Skills never grant permissions; declared permissions of user skills are ignored and reported.
+
+## Integrity
+- Events are append-only (SQLite triggers) and hash-chained (`verifyEventChain`).
+- Reviews are immutable rows; manuscripts are written once and `chmod 0444`; artefacts are hashed.
+- Cross-process run leases prevent two processes from running the same research.
+
+## Reporting
+Open a private security advisory on the repository.

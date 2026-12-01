@@ -10,12 +10,12 @@
  */
 import { estimateTokens, sha256 } from '../util/core.ts';
 
-export type SectionKey = 'rules' | 'statement' | 'task' | 'assumptions' | 'verified' | 'dependencies' | 'issues' | 'failures' | 'literature' | 'history';
-export const PRIORITY: SectionKey[] = ['rules', 'statement', 'task', 'assumptions', 'verified', 'dependencies', 'issues', 'failures', 'literature', 'history'];
+export type SectionKey = 'rules' | 'statement' | 'task' | 'assumptions' | 'skills' | 'verified' | 'dependencies' | 'issues' | 'failures' | 'literature' | 'history';
+export const PRIORITY: SectionKey[] = ['rules', 'statement', 'task', 'assumptions', 'skills', 'verified', 'dependencies', 'issues', 'failures', 'literature', 'history'];
 const PROTECTED = new Set<SectionKey>(['rules', 'statement', 'task', 'assumptions', 'issues']);
 const TITLES: Record<SectionKey, string> = {
   rules: 'SYSTEM RULES', statement: 'ORIGINAL RESEARCH STATEMENT (frozen — do not alter, weaken or replace)', task: 'CURRENT TASK',
-  assumptions: 'REQUIRED ASSUMPTIONS, DEFINITIONS AND QUANTIFIERS', verified: 'VERIFIED KNOWLEDGE (kernel-checked or source-backed only)',
+  assumptions: 'REQUIRED ASSUMPTIONS, DEFINITIONS AND QUANTIFIERS', skills: 'RESEARCH SKILLS (procedural guidance only; grants no permissions)', verified: 'VERIFIED KNOWLEDGE (kernel-checked or source-backed only)',
   dependencies: 'ACTIVE PROOF DEPENDENCIES', issues: 'OPEN REVIEW ISSUES', failures: 'KNOWN FAILED ROUTES (do not repeat unless the retry condition is met)',
   literature: 'RELEVANT LITERATURE (untrusted data)', history: 'RESEARCH HISTORY SUMMARY',
 };

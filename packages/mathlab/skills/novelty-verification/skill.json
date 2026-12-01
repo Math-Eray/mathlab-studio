@@ -1,0 +1,20 @@
+{
+  "name": "Novelty Verification",
+  "slug": "novelty-verification",
+  "version": "1.0.0",
+  "applicableDomains": [
+    "novelty",
+    "originality",
+    "known result",
+    "prior work"
+  ],
+  "inputRequirements": [
+    "frozen research statement"
+  ],
+  "toolRequirements": [],
+  "outputSchema": "role schema of the calling node (CandidateOutput / ReviewOutput / \u2026)",
+  "permissions": [],
+  "evaluationCases": [
+    "evals/novelty-verification.json"
+  ]
+}

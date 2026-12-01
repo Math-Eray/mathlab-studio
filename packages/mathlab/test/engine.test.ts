@@ -178,7 +178,7 @@ describe('research workflow (mock providers, real tools)', () => {
     let audits = 0;
     const router: Router = (node, slot, call, prompt) => {
       if (node === 'NOVELTY_AUDIT') return ++audits === 1 ? novelty : { ...novelty };
-      if (node === 'MANUSCRIPT_GENERATION' && /Reframe the paper as: EDUCATIONAL_RESULT/.test(prompt)) return { ...manuscript, latexBody: 'This is an educational result (originality claim withdrawn). \\begin{theorem}x\\end{theorem}' };
+      if (node === 'MANUSCRIPT_GENERATION' && /Reframe the paper as: EDUCATIONAL_RESULT/.test(prompt)) return { ...manuscript, latexBody: `This is an educational result (originality claim withdrawn). ${manuscript.latexBody}` };
       return defaultRouter(node, slot, call, prompt);
     };
     const { engine, slots, store } = setup(router);

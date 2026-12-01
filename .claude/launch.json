@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "mathlab",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["--no-warnings", "--import", "tsx", "packages/mathlab/src/cli.ts", "serve", "--port", "4747"],
+      "port": 4747
+    }
+  ]
+}

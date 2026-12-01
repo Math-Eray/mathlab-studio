@@ -1,0 +1,177 @@
+/**
+ * Local research API (spec §24 "mathlab-research-v1"). Loopback only.
+ * Guards: Host must be loopback (DNS-rebinding), Origin (when present) must be the same loopback
+ * origin, and mutating requests must be JSON (forces a CORS preflight that we never answer for
+ * foreign origins). It never proxies a subscription to other users and never listens on 0.0.0.0.
+ */
+import { Hono, type Context } from 'hono';
+import { streamSSE } from 'hono/streaming';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { join, normalize, relative, extname } from 'node:path';
+import { z } from 'zod';
+import type { ResearchEngine } from '../engine/orchestrator.ts';
+import { WORKFLOW_NODES } from '../engine/states.ts';
+import { ProofGraph } from '../memory/proof-graph.ts';
+import { loadSettings, saveSettings, type MathlabSettings } from '../providers/registry.ts';
+import { writeSecret, hasSecret } from '../util/system.ts';
+import { describeTools } from '../tools/registry.ts';
+import { exportPackage } from '../export/package.ts';
+import { RESEARCH_STATES } from '../types.ts';
+import { listSkills } from '../skills.ts';
+
+const LOOPBACK = /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/;
+const CreateBody = z.object({
+  title: z.string().min(1).max(300), statement: z.string().min(1).max(200_000),
+  inputKind: z.string().optional(), mode: z.enum(['strict-formal', 'exploratory']).optional(),
+  runMode: z.enum(['subscription', 'hybrid', 'api']).optional(), budget: z.record(z.string(), z.unknown()).optional(),
+  slots: z.array(z.record(z.string(), z.unknown())).optional(), autoStart: z.boolean().optional(),
+});
+
+export function createApp(engine: ResearchEngine, opts: { staticDir?: string } = {}): Hono {
+  const app = new Hono();
+  const healthCache = new Map<string, { at: number; value: unknown }>();
+
+  app.use('*', async (c, next) => {
+    const host = c.req.header('host') ?? '';
+    if (!LOOPBACK.test(host)) return c.json({ error: 'forbidden host' }, 403);
+    const origin = c.req.header('origin');
+    if (origin && !/^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/.test(origin)) return c.json({ error: 'forbidden origin' }, 403);
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(c.req.method) && !(c.req.header('content-type') ?? '').includes('application/json')) return c.json({ error: 'JSON required' }, 415);
+    await next();
+  });
+
+  const api = new Hono();
+  const err = (c: Context, e: unknown, code = 400) => c.json({ error: (e as Error).message }, code as 400);
+
+  api.get('/health', (c) => c.json({ ok: true, service: 'mathlab-research-v1', states: RESEARCH_STATES }));
+  api.get('/workflow', (c) => c.json(WORKFLOW_NODES));
+  api.get('/tools', (c) => c.json(describeTools()));
+  api.get('/skills', (c) => c.json(listSkills().map((s) => ({ slug: s.slug, name: s.name, domains: s.domains, source: s.source, toolRequirements: s.toolRequirements, ignoredPermissions: s.ignoredPermissions }))));
+
+  // ─── Providers & settings ───────────────────────────────────────────────────
+  api.get('/providers', async (c) => {
+    const fresh = c.req.query('fresh') === '1';
+    const out = await Promise.all(engine.registry.list().map(async (p) => {
+      const hit = healthCache.get(p.id);
+      if (hit && !fresh && Date.now() - hit.at < 120_000) return hit.value;
+      const [health, caps] = await Promise.all([p.health_check().catch((e) => ({ ok: false, detail: (e as Error).message })), p.discover_capabilities().catch(() => null)]);
+      const value = { id: p.id, health, capabilities: caps };
+      if (!caps?.is_mock) healthCache.set(p.id, { at: Date.now(), value });
+      return value;
+    }));
+    return c.json(out.filter((p: any) => !p.capabilities?.is_mock || process.env.MATHLAB_TEST === '1'));
+  });
+  api.post('/providers/:id/auth', async (c) => c.json(await engine.registry.get(c.req.param('id')).authenticate()));
+  api.get('/settings', async (c) => c.json({ ...loadSettings(), secrets: { gemini_api_key: await hasSecret('gemini_api_key'), openai_api_key: await hasSecret('openai_api_key'), meta_api_key: await hasSecret('meta_api_key') } }));
+  api.put('/settings', async (c) => {
+    const body = (await c.req.json()) as Partial<MathlabSettings>;
+    const s = { ...loadSettings(), ...body };
+    if (body.antigravityPolicyAcknowledgedAt === undefined) delete (s as Partial<MathlabSettings>).antigravityPolicyAcknowledgedAt;
+    saveSettings(s); engine.registry.updateSettings(s);
+    return c.json(s);
+  });
+  api.post('/secrets/:name', async (c) => {
+    const name = c.req.param('name');
+    if (!['gemini_api_key', 'openai_api_key', 'meta_api_key'].includes(name)) return c.json({ error: 'unknown secret' }, 400);
+    const { value } = (await c.req.json()) as { value: string };
+    try { await writeSecret(name, value); healthCache.clear(); return c.json({ stored: true }); } catch (e) { return err(c, e); }
+  });
+
+  // ─── Research lifecycle ─────────────────────────────────────────────────────
+  api.get('/research', (c) => c.json(engine.store.all('SELECT id, title, state, round, status_note, created_at, updated_at, config_json FROM research ORDER BY updated_at DESC').map((r: any) => ({ ...r, mode: JSON.parse(r.config_json).mode, config_json: undefined, running: engine.isRunning(r.id) }))));
+  api.post('/research', async (c) => {
+    const parsed = CreateBody.safeParse(await c.req.json());
+    if (!parsed.success) return c.json({ error: parsed.error.issues }, 400);
+    const b = parsed.data; const settings = loadSettings();
+    try {
+      const id = engine.create({ title: b.title, statement: b.statement, inputKind: (b.inputKind as never) ?? 'natural' }, { mode: b.mode ?? 'exploratory', runMode: b.runMode ?? settings.runMode, slots: (b.slots as never) ?? settings.defaultSlots, budget: (b.budget as never) ?? {} });
+      if (b.autoStart) void engine.run(id).catch(() => undefined);
+      return c.json({ id }, 201);
+    } catch (e) { return err(c, e); }
+  });
+  api.get('/research/:id', (c) => {
+    const id = c.req.param('id');
+    try {
+      const r = engine.research(id);
+      const count = (sql: string) => (engine.store.get<{ n: number }>(sql, id)?.n ?? 0);
+      return c.json({
+        ...r, config: engine.config(id), working: engine.working(id), running: engine.isRunning(id),
+        counts: { candidates: count('SELECT count(*) AS n FROM candidates WHERE research_id = ?'), reviews: count('SELECT count(*) AS n FROM reviews WHERE research_id = ?'), openIssues: count("SELECT count(*) AS n FROM issues WHERE research_id = ? AND status = 'OPEN'"), failures: count('SELECT count(*) AS n FROM failures WHERE research_id = ?'), literature: count('SELECT count(*) AS n FROM literature WHERE research_id = ?'), events: count('SELECT count(*) AS n FROM events WHERE research_id = ?') },
+        usage: engine.store.all('SELECT provider, model, slot, billing, count(*) AS calls, sum(tokens) AS tokens, sum(cost_usd) AS cost FROM usage WHERE research_id = ? GROUP BY provider, model, slot, billing', id),
+      });
+    } catch (e) { return err(c, e, 404); }
+  });
+  const fire = (id: string, fn: () => Promise<unknown>) => { void fn().catch((e) => engine.event(id, 'run.error', { error: (e as Error).message })); };
+  api.post('/research/:id/run', (c) => { const id = c.req.param('id'); if (engine.isRunning(id)) return c.json({ error: 'already running' }, 409); fire(id, () => engine.run(id)); return c.json({ started: true }); });
+  api.post('/research/:id/resume', (c) => { const id = c.req.param('id'); if (engine.isRunning(id)) return c.json({ error: 'already running' }, 409); fire(id, () => engine.resume(id)); return c.json({ resumed: true }); });
+  api.post('/research/:id/pause', (c) => { engine.pause(c.req.param('id')); return c.json({ paused: true }); });
+  api.post('/research/:id/cancel', async (c) => { await engine.cancel(c.req.param('id')); return c.json({ cancelled: true }); });
+  api.post('/research/:id/actions', async (c) => { try { await engine.humanAction(c.req.param('id'), await c.req.json()); return c.json({ ok: true }); } catch (e) { return err(c, e); } });
+  api.post('/research/:id/export', async (c) => { const id = c.req.param('id'); const r = engine.research(id); try { const out = await exportPackage(engine, id, { partial: r.state !== 'COMPLETED' && r.state !== 'READY_FOR_EXPORT', reason: 'manual export' }); return c.json(out); } catch (e) { return err(c, e); } });
+
+  // ─── Events (JSON + SSE) ────────────────────────────────────────────────────
+  api.get('/research/:id/events', (c) => c.json(engine.store.events(c.req.param('id'), Number(c.req.query('after') ?? 0), Number(c.req.query('limit') ?? 500)).map((e: any) => ({ ...e, payload: JSON.parse(e.payload_json), payload_json: undefined }))));
+  api.get('/research/:id/events/stream', (c) => {
+    const id = c.req.param('id');
+    return streamSSE(c, async (stream) => {
+      let after = Number(c.req.query('after') ?? 0);
+      for (const e of engine.store.events(id, after, 2000) as any[]) { after = e.seq; await stream.writeSSE({ event: 'event', id: String(e.seq), data: JSON.stringify({ ...e, payload: JSON.parse(e.payload_json), payload_json: undefined }) }); }
+      const onEvent = (e: any) => { if (e.researchId === id) void stream.writeSSE({ event: 'event', id: String(e.seq), data: JSON.stringify({ seq: e.seq, type: e.type, node: e.node, ts: e.ts, payload: e.payload }) }); };
+      const onAgent = (e: any) => { if (e.researchId === id) void stream.writeSSE({ event: 'agent', data: JSON.stringify(e) }); };
+      engine.on('event', onEvent); engine.on('agent', onAgent);
+      const ping = setInterval(() => void stream.writeSSE({ event: 'ping', data: '{}' }), 15_000);
+      await new Promise<void>((resolve) => stream.onAbort(() => resolve()));
+      clearInterval(ping); engine.off('event', onEvent); engine.off('agent', onAgent);
+    });
+  });
+
+  // ─── Research data views ────────────────────────────────────────────────────
+  api.get('/research/:id/graph', (c) => { const g = new ProofGraph(engine.store, c.req.param('id')); return c.json({ nodes: g.nodes().map((n) => ({ ...n, payload: JSON.parse(n.payload_json), payload_json: undefined })), edges: g.edges() }); });
+  api.get('/research/:id/candidates', (c) => c.json(engine.store.all<any>('SELECT * FROM candidates WHERE research_id = ? ORDER BY created_at', c.req.param('id')).map((r) => ({ ...r, json: JSON.parse(r.json) }))));
+  api.get('/research/:id/reviews', (c) => c.json(engine.store.all<any>('SELECT * FROM reviews WHERE research_id = ? ORDER BY created_at', c.req.param('id')).map((r) => ({ ...r, json: JSON.parse(r.json) }))));
+  api.get('/research/:id/issues', (c) => c.json(engine.store.all('SELECT * FROM issues WHERE research_id = ? ORDER BY created_at DESC', c.req.param('id'))));
+  api.get('/research/:id/literature', (c) => c.json(engine.store.all<any>('SELECT * FROM literature WHERE research_id = ? OR research_id IS NULL ORDER BY created_at DESC', c.req.param('id')).map((r) => ({ ...r, json: JSON.parse(r.json) }))));
+  api.get('/research/:id/node-runs', (c) => c.json(engine.store.all('SELECT id, node, status, attempt, slot, provider, model, effort, session_id, error_class, error, tokens, cost_usd, started_at, finished_at, duration_ms FROM node_runs WHERE research_id = ? ORDER BY started_at', c.req.param('id'))));
+  api.get('/research/:id/memory', (c) => {
+    const id = c.req.param('id'); const layer = c.req.query('layer') ?? 'semantic';
+    const q: Record<string, [string, unknown[]]> = {
+      working: ['SELECT research_id, json, updated_at FROM working_memory WHERE research_id = ?', [id]],
+      episodic: ['SELECT seq, ts, type, node, hash FROM events WHERE research_id = ? ORDER BY seq DESC LIMIT 500', [id]],
+      semantic: ["SELECT * FROM knowledge WHERE research_id = ? OR scope = 'global' ORDER BY created_at DESC", [id]],
+      failure: ['SELECT * FROM failures WHERE research_id = ? ORDER BY created_at DESC', [id]],
+      proof: ['SELECT * FROM proof_nodes WHERE research_id = ? ORDER BY created_at', [id]],
+      literature: ['SELECT id, title, doi, arxiv_id, source, verification, access_status, created_at FROM literature WHERE research_id = ? OR research_id IS NULL', [id]],
+      procedural: ['SELECT * FROM procedures ORDER BY created_at DESC', []],
+      checkpoints: ['SELECT id, state, round, created_at FROM checkpoints WHERE research_id = ? ORDER BY created_at DESC LIMIT 200', [id]],
+    };
+    const sel = q[layer]; if (!sel) return c.json({ error: 'unknown layer' }, 400);
+    return c.json(engine.store.all(sel[0], ...sel[1]));
+  });
+  api.get('/memory/search', (c) => { const q = c.req.query('q') ?? ''; const rid = c.req.query('research'); return c.json({ knowledge: engine.retriever.knowledge(q, { researchId: rid, statuses: ['VERIFIED', 'SOURCE_BACKED', 'MODEL_CLAIMED', 'HYPOTHESIS', 'REFUTED', 'UNKNOWN'] }), failures: rid ? engine.retriever.similarFailures(rid, q) : [], literature: engine.retriever.literature(q, rid ?? null) }); });
+  api.get('/research/:id/artifacts', (c) => {
+    const ws = engine.research(c.req.param('id')).workspace;
+    const walk = (d: string): Array<{ path: string; size: number; mtime: string }> => readdirSync(d, { withFileTypes: true }).flatMap((e) => e.isDirectory() ? walk(join(d, e.name)) : [{ path: relative(ws, join(d, e.name)), size: statSync(join(d, e.name)).size, mtime: statSync(join(d, e.name)).mtime.toISOString() }]);
+    return c.json(walk(ws));
+  });
+  api.get('/research/:id/file', (c) => {
+    const ws = engine.research(c.req.param('id')).workspace;
+    const p = normalize(join(ws, c.req.query('path') ?? ''));
+    if (!p.startsWith(ws + '/') || !existsSync(p) || statSync(p).isDirectory()) return c.json({ error: 'not found' }, 404);
+    const type = ({ '.pdf': 'application/pdf', '.json': 'application/json', '.md': 'text/markdown; charset=utf-8', '.tex': 'text/plain; charset=utf-8', '.lean': 'text/plain; charset=utf-8', '.bib': 'text/plain; charset=utf-8', '.log': 'text/plain; charset=utf-8' } as Record<string, string>)[extname(p)] ?? 'text/plain; charset=utf-8';
+    return new Response(readFileSync(p), { headers: { 'content-type': type, 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'" } });
+  });
+
+  app.route('/api/v1', api);
+
+  if (opts.staticDir && existsSync(opts.staticDir)) {
+    const dir = opts.staticDir;
+    app.get('*', (c) => {
+      const rel = normalize(c.req.path).replace(/^\/+/, '');
+      let p = join(dir, rel);
+      if (!p.startsWith(dir) || !existsSync(p) || statSync(p).isDirectory()) p = join(dir, 'index.html');
+      const type = ({ '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.png': 'image/png', '.json': 'application/json' } as Record<string, string>)[extname(p)] ?? 'application/octet-stream';
+      return new Response(readFileSync(p), { headers: { 'content-type': type, 'cache-control': p.endsWith('index.html') ? 'no-cache' : 'public, max-age=31536000, immutable', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; frame-src 'self'; object-src 'none'; base-uri 'none'" } });
+    });
+  }
+  return app;
+}

@@ -23,8 +23,9 @@ import { canTransition } from './states.ts';
 import { runPython } from '../tools/python.ts';
 import { verifyLean, THEOREM_NAME } from '../tools/lean.ts';
 import { searchAll } from '../literature/clients.ts';
+import { matchSkills } from '../skills.ts';
 import { verifyCitations } from '../literature/citations.ts';
-import { writeManuscript, exportPackage } from '../export/package.ts';
+import { writeManuscript, exportPackage, manuscriptProblems } from '../export/package.ts';
 import {
   AlignmentOutput, CandidateOutput, FormalizationOutput, LiteratureRecord, ManuscriptOutput, NoveltyOutput, PlanOutput, ProblemInput, ResearchConfig, ReviewOutput,
   TERMINAL_STATES, type AgentSlot, type ResearchState,
@@ -37,7 +38,7 @@ export interface Working {
   candidatesThisRound: string[]; selectedCandidate?: string;
   repairAttempts: number; formalAttempts: number; stagnation: number; lastLeanErrors: string[];
   formal?: { statement: string; hash: string; aligned: boolean; usesMathlib: boolean; verified?: boolean; report?: unknown };
-  manuscript?: { version: number; hash: string; dir: string; citationProblems: number };
+  manuscript?: { version: number; hash: string; dir: string; citationProblems: number; pdf?: boolean };
   novelty?: { classes: string[]; reclassification: string };
   skippedSlots: Record<string, string>;
   literatureWaived?: boolean;
@@ -103,21 +104,29 @@ export class ResearchEngine extends EventEmitter {
     return r;
   }
   config(id: string): ResearchConfig { return ResearchConfig.parse(JSON.parse(this.research(id).config_json)); }
-  working(id: string): Working { return this.store.loadWorking<Working>(id)!; }
-  isRunning(id: string): boolean { return this.running.has(id); }
+  /** Working memory with the atomic counters overlaid (counters are authoritative). */
+  working(id: string): Working {
+    const w = this.store.loadWorking<Working>(id)!;
+    const c = this.store.counters(id);
+    return { ...w, modelCalls: c.modelCalls ?? 0, toolExecutions: c.toolExecutions ?? 0, costUsd: c.costUsd ?? 0, contextTokensMax: c.contextTokensMax ?? 0 };
+  }
+  isRunning(id: string): boolean { return this.running.has(id) || this.store.leaseHolder(id) !== null; }
 
   /** Run until a terminal, waiting or paused state. Safe to call after a crash: finished nodes are replayed from cache. */
   async run(id: string): Promise<ResearchState> {
     if (this.running.has(id)) throw new Error('research is already running');
+    if (!this.store.acquireLease(id, process.pid)) throw new Error(`research is already running in another process (pid ${this.store.leaseHolder(id)})`);
     const ctl = new AbortController();
     this.running.set(id, ctl);
+    const hb = setInterval(() => this.store.heartbeat(id, process.pid), 10_000);
+    hb.unref();
     this.pauseRequested.delete(id);
     this.event(id, 'run.started', { state: this.research(id).state });
     try {
       for (;;) {
         const r = this.research(id);
         if (TERMINAL_STATES.has(r.state) || r.state === 'PAUSED' || r.state === 'WAITING_FOR_HUMAN' || r.state === 'WAITING_FOR_LITERATURE' && this.working(id).waiting) return r.state;
-        if (this.pauseRequested.has(id)) { this.transition(id, 'PAUSED', 'paused by user', r.state); return 'PAUSED'; }
+        if (this.pauseRequested.has(id) || this.store.counters(id).pauseRequested) { this.store.run("DELETE FROM counters WHERE research_id = ? AND key = 'pauseRequested'", id); this.transition(id, 'PAUSED', 'paused by user', r.state); return 'PAUSED'; }
         try {
           this.checkBudget(id);
           const next = await this.step(id, r.state, ctl.signal);
@@ -143,12 +152,16 @@ export class ResearchEngine extends EventEmitter {
         }
       }
     } finally {
+      clearInterval(hb);
+      this.store.releaseLease(id, process.pid);
       this.running.delete(id);
       this.event(id, 'run.stopped', { state: this.research(id).state });
     }
   }
 
-  pause(id: string): void { this.pauseRequested.add(id); this.running.get(id)?.abort(); if (!this.running.has(id)) { const r = this.research(id); if (!TERMINAL_STATES.has(r.state) && r.state !== 'PAUSED') this.transition(id, 'PAUSED', 'paused by user', r.state); } }
+  pause(id: string): void {
+    if (!this.running.has(id) && this.store.leaseHolder(id) !== null) { this.store.run("INSERT INTO counters (research_id, key, value) VALUES (?, 'pauseRequested', 1) ON CONFLICT(research_id, key) DO UPDATE SET value = 1", id); this.event(id, 'pause.requested', { by: process.pid }); return; }
+    this.pauseRequested.add(id); this.running.get(id)?.abort(); if (!this.running.has(id)) { const r = this.research(id); if (!TERMINAL_STATES.has(r.state) && r.state !== 'PAUSED') this.transition(id, 'PAUSED', 'paused by user', r.state); } }
   async cancel(id: string): Promise<void> {
     const ctl = this.running.get(id);
     if (ctl) { ctl.abort(); return; }
@@ -435,7 +448,8 @@ export class ResearchEngine extends EventEmitter {
     if (Retriever.similarity(prev.proofLatex, value.proofLatex) > 0.985) { w.stagnation += 1; this.event(id, 'stagnation.signal', { reason: 'repair produced a near-identical proof' }); }
     const cid = this.saveCandidate(id, repairer, value, result, String(row.id));
     for (const i of open) this.store.run("UPDATE issues SET status = 'ADDRESSED', resolved_by = ? WHERE id = ?", cid, i.id);
-    w.selectedCandidate = cid; this.store.saveWorking(id, w);
+    // A new candidate gets a fresh formalization budget.
+    w.selectedCandidate = cid; w.formalAttempts = 0; w.lastLeanErrors = []; this.store.saveWorking(id, w);
     return value.computationsRequested.length || value.verdictOnStatement === 'DISPROVED' ? 'COUNTEREXAMPLE_SEARCH' : 'ADVERSARIAL_REVIEW';
   }
 
@@ -485,12 +499,23 @@ export class ResearchEngine extends EventEmitter {
     for (const i of prevFinal) ctx.add('issues', `[${i.id}] ${i.severity} at ${i.location}: ${i.description} → ${i.required_repair}`);
     if (w.novelty?.reclassification && w.novelty.reclassification !== 'NONE') ctx.add('issues', `Novelty audit found the main result is known. Reframe the paper as: ${w.novelty.reclassification}. Do not claim originality.`);
     for (const h of this.retriever.literatureForContext(`${r.title} ${r.statement}`, id, 12)) ctx.add('literature', { text: `${h.title} [${h.status}] ${h.text.slice(0, 600)}`, source: h.id, untrusted: true });
-    const { value } = await this.callModel(id, 'MANUSCRIPT_GENERATION', this.slot(id, 'writer'), SYSTEM.writer!, ctx, ManuscriptOutput, signal, { salt: String(w.manuscript?.version ?? 0) });
-    const version = (w.manuscript?.version ?? 0) + 1;
-    const citations = await (this.opts.verifyCitations ?? verifyCitations)(value.bibtex, signal).catch((e) => [{ key: '*', status: 'ERROR' as const, detail: (e as Error).message }]);
-    const m = await writeManuscript(this, id, version, value, citations);
+    ctx.add('task', 'Output rules: latexBody is the body only (no preamble, no \\usepackage, no comments about the preamble); it MUST contain the theorem in a theorem environment and its complete proof in a proof environment. Put all mathematics inside $...$ (also in the title and abstract). The engine adds the verification box, a Lean appendix and the AI-usage disclosure itself — do not describe them.');
+    const prevVersion = w.manuscript?.version ?? 0; let version = prevVersion;
+    let m: Awaited<ReturnType<typeof writeManuscript>> | undefined; let citations: Awaited<ReturnType<typeof verifyCitations>> = [];
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const { value } = await this.callModel(id, 'MANUSCRIPT_GENERATION', this.slot(id, 'writer'), SYSTEM.writer!, ctx, ManuscriptOutput, signal, { salt: `${prevVersion}-${attempt}` });
+      const problems = manuscriptProblems(value.latexBody);
+      if (problems.length) { this.event(id, 'manuscript.rejected', { problems }); ctx.add('issues', `Your previous manuscript was rejected by the structural gate: ${problems.join('; ')}.`); continue; }
+      version += 1;
+      citations = await (this.opts.verifyCitations ?? verifyCitations)(value.bibtex, signal).catch((e) => [{ key: '*', status: 'ERROR' as const, detail: (e as Error).message }]);
+      m = await writeManuscript(this, id, version, value, citations);
+      if (m.pdf || !m.pdfAttempted) break;
+      this.event(id, 'manuscript.compile_failed', { version, log: m.log.slice(-1500) });
+      ctx.add('issues', `Manuscript v${version} did not compile with LaTeX. Fix these errors:\n${m.log.slice(-1500)}`);
+    }
+    if (!m) throw new Error('writer did not produce a structurally valid manuscript after 3 attempts');
     for (const i of prevFinal) this.store.run("UPDATE issues SET status = 'ADDRESSED', resolved_by = ? WHERE id = ?", `manuscript-v${version}`, i.id);
-    w.manuscript = { version, hash: m.hash, dir: m.dir, citationProblems: citations.filter((c) => c.status !== 'VERIFIED').length };
+    w.manuscript = { version, hash: m.hash, dir: m.dir, citationProblems: citations.filter((c) => c.status !== 'VERIFIED').length, pdf: m.pdf };
     this.store.saveWorking(id, w);
     this.event(id, 'manuscript.frozen', { version, hash: m.hash, pdf: m.pdf, citations: citations.map((c) => ({ key: c.key, status: c.status })) });
     return 'FINAL_REVIEW';
@@ -577,7 +602,7 @@ export class ResearchEngine extends EventEmitter {
   private async callModel<T>(id: string, node: string, slot: AgentSlot, system: string, ctx: ContextBuilder, schema: z.ZodType<T>, signal: AbortSignal, opts: { freshSession?: boolean; lenient?: boolean; salt?: string } = {}): Promise<{ value: T; result: ExecuteResult }> {
     const cfg = this.config(id); const w = this.working(id);
     const built = ctx.build();
-    w.contextTokensMax = Math.max(w.contextTokensMax, built.tokens);
+    this.store.maxCounter(id, 'contextTokensMax', built.tokens);
     const inputHash = sha256(`${system}\n${built.prompt}`);
     const key = this.idemKey(id, `${node}:${slot.slot}`, `${inputHash}|${opts.salt ?? ''}|${w.round}`);
     const cached = this.store.get<Row>("SELECT * FROM node_runs WHERE idem_key = ? AND status = 'SUCCEEDED'", key);
@@ -593,15 +618,15 @@ export class ResearchEngine extends EventEmitter {
     const jsonSchema = z.toJSONSchema(schema as z.ZodType, { target: 'draft-7' }) as Record<string, unknown>;
     let prompt = built.prompt; let lastErr = '';
     for (let attempt = 1; attempt <= 3; attempt++) {
-      if (w.modelCalls >= cfg.budget.maxModelCalls) throw new BudgetStop('BUDGET_EXCEEDED', `model call budget (${cfg.budget.maxModelCalls}) reached`);
-      w.modelCalls += 1; this.store.saveWorking(id, w);
+      if ((this.store.counters(id).modelCalls ?? 0) >= cfg.budget.maxModelCalls) throw new BudgetStop('BUDGET_EXCEEDED', `model call budget (${cfg.budget.maxModelCalls}) reached`);
+      this.store.incr(id, 'modelCalls', 1);
       this.store.run('UPDATE node_runs SET attempt = ?, status = ? WHERE id = ?', attempt, 'RUNNING', rid);
       this.event(id, 'node.started', { node, slot: slot.slot, provider: slot.provider, model: slot.model, effort: slot.effort, attempt, contextTokens: built.tokens, omitted: built.omitted.length }, node);
       try {
         const result = await provider.execute({ system, prompt, jsonSchema, model: slot.model, effort: slot.effort, timeoutMs: 45 * 60_000, signal, researchId: id, tag: `${node}-${slot.slot}`, onEvent: (e) => this.emit('agent', { researchId: id, node, slot: slot.slot, event: e }) });
         this.store.recordUsage({ researchId: id, provider: slot.provider, model: result.reportedModel ?? slot.model, slot: slot.slot, tokens: result.tokens, costUsd: result.costUsd, limitStatus: result.usage?.state, billing: slot.billing });
-        w.costUsd += result.costUsd; this.store.saveWorking(id, w);
-        if (cfg.budget.maxApiCostUsd >= 0 && w.costUsd > cfg.budget.maxApiCostUsd && result.costUsd > 0) throw new BudgetStop('BUDGET_EXCEEDED', `API cost budget $${cfg.budget.maxApiCostUsd} exceeded`);
+        const totalCost = this.store.incr(id, 'costUsd', result.costUsd);
+        if (cfg.budget.maxApiCostUsd >= 0 && totalCost > cfg.budget.maxApiCostUsd && result.costUsd > 0) throw new BudgetStop('BUDGET_EXCEEDED', `API cost budget $${cfg.budget.maxApiCostUsd} exceeded`);
         let raw: unknown = result.json;
         if (raw === undefined) { try { raw = extractJson(result.text); } catch (e) { raw = undefined; lastErr = (e as Error).message; } }
         const parsed = raw === undefined ? { ok: false as const, error: lastErr } : parseWith(schema, raw);
@@ -658,7 +683,7 @@ export class ResearchEngine extends EventEmitter {
     if (w.toolExecutions > cfg.budget.maxToolExecutions) throw new BudgetStop('BUDGET_EXCEEDED', 'maximum tool executions reached');
     if (w.stagnation >= cfg.budget.stagnationThreshold) throw new BudgetStop('STAGNATED', `no substantive progress for ${w.stagnation} consecutive signals`);
   }
-  private bumpTool(id: string): void { const w = this.working(id); w.toolExecutions += 1; this.store.saveWorking(id, w); }
+  private bumpTool(id: string): void { this.store.incr(id, 'toolExecutions', 1); }
 
   slotsFor(id: string, role: AgentSlot['role']): AgentSlot[] { return this.config(id).slots.filter((s) => s.role === role); }
   slotOrNull(id: string, slotOrRole: string): AgentSlot | null { const s = this.config(id).slots; return s.find((x) => x.slot === slotOrRole) ?? s.find((x) => x.role === slotOrRole) ?? null; }
@@ -676,6 +701,7 @@ export class ResearchEngine extends EventEmitter {
     const b = new ContextBuilder(cfg.budget.maxContextTokens).add('statement', `${r.statement}\n(statement SHA-256: ${r.statement_hash})`).add('task', task);
     if (w.plan) b.add('assumptions', `Quantifiers: ${w.plan.quantifiers.join('; ') || '—'}\nDefinitions: ${w.plan.definitions.map((d) => `${d.term}: ${d.meaning}`).join('; ') || '—'}\nHypotheses: ${w.plan.assumptions.join('; ') || '—'}\nAmbiguities flagged by the planner (resolve conservatively, do not change the statement): ${w.plan.ambiguities.join('; ') || 'none'}`);
     if (w.formal?.aligned) b.add('assumptions', `Locked Lean statement: ${w.formal.statement}`);
+    for (const s of matchSkills(`${r.statement} ${w.plan?.domains.join(' ') ?? ''}`, w.plan?.suggestedSkills ?? [], 3)) b.add('skills', { text: `### ${s.name}\n${s.body.trim()}`, source: `skill:${s.slug}` });
     return b;
   }
   private addKnowledgeAndFailures(id: string, ctx: ContextBuilder): void {

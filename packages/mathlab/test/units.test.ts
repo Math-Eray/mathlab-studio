@@ -12,7 +12,7 @@ import { canTransition } from '../src/engine/states.ts';
 import { extractJson, redact } from '../src/util/core.ts';
 import { strictSchema } from '../src/providers/codex-cli.ts';
 import { detectUsageLimit } from '../src/providers/types.ts';
-import { sanitizeLatex } from '../src/export/package.ts';
+import { sanitizeLatex, manuscriptProblems } from '../src/export/package.ts';
 import { parseBibtex } from '../src/literature/citations.ts';
 
 const store = () => new MemoryStore(':memory:');
@@ -46,6 +46,26 @@ describe('memory', () => {
     expect(hits.map((h) => h.status)).toEqual(['SOURCE_BACKED']);
     s.addFailure({ researchId: 'r', kind: 'approach', description: 'strong induction on the number of prime factors', reason: 'step case fails for squares', verificationStatus: 'MODEL_CLAIMED' });
     expect(r.similarFailures('r', 'use induction on number of prime factors (strong)').length).toBe(1);
+  });
+});
+
+describe('concurrency safety', () => {
+  it('counters survive a stale working-memory save (no lost updates)', () => {
+    const s = store();
+    s.saveWorking('r', { modelCalls: 0 });
+    const stale = s.loadWorking<any>('r');
+    s.incr('r', 'modelCalls', 1); s.incr('r', 'modelCalls', 1);
+    s.saveWorking('r', stale); // a handler writing back an old snapshot
+    expect(s.counters('r').modelCalls).toBe(2);
+  });
+  it('a live lease held by another process blocks a second runner; a dead one is taken over', () => {
+    const s = store();
+    expect(s.acquireLease('r', process.ppid)).toBe(true); // parent process: alive
+    expect(s.acquireLease('r', process.pid)).toBe(false);
+    s.run('UPDATE leases SET pid = 999999 WHERE research_id = ?', 'r'); // dead pid
+    expect(s.acquireLease('r', process.pid)).toBe(true);
+    s.releaseLease('r', process.pid);
+    expect(s.leaseHolder('r')).toBeNull();
   });
 });
 
@@ -131,5 +151,27 @@ describe('misc', () => {
     expect(detectUsageLimit('You’ve hit your usage limit. Upgrade to Pro or try again at Dec 1st, 2026 2:18 AM.')).toEqual({ limited: true, resetsAt: 'Dec 1st, 2026 2:18 AM' });
     expect(sanitizeLatex('\\documentclass{x}\\begin{document}ok \\input{/etc/passwd}\n\\write18{rm -rf}\n\\end{document}')).not.toMatch(/passwd|write18/);
     expect(parseBibtex('@article{k1,\n  title = {On {Primes}},\n  doi = {10.1000/x},\n  year = 2001\n}\n')).toEqual([{ type: 'article', key: 'k1', fields: { title: 'On Primes', doi: '10.1000/x', year: '2001' } }]);
+  });
+});
+
+describe('skills', async () => {
+  const { listSkills, matchSkills } = await import('../src/skills.ts');
+  it('ships the 20 default skills and matches by planner suggestion and domain', () => {
+    expect(listSkills().filter((s) => s.source === 'builtin').length).toBe(20);
+    expect(matchSkills('prove for all n by induction that the sum ...', ['Mathematical Induction']).map((s) => s.slug)).toContain('mathematical-induction');
+    expect(matchSkills('eigenvalue of a symmetric matrix').map((s) => s.slug)).toContain('linear-algebra');
+  });
+});
+
+describe('manuscript gate (regression: real run 2026-12-01)', () => {
+  const real = '% Preamble must provide: \\usepackage{amsmath} \\section{Main result}\\begin{theorem}For $n\\in\\mathbb N$, $\\sum_{k=0}^{n-1}(2k+1)=n^2$.\\end{theorem}\\begin{proof}Induction on $n$; the base case $n=0$ is the empty sum $0=0^2$, and if it holds for $n$ then adding $2n+1$ gives $n^2+2n+1=(n+1)^2$. This completes the induction and the proof of the theorem for all natural numbers.\\end{proof}';
+  it('the sanitizer removes only the forbidden command, keeping the body on the same line', () => {
+    const out = sanitizeLatex(real);
+    expect(out).not.toMatch(/usepackage/);
+    expect(out).toMatch(/\\begin\{theorem\}/);
+    expect(manuscriptProblems(real)).toEqual([]);
+  });
+  it('rejects a body with no theorem or proof', () => {
+    expect(manuscriptProblems('We give an elementary induction proof.')).toEqual(expect.arrayContaining(['no theorem/proposition environment in the body', 'no proof environment in the body']));
   });
 });

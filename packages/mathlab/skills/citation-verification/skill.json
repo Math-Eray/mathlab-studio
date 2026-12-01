@@ -1,0 +1,20 @@
+{
+  "name": "Citation Verification",
+  "slug": "citation-verification",
+  "version": "1.0.0",
+  "applicableDomains": [
+    "citation",
+    "doi",
+    "bibtex",
+    "reference"
+  ],
+  "inputRequirements": [
+    "frozen research statement"
+  ],
+  "toolRequirements": [],
+  "outputSchema": "role schema of the calling node (CandidateOutput / ReviewOutput / \u2026)",
+  "permissions": [],
+  "evaluationCases": [
+    "evals/citation-verification.json"
+  ]
+}
