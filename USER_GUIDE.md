@@ -21,6 +21,17 @@ From source: `npm ci && npm run build:mathlab-web && npm run mathlab -- serve`.
    slots you set to API), **API**. There is never an automatic paid fallback.
 4. Start. Watch the **Workflow** graph, **Agents**, **Proof**, **Reviews**, **Verification**.
 
+## Default roster
+| Role | Model |
+|---|---|
+| Solver (primary), repair | Gemini 4 Neon high (`gemini-4-neon-high`, agy) |
+| Independent second solver, Lean formalizer, final reviewer | GPT-6.2 Sol, effort high (Codex) |
+| Planner, adversarial reviewer, writer, final reviewer | Claude Opus 5.5, effort high |
+| Final reviewer | Gemini 4 Neon high |
+| Literature, novelty audit | Muse by email (`@muse.ai`) |
+
+Every slot is editable per research (New research → Agent roster) and globally in Settings.
+
 ## Gemini through agy and Muse by email
 - **Gemini (agy)**: Settings → "Gemini via Antigravity CLI" shows Google's policy; enabling it means you accept the account risk. Default model `gemini-4-neon-xhigh`.
 - **Muse by email**: in Muse, create your Muse's `@muse.ai` address and verify your own email address. Then in Settings → "Muse by email" enter both addresses, choose Gmail (create an app password at myaccount.google.com/apppasswords — requires 2-Step Verification — and store it) or Mail.app, tick "Send requests to Muse automatically", Save, Test connection. MathLab emails each literature/novelty request, checks the inbox every 2 minutes and resumes when Muse replies.

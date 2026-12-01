@@ -55,6 +55,23 @@ describe('Muse email bridge', () => {
     expect(readFileSync(h.promptPath, 'utf8')).toMatch(/Muse/);
   });
 
+  it('a configured Gmail bridge without an app password falls back to manual handoff instead of failing', async () => {
+    delete process.env.MATHLAB_EMAIL_APP_PASSWORD;
+    const p = new MuseEmailProvider(() => '/tmp/mathlab-test-handoff', () => ({ enabled: true, museAddress: MUSE, userAddress: ME, transport: 'gmail' }));
+    if (await (await import('../src/util/system.ts')).hasSecret('email_app_password')) return; // a real password is stored on this machine
+    expect(await p.readyTransport()).toBeNull();
+    expect((await p.health_check()).detail).toMatch(/not ready/);
+  });
+
+  it('default roster: Gemini Neon high leads solving, GPT Sol high and Claude Opus high', async () => {
+    const { defaultSlots } = await import('../src/providers/registry.ts');
+    const d = defaultSlots();
+    expect(d.filter((x) => x.role === 'solver')[0]).toMatchObject({ provider: 'antigravity-cli', model: 'gemini-4-neon-high' });
+    expect(d.find((x) => x.slot === 'solver:gpt')).toMatchObject({ model: 'gpt-6.2-sol', effort: 'high' });
+    expect(d.find((x) => x.slot === 'reviewer:claude')).toMatchObject({ model: 'claude-opus-5-5', effort: 'high' });
+    expect(d.filter((x) => x.role === 'literature' || x.role === 'novelty').every((x) => x.provider === 'muse-email')).toBe(true);
+  });
+
   it('quote stripping and reply acceptance rules', () => {
     expect(stripQuoted('{"a":1}\n\nOn Tue, Dec 1 at 9:00, Ray <r@x> wrote:\n> {"schema":true}')).toBe('{"a":1}');
     expect(stripQuoted('ok\n> quoted\nmore')).toBe('ok\nmore');

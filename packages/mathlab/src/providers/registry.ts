@@ -29,17 +29,23 @@ export interface MathlabSettings {
 
 export function settingsPath(): string { return join(mathlabHome(), 'settings.json'); }
 export function defaultSlots(): AgentSlot[] {
+  // User defaults (2026-12-01): Gemini 4 Neon (high) leads the solving work; GPT-6.2 Sol (high) is the
+  // independent second solver and Lean formalizer; Claude Opus 5.5 (high) plans, reviews and writes;
+  // Muse is reached by email. Effort for Gemini is encoded in the agy model id.
+  const gemini = { provider: 'antigravity-cli', model: 'gemini-4-neon-high', billing: 'subscription' as const };
+  const gpt = { provider: 'codex-cli', model: 'gpt-6.2-sol', effort: 'high', billing: 'subscription' as const };
+  const claude = { provider: 'claude-cli', model: 'claude-opus-5-5', effort: 'high', billing: 'subscription' as const };
   return [
-    { slot: 'planner', role: 'planner', provider: 'claude-cli', model: 'claude-opus-5-5', effort: 'high', billing: 'subscription' },
-    { slot: 'solver:gpt', role: 'solver', provider: 'codex-cli', model: 'gpt-6.2-sol', effort: 'max', billing: 'subscription' },
-    { slot: 'solver:gemini', role: 'solver', provider: 'antigravity-cli', model: 'gemini-4-neon-xhigh', billing: 'subscription' },
-    { slot: 'reviewer:claude', role: 'reviewer', provider: 'claude-cli', model: 'claude-opus-5-5', effort: 'max', billing: 'subscription' },
-    { slot: 'repairer:gpt', role: 'repairer', provider: 'codex-cli', model: 'gpt-6.2-sol', effort: 'xhigh', billing: 'subscription' },
-    { slot: 'formalizer', role: 'formalizer', provider: 'codex-cli', model: 'gpt-6.2-sol', effort: 'high', billing: 'subscription' },
-    { slot: 'writer', role: 'writer', provider: 'claude-cli', model: 'claude-opus-5-5', effort: 'medium', billing: 'subscription' },
-    { slot: 'final:gpt', role: 'final-reviewer', provider: 'codex-cli', model: 'gpt-6.2-sol', effort: 'max', billing: 'subscription' },
-    { slot: 'final:gemini', role: 'final-reviewer', provider: 'antigravity-cli', model: 'gemini-4-neon-xhigh', billing: 'subscription' },
-    { slot: 'final:claude', role: 'final-reviewer', provider: 'claude-cli', model: 'claude-opus-5-5', effort: 'max', billing: 'subscription' },
+    { slot: 'planner', role: 'planner', ...claude },
+    { slot: 'solver:gemini', role: 'solver', ...gemini },
+    { slot: 'solver:gpt', role: 'solver', ...gpt },
+    { slot: 'reviewer:claude', role: 'reviewer', ...claude },
+    { slot: 'repairer:gemini', role: 'repairer', ...gemini },
+    { slot: 'formalizer', role: 'formalizer', ...gpt },
+    { slot: 'writer', role: 'writer', ...claude },
+    { slot: 'final:gpt', role: 'final-reviewer', ...gpt },
+    { slot: 'final:gemini', role: 'final-reviewer', ...gemini },
+    { slot: 'final:claude', role: 'final-reviewer', ...claude },
     { slot: 'literature', role: 'literature', provider: 'muse-email', billing: 'manual' },
     { slot: 'novelty', role: 'novelty', provider: 'muse-email', billing: 'manual' },
   ];

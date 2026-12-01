@@ -14,7 +14,7 @@ import { join } from 'node:path';
 import { ManualHandoffProvider } from './handoff.ts';
 import { ProviderError, type ExecuteRequest, type ExecuteResult, type HealthReport, type ProviderCapabilities } from './types.ts';
 import { GmailTransport, MailAppTransport, type IncomingMail, type MailTransport } from '../email/transport.ts';
-import { ensureDir } from '../util/system.ts';
+import { ensureDir, hasSecret } from '../util/system.ts';
 
 export interface MuseEmailSettings { enabled: boolean; museAddress: string; userAddress: string; transport: 'gmail' | 'mail-app' }
 
@@ -32,14 +32,21 @@ export class MuseEmailProvider extends ManualHandoffProvider {
     const s = this.cfg(); if (!s) return null;
     return this.transportOverride ?? (s.transport === 'mail-app' ? new MailAppTransport() : new GmailTransport(s.userAddress));
   }
+  /** Transport that can actually send now: Gmail needs the user's app password in the Keychain. */
+  async readyTransport(): Promise<MailTransport | null> {
+    const t = this.transport(); const s = this.cfg();
+    if (!t || !s) return null;
+    if (!this.transportOverride && s.transport === 'gmail' && !(await hasSecret('email_app_password'))) return null;
+    return t;
+  }
   override async discover_capabilities(): Promise<ProviderCapabilities> {
     const base = await super.discover_capabilities();
     const on = !!this.cfg();
     return { ...base, supports_automation: on, automation_policy: { allowed: true, note: on ? `Requests are emailed from ${this.cfg()!.userAddress} to your Muse (${this.cfg()!.museAddress}); replies are imported automatically.` : 'Email bridge not enabled — falls back to manual handoff.', sources: ['https://www.meta.com/help/superintelligence/1149305437517250/'] } };
   }
   override async health_check(): Promise<HealthReport> {
-    const t = this.transport();
-    if (!t) return { ok: true, installed: true, authenticated: true, detail: 'email bridge off — manual handoff to Muse', checkedAt: new Date().toISOString() };
+    const t = await this.readyTransport();
+    if (!t) return { ok: true, installed: true, authenticated: true, detail: this.cfg() ? `email bridge configured for ${this.cfg()!.museAddress} but not ready (store the Gmail app password or switch to Mail.app) — manual handoff meanwhile` : 'email bridge off — manual handoff to Muse', checkedAt: new Date().toISOString() };
     const c = await t.check();
     return { ok: c.ok, installed: true, authenticated: c.ok, detail: `${t.kind}: ${c.detail}`, checkedAt: new Date().toISOString() };
   }
@@ -49,7 +56,7 @@ export class MuseEmailProvider extends ManualHandoffProvider {
   protected override async executeOnce(req: ExecuteRequest): Promise<ExecuteResult> {
     const p = this.paths(req);
     if (existsSync(p.response)) return super['executeOnce'](req);
-    const t = this.transport();
+    const t = await this.readyTransport();
     if (!t) return super['executeOnce'](req); // manual handoff (writes prompt, throws HANDOFF_PENDING)
     const s = this.cfg()!; const rid = req.researchId ?? 'adhoc';
     const statePath = this.statePath(rid, p.id);
@@ -75,7 +82,7 @@ export class MuseEmailProvider extends ManualHandoffProvider {
 
   /** Check the inbox for Muse's reply; import it if found. Returns true when imported. */
   async poll(researchId: string, handoffId: string): Promise<boolean> {
-    const t = this.transport(); const s = this.cfg();
+    const t = await this.readyTransport(); const s = this.cfg();
     if (!t || !s || !existsSync(this.statePath(researchId, handoffId))) return false;
     if (existsSync(join(this.handoffDir(researchId), `${handoffId}.response.json`))) return true;
     const state = JSON.parse(readFileSync(this.statePath(researchId, handoffId), 'utf8')) as { sentAt: string };

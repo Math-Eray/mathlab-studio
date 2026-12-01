@@ -5,7 +5,7 @@ import { MuseEmailProvider } from '../providers/muse-email.ts';
 export async function pollEmailHandoffs(engine: ResearchEngine, opts: { resume?: boolean } = {}): Promise<Array<{ researchId: string; handoffId: string; imported: boolean; error?: string }>> {
   const out: Array<{ researchId: string; handoffId: string; imported: boolean; error?: string }> = [];
   const provider = engine.registry.get('muse-email');
-  if (!(provider instanceof MuseEmailProvider) || !provider.transport()) return out;
+  if (!(provider instanceof MuseEmailProvider) || !(await provider.readyTransport())) return out;
   for (const r of engine.store.all<{ id: string }>("SELECT id FROM research WHERE state = 'WAITING_FOR_HUMAN'")) {
     if (engine.isRunning(r.id)) continue;
     const w = engine.working(r.id);
