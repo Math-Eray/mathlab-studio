@@ -22,6 +22,9 @@ import { SYSTEM } from './prompts.ts';
 import { canTransition } from './states.ts';
 import { runPython } from '../tools/python.ts';
 import { verifyLean, THEOREM_NAME } from '../tools/lean.ts';
+import { summarizeLeanFailure } from '../tools/lean-diagnostics.ts';
+import { tryLeanAutomation, automationSummary } from '../tools/lean-automation.ts';
+import { mathlibStatus, MATHLIB } from '../tools/mathlib.ts';
 import { searchAll } from '../literature/clients.ts';
 import { matchSkills } from '../skills.ts';
 import { verifyCitations } from '../literature/citations.ts';
@@ -292,7 +295,7 @@ export class ResearchEngine extends EventEmitter {
     if (!wantLean || w.formal?.aligned) return 'PARALLEL_PROVING';
     const formalizer = this.slot(id, 'formalizer');
     const StatementOnly = z.object({ leanStatement: z.string(), usesMathlib: z.boolean(), notes: z.string() });
-    const ctx = this.baseContext(id, `Write ONLY the Lean 4 theorem statement (no proof) for the ORIGINAL RESEARCH STATEMENT, starting with \`theorem ${THEOREM_NAME}\` and ending right before \`:=\`. It must be faithful: same quantifiers, domains and hypotheses.`);
+    const ctx = this.baseContext(id, `Write ONLY the Lean 4 theorem statement (no proof) for the ORIGINAL RESEARCH STATEMENT, starting with \`theorem ${THEOREM_NAME}\` and ending right before \`:=\`. It must be faithful: same quantifiers, domains and hypotheses. ${mathlibStatus().ready ? `Mathlib ${MATHLIB.tag} is available (set usesMathlib true if the statement needs it).` : 'Mathlib is NOT available: the statement must use the Lean 4 core library only.'}`);
     const { value } = await this.callModel(id, 'FORMALIZE_STATEMENT', formalizer, SYSTEM.formalizer!, ctx, StatementOnly, signal);
     const statement = value.leanStatement.replace(/\s*:=[\s\S]*$/, '').trim();
     // Independent alignment check: a different slot, fresh session, sees only the two statements.
@@ -486,28 +489,47 @@ export class ResearchEngine extends EventEmitter {
     }
     w.formalAttempts += 1; this.store.saveWorking(id, w);
     const row = this.store.get<Row>('SELECT * FROM candidates WHERE id = ?', w.selectedCandidate)!;
-    const ctx = this.baseContext(id, `Write a complete Lean 4 file proving EXACTLY this locked statement (copy it verbatim, then \`:=\` and the proof):\n\n\`\`\`lean\n${w.formal.statement}\n\`\`\`\n\nFollow the reviewed natural-language proof below where useful.`);
+    const mathlib = mathlibStatus();
+    const ctx = this.baseContext(id, `Write a complete Lean 4 file proving EXACTLY this locked statement (copy it verbatim, then \`:=\` and the proof):\n\n\`\`\`lean\n${w.formal.statement}\n\`\`\`\n\nFollow the reviewed natural-language proof below where useful.\n${mathlib.ready ? `Mathlib ${MATHLIB.tag} is available: you may \`import Mathlib\` (or specific Mathlib modules) and must then set usesMathlib to true.` : 'Mathlib is NOT available: use the Lean 4 core library and Std only.'}`);
     ctx.add('dependencies', { text: String(row.json).slice(0, 20_000), source: String(row.id), untrusted: true });
-    if (w.lastLeanErrors.length) ctx.add('issues', `Previous Lean attempt failed with:\n${w.lastLeanErrors.slice(-1)[0]!.slice(0, 6000)}`);
+    if (w.lastLeanErrors.length) ctx.add('issues', `Previous Lean attempt failed (structured summary):\n${w.lastLeanErrors.slice(-1)[0]!.slice(0, 6000)}`);
     const { value } = await this.callModel(id, 'FORMAL_VERIFICATION', this.slot(id, 'formalizer'), SYSTEM.formalizer!, ctx, FormalizationOutput, signal, { salt: String(w.formalAttempts) });
     this.bumpTool(id);
     const projectDir = join(this.research(id).workspace, 'formalization', `attempt-${w.formalAttempts}`);
-    const report = await verifyLean(projectDir, value.leanProof, w.formal.statement, { trustedAxioms: cfg.trustedAxioms, allowMathlib: w.formal.usesMathlib, signal });
+    const allowMathlib = w.formal.usesMathlib || value.usesMathlib;
+    const leanOpts = { trustedAxioms: cfg.trustedAxioms, allowMathlib, mathlib, signal };
+    let report = await verifyLean(projectDir, value.leanProof, w.formal.statement, leanOpts);
+    let source = value.leanProof;
     mkdirSync(projectDir, { recursive: true }); // verifyLean returns before creating it when the guard or the toolchain check fails
+    // A compile failure first gets the automatic tactics (no model call); only then is the model asked again.
+    let automationNote = '';
+    if (!report.ok && report.stage === 'compile') {
+      this.bumpTool(id);
+      const auto = await tryLeanAutomation(projectDir, value.leanProof, w.formal.statement, leanOpts);
+      this.event(id, 'lean.automation', { attempt: w.formalAttempts, ok: auto.ok, attempts: auto.attempts.map((a) => ({ tactic: a.tactic, outcome: a.outcome })) });
+      writeFileSync(join(projectDir, 'automation.json'), JSON.stringify(auto, null, 2));
+      if (auto.ok) { report = auto.report; source = auto.proof; } else automationNote = automationSummary(auto.attempts);
+    }
     writeFileSync(join(projectDir, 'formal-verification.json'), JSON.stringify(report, null, 2));
-    this.event(id, 'lean.result', { attempt: w.formalAttempts, ok: report.ok, stage: report.stage, axioms: report.axioms, guard: report.guardIssues });
+    this.event(id, 'lean.result', { attempt: w.formalAttempts, ok: report.ok, stage: report.stage, axioms: report.axioms, guard: report.guardIssues, mathlib: report.mathlib ?? null });
     const graph = new ProofGraph(this.store, id);
     if (report.ok) {
       const vr = graph.addNode({ kind: 'VERIFICATION_RESULT', label: `Lean ${report.leanVersion.split(',')[0]}`, statement: w.formal.statement, status: 'VERIFIED', branchId: w.branchId, payload: { fileHash: report.fileHash, axioms: report.axioms, projectDir } });
       graph.addEdge(w.mainNodeId, vr, 'VERIFIED_BY');
       graph.setStatus(w.mainNodeId, 'VERIFIED', { lean: projectDir });
-      w.formal.verified = true; w.formal.report = { ...report, projectDir, source: value.leanProof };
+      w.formal.verified = true; w.formal.report = { ...report, projectDir, source };
       w.verifiedLemmas += 1; w.stagnation = 0;
-      this.store.addKnowledge({ scope: 'project', researchId: id, kind: 'formal', title: this.research(id).title, content: w.formal.statement, status: 'VERIFIED', source: 'lean-kernel', provenance: { fileHash: report.fileHash, axioms: report.axioms, toolchain: report.toolchain } });
+      this.store.addKnowledge({ scope: 'project', researchId: id, kind: 'formal', title: this.research(id).title, content: w.formal.statement, status: 'VERIFIED', source: 'lean-kernel', provenance: { fileHash: report.fileHash, axioms: report.axioms, toolchain: report.toolchain, mathlib: report.mathlib ?? null } });
       this.store.saveWorking(id, w);
       return 'MANUSCRIPT_GENERATION';
     }
-    const err = `${report.stage}: ${report.guardIssues.map((g) => g.rule).join(',')} ${report.compileOutput.slice(-3000)}`;
+    if (report.stage === 'toolchain') {
+      // Missing Lean/Mathlib is an installation problem: do not spend more model calls on it.
+      w.lastLeanErrors.push(`toolchain: ${report.compileOutput}`); w.formalAttempts -= 1; this.store.saveWorking(id, w);
+      if (cfg.mode === 'strict-formal') throw new NodeBlocked('blocked', `Lean check unavailable: ${report.compileOutput.slice(0, 300)}`, { remedy: allowMathlib ? 'Run `npm run mathlab -- lean setup-mathlib`, then resume.' : 'Install Lean with elan (https://lean-lang.org/install/), then resume.' });
+      return 'MANUSCRIPT_GENERATION'; // exploratory: the manuscript is labelled UNFORMALIZED
+    }
+    const err = `${report.stage}: ${summarizeLeanFailure(report, source)}${automationNote ? `\n${automationNote}` : ''}`;
     if (w.lastLeanErrors.slice(-2).some((e) => e.slice(0, 300) === err.slice(0, 300))) { w.stagnation += 1; this.event(id, 'stagnation.signal', { reason: 'same Lean error repeated' }); }
     w.lastLeanErrors.push(err); this.store.saveWorking(id, w);
     if (w.formalAttempts < 4) return 'FORMAL_VERIFICATION';

@@ -22,6 +22,7 @@ import { z } from 'zod';
 import { ProviderError, type ExecuteRequest, type ExecuteResult, type Provider, type ProviderEvent } from '../src/providers/types.ts';
 import type { ProviderRegistry } from '../src/providers/registry.ts';
 import { verifyLean, type LeanReport } from '../src/tools/lean.ts';
+import { summarizeLeanFailure } from '../src/tools/lean-diagnostics.ts';
 import { ResearchEngine } from '../src/engine/orchestrator.ts';
 import { MemoryStore, type Row } from '../src/memory/db.ts';
 import { extractJson, parseWith, sha256 } from '../src/util/core.ts';
@@ -177,13 +178,8 @@ export function promptFor(p: EvalProblem): string {
   return [`Problem: ${p.statement}`, p.leanStatement ? `\nLean 4 statement to prove (copy it verbatim, then \`:=\` and the proof):\n\`\`\`lean\n${p.leanStatement}\n\`\`\`` : ''].join('\n');
 }
 
-/** Short feedback for the next attempt (never the whole raw log). */
-export function leanFeedback(r: LeanReport): string {
-  if (r.stage === 'guard') return `Rejected by the guard: ${r.guardIssues.map((g) => `${g.rule} (${g.detail})`).join('; ')}`;
-  if (r.stage === 'statement-lock') return 'The locked statement was not found verbatim. Copy it exactly.';
-  const errs = r.compileOutput.split('\n').filter((l) => /error:/.test(l)).slice(0, 5).map((l) => l.replace(/^.*?(\d+:\d+: error:)/, '$1').slice(0, 300));
-  return `${r.stage} failed:\n${errs.join('\n') || r.compileOutput.slice(-800)}`;
-}
+/** Short structured feedback for the next attempt (line, message, unsolved goals — never the whole raw log). */
+export function leanFeedback(r: LeanReport, source?: string): string { return summarizeLeanFailure(r, source); }
 
 async function callDirect(ctx: EvalContext, slot: AgentSlot, prompt: string, signal?: AbortSignal): Promise<z.infer<typeof DirectAnswer>> {
   const provider = await ctx.registry.assertSlotAllowed(slot, 'subscription');
@@ -209,7 +205,7 @@ export async function runDirect(ctx: EvalContext, p: EvalProblem, opts: { slot: 
     last = await opts.verify(dir, a.leanProof, p.leanStatement!, { trustedAxioms: ['propext', 'Classical.choice', 'Quot.sound'] });
     if (last.ok) return { ...base, pass: true, status: 'LEAN_PASSED', detail: `kernel check passed on attempt ${i} (axioms: ${last.axioms.join(', ') || 'none'})`, leanAttempts: i };
     if (last.stage === 'toolchain') return { ...base, pass: null, status: 'LEAN_UNAVAILABLE', detail: last.compileOutput.slice(0, 200), leanAttempts: i };
-    prompt = `${promptFor(p)}\n\nYour previous Lean file failed. ${leanFeedback(last)}\nFix it and answer again.`;
+    prompt = `${promptFor(p)}\n\nYour previous Lean file failed.\n${leanFeedback(last, a.leanProof)}\nFix it and answer again.`;
   }
   return { ...base, pass: false, status: 'LEAN_FAILED', detail: `${last?.stage}: ${leanFeedback(last!).slice(0, 300)}`, leanAttempts: attempts };
 }

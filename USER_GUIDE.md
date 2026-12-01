@@ -7,6 +7,7 @@
    - Claude: `claude auth login`
    - Codex (ChatGPT plan): the CLI bundled with the ChatGPT app, or `npm i -g @openai/codex`, then `codex login`
 3. Optional tools: Lean 4 (`https://lean-lang.org/install/` — elan), `uv` (SymPy tool), `tectonic` (PDF).
+   For Mathlib: `npm run mathlab -- lean setup-mathlib` (pinned Mathlib v4.36.0 for Lean 4.36.0; downloads the prebuilt cache, several GB). Check with `npm run mathlab -- lean mathlib-status`.
 4. Launch **MathLab Studio** from Applications/Launchpad. The native app (Dock icon + menu) starts the
    loopback-only engine on `127.0.0.1:4747` and opens the UI as a normal tab in **your Microsoft Edge**
    (default browser if Edge is missing). Click the Dock icon to reopen the tab. ⌘Q (or Dock → Quit)

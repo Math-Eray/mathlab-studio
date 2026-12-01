@@ -68,7 +68,9 @@ atomic counters · append-only events · cancellation (AbortSignal → SIGTERM/S
 - Final review: three fresh sessions, isolated contexts, same manuscript hash; no majority vote;
   a missing reviewer is never a pass; reviews of an older hash never count.
 - Lean: guards (sorry/admit/axiom/unsafe/native_decide/custom syntax/imports), statement lock,
-  kernel check, `#print axioms` ⊆ trusted set.
+  kernel check, `#print axioms` ⊆ trusted set. Mathlib (when used) is a pinned, read-only workspace reached through a recorded `LEAN_PATH`; it is never
+  the sandbox's working directory nor writable. Automatic tactics (`exact?`, `simp?`, `aesop`, `decide`) produce candidate
+  files that pass through exactly the same checks.
 - Counterexamples need a sandboxed computation printing `COUNTEREXAMPLE_CONFIRMED` *and* a
   referee PASS before `REFUTED`.
 - No automatic fallback between providers; Subscription Mode refuses paid-API slots.

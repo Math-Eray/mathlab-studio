@@ -9,6 +9,7 @@
  *   mathlab approve <id> | reject <id> | skip-slot <id> <slot> "<reason>" | waive-literature <id>
  *   mathlab export <id> | poll-email
  *   mathlab serve [--port 4747]            local API + desktop UI on 127.0.0.1
+ *   mathlab lean setup-mathlib | lean mathlib-status   pinned Mathlib workspace for the Lean checker
  */
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
@@ -21,6 +22,7 @@ import { exportPackage } from './export/package.ts';
 import { createApp } from './server/app.ts';
 import { pollEmailHandoffs, startEmailWatcher } from './email/watcher.ts';
 import { mathlabHome } from './util/system.ts';
+import { mathlibStatus, setupMathlib, MATHLIB } from './tools/mathlib.ts';
 
 export function boot() {
   const settings = loadSettings();
@@ -36,6 +38,15 @@ async function main(argv: string[]) {
   const { engine, registry, settings } = boot();
   engine.on('event', (e) => { if (cmd === 'run' || cmd === 'resume') console.log(`${e.ts.slice(11, 19)} #${e.seq} ${e.type}${e.node ? ` [${e.node}]` : ''} ${JSON.stringify(e.payload).slice(0, 220)}`); });
   switch (cmd) {
+    case 'lean': {
+      if (rest[0] === 'mathlib-status') { console.log(JSON.stringify(mathlibStatus(), null, 2)); return; }
+      if (rest[0] === 'setup-mathlib') {
+        console.log(`Setting up Mathlib ${MATHLIB.tag} (${MATHLIB.rev.slice(0, 12)}) for ${MATHLIB.toolchain}. This clones Mathlib and downloads its prebuilt cache (several GB).`);
+        const st = await setupMathlib({ log: (l) => console.log(l) });
+        console.log(JSON.stringify(st, null, 2)); return;
+      }
+      throw new Error('usage: mathlab lean setup-mathlib | mathlab lean mathlib-status');
+    }
     case 'providers': {
       for (const p of registry.list()) {
         const [h, caps] = await Promise.all([p.health_check(), p.discover_capabilities().catch(() => null)]);
