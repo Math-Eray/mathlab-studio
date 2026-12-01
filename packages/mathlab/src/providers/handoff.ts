@@ -18,7 +18,7 @@ export interface HandoffTarget { id: string; label: string; vendor: 'google' | '
 
 export class ManualHandoffProvider extends BaseProvider {
   readonly id: string;
-  constructor(private readonly target: HandoffTarget, private readonly handoffDir: (researchId: string) => string) { super(); this.id = target.id; }
+  constructor(protected readonly target: HandoffTarget, protected readonly handoffDir: (researchId: string) => string) { super(); this.id = target.id; }
   async authenticate() { return { instructions: this.target.instructions }; }
   async check_authentication() { return { authenticated: true, detail: 'manual: the user runs the request in the official client' }; }
   async discover_models(): Promise<ModelInfo[]> { return []; }

@@ -11,8 +11,8 @@ live check. Model names are never hard-coded into the research workflow: each ru
 |---|---|---|---|
 | OpenAI (ChatGPT Plus) | Official Codex CLI bundled with ChatGPT.app (`codex-cli 0.171.0-alpha.13.2`), `codex exec --json --output-schema`, isolated `CODEX_HOME` | Allowed — official ChatGPT sign-in of the official CLI | **WORKING** (real call verified); usage limit was hit during testing — limit detection verified |
 | Anthropic (Claude Pro) | Unmodified official `claude` CLI 2.1.311, `-p --output-format stream-json --json-schema`, isolated settings | Allowed for personal, individual use; counts against plan limits | **WORKING** (real calls verified) |
-| Google (AI Pro, student) | (a) Official Gemini API with the user's own API key; (b) Manual Handoff; (c) `agy` CLI — policy-gated, off by default | Not used by default — see below | Gemini API: **BLOCKED (no API key configured)**; Manual Handoff: **WORKING**; agy: **BLOCKED (policy + CLI not installed)** |
-| Muse (Meta) | Manual Handoff for the personal Muse agent; optional Meta Model API (`https://api.meta.ai/v1`, OpenAI-compatible) with a user API key | Personal Muse app has no developer API | Handoff: **WORKING**; Meta Model API: **BLOCKED (no key)** |
+| Google (AI Pro, student) | **`agy` 1.5.20 (Antigravity CLI)** — enabled 2026-12-01 after the user explicitly accepted the policy risk; Gemini API (key) and Manual Handoff remain available | Against Google's consumer-plan FAQ; user-accepted risk | **WORKING** (real `gemini-4-neon-low` structured call); default model `gemini-4-neon-xhigh` |
+| Muse (Meta) | **Email bridge** to the user's own Muse agent (`@muse.ai` address, Muse Mail) via Gmail IMAP/SMTP or Mail.app; Manual Handoff fallback; optional Meta Model API | Uses the user's own Muse subscription through its official email channel | Bridge implemented + tested with a fake transport; **live test pending** (needs the user's Muse address and app password / Mail.app) |
 | Scholarly databases | arXiv API, OpenAlex, Crossref, Semantic Scholar, zbMATH Open, OEIS — public HTTP APIs | n/a | Implemented in `packages/mathlab/src/literature` |
 
 ## OpenAI
@@ -87,3 +87,23 @@ live check. Model names are never hard-coded into the research workflow: each ru
 - Google: https://discuss.ai.google.dev/t/clarifying-headless-agy-cli-usage-with-gemini-subs-not-api/203835 , https://discuss.ai.google.dev/t/paying-google-ai-pro-subscriber-allow-subscription-use-with-third-party-agents-like-openclaw/191689
 - OpenAI: https://learn.chatgpt.com/docs/models
 - Meta: https://ai.developer.meta.com/docs/models/ , https://developer.meta.com/ai/models/muse-spark/
+
+## Update 2026-12-01 — Antigravity CLI and Muse email
+
+**agy** (installed with Google's official script, checksum-verified, `~/.local/bin/agy`, v1.5.20) shares
+the Antigravity app's login. Real model ids from `agy models`: `gemini-4-neon-{low,medium,high,xhigh}`,
+`gemini-4-carbon-{low,medium,high}`, `gemini-4-hydrogen-{low,medium,high,xhigh}`, orchestrator variants,
+`claude-opus-5-5-*`, `claude-sonnet-5-5-*`. Effort is encoded in the id. Verified: stream-json via stdin,
+`--settings` permission deny rules (agy rejects unknown keys), `--sandbox`, conversation ids for resume.
+Policy: Google's FAQ says wrapping `agy` in third-party applications is not supported on consumer plans;
+the user accepted the account risk in chat on 2026-12-01 (recorded in `~/.mathlab/settings.json`,
+revocable in Settings). Known limitation: agy always injects `~/.gemini/AGENTS.md` (the user's ctxport
+profile, ~20k tokens); verified by a probe; no documented switch exists, so the role rules tell the model to
+ignore it. agy's login could not be isolated (credentials are not file-based); MathLab does not inspect them.
+
+**Muse Mail**: each Muse can have its own `@muse.ai` address; mail from the user's verified address is
+treated as instructions; replies come by email (reported rollout: paid Muse subscribers, US/Canada).
+MathLab sends from the user's address, subject `[MathLab <handoff-id>] research request`, polls the inbox
+every 2 minutes, accepts replies only from the configured Muse address with the token (Gmail: DKIM/SPF
+pass required), strips quoted text, prefers a `.json` attachment, imports and resumes. Source:
+https://www.meta.com/help/superintelligence/1149305437517250/

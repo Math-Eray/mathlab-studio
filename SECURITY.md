@@ -13,6 +13,17 @@ Upstream cezar's policy is preserved in `docs/upstream/cezar-SECURITY.md`. This 
   briefly exposes the value in the local process list.
 - `redact()` scrubs key/token patterns from every event, log and export.
 
+## Email bridge (Muse)
+- Off by default. When on, MathLab sends research requests from the user's own address to the user's own
+  Muse address only. The Gmail app password is stored by the user in the Keychain (`email_app_password`).
+- Replies are untrusted: sender must equal the configured Muse address, the subject must carry the request
+  token, Gmail replies must pass DKIM/SPF for the sender domain, quoted text is stripped, and imported
+  literature stays UNVERIFIED until resolved against a registry.
+
+## Antigravity (agy)
+- Runs only after an explicit, revocable risk acknowledgement; write/shell/MCP tools are hard-denied via
+  agy's own settings and `--sandbox`. agy injects `~/.gemini/AGENTS.md` into prompts (documented limitation).
+
 ## Network surface
 - The server binds to `127.0.0.1` only. Requests must carry a loopback `Host` (DNS rebinding),
   any `Origin` must be loopback, and mutating requests must be `application/json` (cross-site

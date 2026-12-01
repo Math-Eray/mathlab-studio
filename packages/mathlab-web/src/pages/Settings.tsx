@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { KeyRound, RefreshCw, ShieldAlert, Terminal } from 'lucide-react';
+import { KeyRound, Mail, RefreshCw, ShieldAlert, Terminal } from 'lucide-react';
 import { api, useResource } from '../api';
 import { Badge, Button, Dot, Panel, Code, cn } from '../ui';
 
@@ -47,6 +47,11 @@ export function Settings() {
         </Panel>
 
         <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
+          <AntigravityPanel settings={settings} onChange={() => { reloadSettings(); api('/providers?fresh=1').then(reload); }} />
+          <MuseEmailPanel settings={settings} onChange={reloadSettings} />
+        </div>
+
+        <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
           <Panel title="Default billing mode" bodyClass="p-3">
             <div className="grid grid-cols-3 gap-1 rounded-[8px] border border-line bg-panel-2 p-1">
               {['subscription', 'hybrid', 'api'].map((m) => <button key={m} onClick={() => setRunMode(m)} className={cn('h-[28px] rounded-[6px] text-[12px] capitalize', settings?.runMode === m ? 'bg-panel text-ink shadow-sm' : 'text-ink-3 hover:text-ink-2')}>{m}</button>)}
@@ -82,5 +87,47 @@ export function Settings() {
         <Panel title="Workspace" bodyClass="p-3"><div className="mono text-[11.5px] text-ink-2">{settings?.workspaceRoot}</div></Panel>
       </div>
     </div>
+  );
+}
+
+function AntigravityPanel({ settings, onChange }: { settings: any; onChange: () => void }) {
+  const [agree, setAgree] = useState(false);
+  const ack = settings?.antigravityPolicyAcknowledgedAt;
+  return (
+    <Panel title={<span className="flex items-center gap-1.5"><ShieldAlert size={13} className={ack ? 'text-warn' : 'text-bad'} /> Gemini via Antigravity CLI (agy)</span>} sub={ack ? `risk accepted ${new Date(ack).toLocaleString()}` : 'off'} bodyClass="flex flex-col gap-2 p-3 text-[12px]">
+      <p className="text-ink-2">Google's Antigravity FAQ says headless <span className="mono">agy</span> is for your own scripts and CI, and that wrapping it inside third-party applications is <b>not supported on consumer plans</b>; using it this way can lead to account suspension. MathLab only runs it after you accept this risk.</p>
+      <p className="text-[11.5px] text-ink-3">Known limitation: agy always injects your global <span className="mono">~/.gemini/AGENTS.md</span> (your ctxport profile). MathLab tells the model to ignore it; exclude the antigravity target in ctxport for clean contexts.</p>
+      {ack ? <Button variant="outline" size="sm" className="self-start" onClick={() => api('/antigravity/acknowledge', { json: { accept: false } }).then(onChange)}>Revoke and disable agy</Button>
+        : <div className="flex items-center gap-2"><label className="flex items-center gap-1.5 text-[12px]"><input type="checkbox" checked={agree} onChange={(e) => setAgree(e.target.checked)} /> I understand and accept the account risk</label><Button size="sm" variant="primary" disabled={!agree} onClick={() => api('/antigravity/acknowledge', { json: { accept: true } }).then(onChange)}>Enable agy</Button></div>}
+    </Panel>
+  );
+}
+
+function MuseEmailPanel({ settings, onChange }: { settings: any; onChange: () => void }) {
+  const cur = settings?.museEmail ?? { enabled: false, museAddress: '', userAddress: '', transport: 'gmail' };
+  const [form, setForm] = useState<any>(null);
+  const f = form ?? cur;
+  const [pw, setPw] = useState('');
+  const [msg, setMsg] = useState<string>();
+  const save = async (next = f) => { await api('/settings', { method: 'PUT', json: { museEmail: next } }); setForm(null); onChange(); };
+  const input = 'h-[28px] rounded-[7px] border border-line bg-panel-2 px-2 text-[12px] outline-none focus:border-accent';
+  return (
+    <Panel title={<span className="flex items-center gap-1.5"><Mail size={13} /> Muse by email</span>} sub={cur.enabled ? 'on' : 'off — manual handoff'} bodyClass="flex flex-col gap-2 p-3 text-[12px]">
+      <p className="text-ink-3 text-[11.5px]">MathLab emails each literature / novelty request <b>from your address</b> to your Muse's <span className="mono">@muse.ai</span> address and imports its reply automatically. Verify your address with Muse first so it treats your mail as instructions.</p>
+      <div className="grid grid-cols-[120px_1fr] items-center gap-2">
+        <span className="text-ink-3">Muse address</span><input className={input} placeholder="yourmuse@muse.ai" value={f.museAddress} onChange={(e) => setForm({ ...f, museAddress: e.target.value })} />
+        <span className="text-ink-3">Your address</span><input className={input} placeholder="you@gmail.com" value={f.userAddress} onChange={(e) => setForm({ ...f, userAddress: e.target.value })} />
+        <span className="text-ink-3">Send / read via</span>
+        <select className={input} value={f.transport} onChange={(e) => setForm({ ...f, transport: e.target.value })}><option value="gmail">Gmail (IMAP/SMTP, app password)</option><option value="mail-app">macOS Mail.app (no password)</option></select>
+        {f.transport === 'gmail' && <><span className="text-ink-3">App password</span><div className="flex gap-1.5"><input type="password" autoComplete="off" className={cn(input, 'flex-1')} placeholder={settings?.secrets?.email_app_password ? 'stored in Keychain — paste to replace' : 'myaccount.google.com/apppasswords'} value={pw} onChange={(e) => setPw(e.target.value)} /><Button size="sm" variant="outline" disabled={!pw} onClick={() => api('/secrets/email_app_password', { json: { value: pw } }).then(() => { setPw(''); setMsg('App password stored in the Keychain.'); onChange(); })}>Store</Button></div></>}
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <label className="flex items-center gap-1.5"><input type="checkbox" checked={!!f.enabled} onChange={(e) => setForm({ ...f, enabled: e.target.checked })} /> Send requests to Muse automatically</label>
+        <Button size="sm" variant="primary" onClick={() => save()}>Save</Button>
+        <Button size="sm" variant="outline" onClick={() => api('/muse-email/check', { method: 'POST' }).then((r: any) => setMsg(`${r.ok ? 'OK' : 'Failed'} — ${r.detail}`))}>Test connection</Button>
+        <Button size="sm" onClick={() => api('/muse-email/poll', { method: 'POST' }).then((r: any) => setMsg(`Checked inbox: ${r.filter((x: any) => x.imported).length} reply(ies) imported`))}>Check inbox now</Button>
+      </div>
+      {msg && <div className="text-[11.5px] text-ink-3">{msg}</div>}
+    </Panel>
   );
 }

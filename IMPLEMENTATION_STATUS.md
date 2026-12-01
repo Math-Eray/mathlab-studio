@@ -40,9 +40,9 @@ Last updated: 2026-11-30 (America/Toronto).
 | Codex provider (subscription) | DONE | restricted CODEX_HOME; real usage-limit detected; structured output verified on plain exec |
 | Codex isolation in restricted home | PARTIAL | implemented via cezar's restricted home; a live call inside it could not be made yet (quota) |
 | Gemini API / OpenAI API / Meta Model API | BLOCKED | implemented; no API keys configured → not live-tested |
-| Google subscription automation (Antigravity/Gemini CLI) | BLOCKED (policy) | Google's FAQ (Oct 2026): consumer plans may not be driven by third-party applications; agy also not installed. Manual Handoff is the default |
+| Google subscription via agy | DONE (user-accepted risk) | agy 1.5.20; real structured call to Gemini 4 Neon; default for solver:gemini and final:gemini (`gemini-4-neon-xhigh`); limitation: global AGENTS.md is injected |
 | Gemini Deep Think, student-plan specifics | BLOCKED | needs the user's account pages; no official programmatic access found |
-| Personal Muse agent | BLOCKED (no API) | Manual Handoff implemented |
+| Personal Muse agent | PARTIAL | Email bridge (Gmail IMAP/SMTP or Mail.app) implemented and tested with a fake transport; live test needs the user's Muse address + credentials |
 | State machine, budgets, stagnation, idempotency | DONE | |
 | Memory (SQLite/FTS5, proof graph, retrieval) | DONE | "vector" retrieval is a local hashed lexical vector, not neural embeddings |
 | Context manager | DONE | protected sections never truncated; untrusted wrapping |
@@ -86,5 +86,6 @@ Last updated: 2026-11-30 (America/Toronto).
 11. Verification box lacked the Lean file hash / statement-hash definition (the MAJOR issue of the last reviewer) → added; takes effect for new manuscripts.
 
 ## Next actions
+0. Configure Muse email (Muse address, verified sender, app password or Mail.app) and run one live request.
 1. After the Codex quota resets: run the default roster (GPT solver + Gemini handoff + Claude reviewer + triple review) end to end.
 2. Evaluation harness with metrics; Mathlib setup; Tauri/Windows packaging (see DEVELOPMENT_PLAN.md).

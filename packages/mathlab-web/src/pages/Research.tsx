@@ -98,6 +98,7 @@ function WaitingBar({ id, r, onDone }: { id: string; r: any; onDone: () => void 
           )}
           {(w.handoffs ?? []).map((h: any) => (
             <div key={h.handoffId} className="mt-2 rounded-[8px] border border-line bg-panel p-2.5">
+              {h.provider === 'muse-email' && /emailed to Muse/.test(w.detail) && <div className="mb-1.5 flex items-center gap-2 text-[11.5px] text-ink-2">Request emailed to your Muse — MathLab checks the inbox every 2 minutes and resumes automatically. <Button size="sm" variant="outline" onClick={() => run(() => api('/muse-email/poll', { method: 'POST' }))}>Check inbox now</Button></div>}
               <div className="flex items-center gap-2 text-[11.5px]"><Badge tone="warn">{h.slot}</Badge><span className="mono text-ink-3">{h.provider}</span><span className="mono text-[10.5px] text-ink-3">{h.handoffId}</span>
                 <Button size="sm" className="ml-auto" onClick={async () => { const t = await fetch(`/api/v1/research/${id}/file?path=${encodeURIComponent(rel(h.promptPath))}`).then((x) => x.text()); setPrompt({ ...prompt, [h.handoffId]: t }); await navigator.clipboard?.writeText(t).catch(() => undefined); }}>Show &amp; copy prompt</Button></div>
               {prompt[h.handoffId] && <Code className="mt-2 max-h-[180px]">{prompt[h.handoffId]!}</Code>}

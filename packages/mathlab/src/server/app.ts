@@ -18,6 +18,8 @@ import { describeTools } from '../tools/registry.ts';
 import { exportPackage } from '../export/package.ts';
 import { RESEARCH_STATES } from '../types.ts';
 import { listSkills } from '../skills.ts';
+import { pollEmailHandoffs } from '../email/watcher.ts';
+import { MuseEmailProvider } from '../providers/muse-email.ts';
 
 const LOOPBACK = /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/;
 const CreateBody = z.object({
@@ -61,18 +63,29 @@ export function createApp(engine: ResearchEngine, opts: { staticDir?: string } =
     }));
     return c.json(out.filter((p: any) => !p.capabilities?.is_mock || process.env.MATHLAB_TEST === '1'));
   });
+  api.post('/antigravity/acknowledge', async (c) => {
+    const { accept } = (await c.req.json()) as { accept: boolean };
+    const s = loadSettings();
+    if (accept) { s.antigravityPolicyAcknowledgedAt = new Date().toISOString(); s.antigravityPolicyAcknowledgement = 'Accepted in Settings → Providers after the policy text was shown.'; }
+    else { delete s.antigravityPolicyAcknowledgedAt; delete s.antigravityPolicyAcknowledgement; }
+    saveSettings(s); engine.registry.updateSettings(s); healthCache.clear();
+    return c.json({ acknowledgedAt: s.antigravityPolicyAcknowledgedAt ?? null });
+  });
+  api.post('/muse-email/check', async (c) => { const p = engine.registry.get('muse-email'); return c.json(p instanceof MuseEmailProvider ? await p.health_check() : { ok: false }); });
+  api.post('/muse-email/poll', async (c) => c.json(await pollEmailHandoffs(engine)));
   api.post('/providers/:id/auth', async (c) => c.json(await engine.registry.get(c.req.param('id')).authenticate()));
-  api.get('/settings', async (c) => c.json({ ...loadSettings(), secrets: { gemini_api_key: await hasSecret('gemini_api_key'), openai_api_key: await hasSecret('openai_api_key'), meta_api_key: await hasSecret('meta_api_key') } }));
+  api.get('/settings', async (c) => c.json({ ...loadSettings(), secrets: { gemini_api_key: await hasSecret('gemini_api_key'), openai_api_key: await hasSecret('openai_api_key'), meta_api_key: await hasSecret('meta_api_key'), email_app_password: await hasSecret('email_app_password') } }));
   api.put('/settings', async (c) => {
     const body = (await c.req.json()) as Partial<MathlabSettings>;
     const s = { ...loadSettings(), ...body };
-    if (body.antigravityPolicyAcknowledgedAt === undefined) delete (s as Partial<MathlabSettings>).antigravityPolicyAcknowledgedAt;
+    // The risk acknowledgement can only be set/cleared through its own endpoint, never as a side effect.
+    s.antigravityPolicyAcknowledgedAt = loadSettings().antigravityPolicyAcknowledgedAt; s.antigravityPolicyAcknowledgement = loadSettings().antigravityPolicyAcknowledgement;
     saveSettings(s); engine.registry.updateSettings(s);
     return c.json(s);
   });
   api.post('/secrets/:name', async (c) => {
     const name = c.req.param('name');
-    if (!['gemini_api_key', 'openai_api_key', 'meta_api_key'].includes(name)) return c.json({ error: 'unknown secret' }, 400);
+    if (!['gemini_api_key', 'openai_api_key', 'meta_api_key', 'email_app_password'].includes(name)) return c.json({ error: 'unknown secret' }, 400);
     const { value } = (await c.req.json()) as { value: string };
     try { await writeSecret(name, value); healthCache.clear(); return c.json({ stored: true }); } catch (e) { return err(c, e); }
   });

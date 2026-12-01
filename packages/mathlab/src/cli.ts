@@ -7,7 +7,7 @@
  *   mathlab status <id> | events <id> | list
  *   mathlab import <id> <provider> <handoffId> <answer-file> [--model "<reported model>"]
  *   mathlab approve <id> | reject <id> | skip-slot <id> <slot> "<reason>" | waive-literature <id>
- *   mathlab export <id>
+ *   mathlab export <id> | poll-email
  *   mathlab serve [--port 4747]            local API + desktop UI on 127.0.0.1
  */
 import { readFileSync } from 'node:fs';
@@ -19,6 +19,7 @@ import { ProviderRegistry, loadSettings } from './providers/registry.ts';
 import { ResearchEngine } from './engine/orchestrator.ts';
 import { exportPackage } from './export/package.ts';
 import { createApp } from './server/app.ts';
+import { pollEmailHandoffs, startEmailWatcher } from './email/watcher.ts';
 import { mathlabHome } from './util/system.ts';
 
 export function boot() {
@@ -63,12 +64,14 @@ async function main(argv: string[]) {
     case 'reject': await engine.humanAction(rest[0]!, { type: 'reject' }); return;
     case 'skip-slot': await engine.humanAction(rest[0]!, { type: 'skip-slot', slot: rest[1]!, reason: rest[2] ?? 'skipped by user' }); return;
     case 'waive-literature': await engine.humanAction(rest[0]!, { type: 'waive-literature', reason: rest[1] ?? 'waived by user' }); return;
+    case 'poll-email': console.log(JSON.stringify(await pollEmailHandoffs(engine, { resume: false }), null, 2)); return;
     case 'export': { const r = engine.research(rest[0]!); console.log((await exportPackage(engine, rest[0]!, { partial: r.state !== 'COMPLETED', reason: 'manual export' })).dir); return; }
     case 'serve': {
       const port = Number(flag('--port') ?? 4747);
       const here = dirname(fileURLToPath(import.meta.url));
       const app = createApp(engine, { staticDir: process.env.MATHLAB_WEB_DIR ?? join(here, '..', '..', 'mathlab-web', 'dist') });
       serve({ fetch: app.fetch, hostname: '127.0.0.1', port }, () => console.log(`MathLab Studio on http://127.0.0.1:${port}  (loopback only)`));
+      startEmailWatcher(engine);
       // Crash recovery: research that was mid-run when the process died is left PAUSED-able; nothing auto-spends.
       return new Promise(() => undefined);
     }
