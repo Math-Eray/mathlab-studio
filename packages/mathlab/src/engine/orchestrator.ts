@@ -25,7 +25,7 @@ import { verifyLean, THEOREM_NAME } from '../tools/lean.ts';
 import { searchAll } from '../literature/clients.ts';
 import { matchSkills } from '../skills.ts';
 import { verifyCitations } from '../literature/citations.ts';
-import { writeManuscript, exportPackage, manuscriptProblems } from '../export/package.ts';
+import { writeManuscript, exportPackage, manuscriptProblems, compilePdf } from '../export/package.ts';
 import {
   AlignmentOutput, CandidateOutput, FormalizationOutput, LiteratureRecord, ManuscriptOutput, NoveltyOutput, PlanOutput, ProblemInput, ResearchConfig, ReviewOutput,
   TERMINAL_STATES, type AgentSlot, type ResearchState,
@@ -44,7 +44,7 @@ export interface Working {
   literatureWaived?: boolean;
   waiting?: { kind: 'handoff' | 'approval' | 'statement' | 'blocked'; detail: string; remedy?: string; handoffs?: Array<{ slot: string; provider: string; handoffId: string; promptPath: string }>; resetsAt?: string };
   startedAt: string; modelCalls: number; toolExecutions: number; costUsd: number; contextTokensMax: number;
-  verifiedLemmas: number; lastIssueSignature?: string; nextActions: string[]; roundOpen?: boolean;
+  verifiedLemmas: number; lastIssueSignature?: string; nextActions: string[]; roundOpen?: boolean; manuscriptRevisions?: number;
 }
 
 type HandoffRef = { slot: string; provider: string; handoffId: string; promptPath: string };
@@ -412,6 +412,7 @@ export class ResearchEngine extends EventEmitter {
     if (verdict === 'PASS') {
       for (const n of graph.nodes(w.branchId)) if (n.kind === 'LEMMA' || n.kind === 'PROOF_STEP' || n.kind === 'THEOREM') if (n.status !== 'VERIFIED' && n.status !== 'SUPERSEDED') graph.setStatus(n.id, 'VERIFYING', { reviewedBy: reviewId });
       this.store.run('UPDATE candidates SET status = ? WHERE id = ?', 'REVIEW_PASSED', row.id);
+      w.stagnation = 0; this.store.saveWorking(id, w); // substantive progress
       const wantLean = cfg.mode === 'strict-formal' || (!!w.formal?.aligned);
       return wantLean ? 'FORMAL_VERIFICATION' : 'MANUSCRIPT_GENERATION';
     }
@@ -449,7 +450,7 @@ export class ResearchEngine extends EventEmitter {
     const cid = this.saveCandidate(id, repairer, value, result, String(row.id));
     for (const i of open) this.store.run("UPDATE issues SET status = 'ADDRESSED', resolved_by = ? WHERE id = ?", cid, i.id);
     // A new candidate gets a fresh formalization budget.
-    w.selectedCandidate = cid; w.formalAttempts = 0; w.lastLeanErrors = []; this.store.saveWorking(id, w);
+    w.selectedCandidate = cid; w.formalAttempts = 0; w.lastLeanErrors = []; w.manuscriptRevisions = 0; this.store.saveWorking(id, w);
     return value.computationsRequested.length || value.verdictOnStatement === 'DISPROVED' ? 'COUNTEREXAMPLE_SEARCH' : 'ADVERSARIAL_REVIEW';
   }
 
@@ -476,7 +477,7 @@ export class ResearchEngine extends EventEmitter {
       graph.addEdge(w.mainNodeId, vr, 'VERIFIED_BY');
       graph.setStatus(w.mainNodeId, 'VERIFIED', { lean: projectDir });
       w.formal.verified = true; w.formal.report = { ...report, projectDir, source: value.leanProof };
-      w.verifiedLemmas += 1;
+      w.verifiedLemmas += 1; w.stagnation = 0;
       this.store.addKnowledge({ scope: 'project', researchId: id, kind: 'formal', title: this.research(id).title, content: w.formal.statement, status: 'VERIFIED', source: 'lean-kernel', provenance: { fileHash: report.fileHash, axioms: report.axioms, toolchain: report.toolchain } });
       this.store.saveWorking(id, w);
       return 'MANUSCRIPT_GENERATION';
@@ -510,6 +511,7 @@ export class ResearchEngine extends EventEmitter {
       citations = await (this.opts.verifyCitations ?? verifyCitations)(value.bibtex, signal).catch((e) => [{ key: '*', status: 'ERROR' as const, detail: (e as Error).message }]);
       m = await writeManuscript(this, id, version, value, citations);
       if (m.pdf || !m.pdfAttempted) break;
+      if (m.infraFailure) { this.event(id, 'manuscript.pdf_infra_failure', { version, log: m.log.slice(-800) }); break; }
       this.event(id, 'manuscript.compile_failed', { version, log: m.log.slice(-1500) });
       ctx.add('issues', `Manuscript v${version} did not compile with LaTeX. Fix these errors:\n${m.log.slice(-1500)}`);
     }
@@ -526,6 +528,10 @@ export class ResearchEngine extends EventEmitter {
     const m = w.manuscript!;
     const tex = readFileSync(join(m.dir, 'paper.tex'), 'utf8');
     if (sha256(tex) !== m.hash) throw new Error('frozen manuscript changed on disk — refusing to review a different artefact');
+    if (!m.pdf && !existsSync(join(m.dir, 'paper.pdf'))) {
+      const c = await compilePdf(m.dir); // same .tex, same hash
+      if (c.pdf) { m.pdf = true; w.manuscript = m; this.store.saveWorking(id, w); this.event(id, 'manuscript.pdf_rebuilt', { version: m.version, hash: m.hash }); }
+    }
     const slots = this.slotsFor(id, 'final-reviewer').slice(0, cfg.budget.maxParallelReviewers);
     const results = await Promise.allSettled(slots.map((s) => {
       // Isolated context: manuscript + statements only. No other reviewer's verdict, no authorship, no confidence.
@@ -561,8 +567,12 @@ export class ResearchEngine extends EventEmitter {
       return 'NOVELTY_AUDIT';
     }
     const mathIssue = verdicts.some((v) => v.issues.some((i) => i.severity !== 'MINOR' && i.category !== 'exposition' && i.category !== 'unverifiable-citation'));
-    const repairs = this.store.get<{ n: number }>("SELECT count(*) AS n FROM reviews WHERE research_id = ? AND kind = 'final'", id)!.n;
-    if (repairs > 3 * cfg.budget.maxRepairAttempts) return 'PARTIAL_RESULT';
+    const finalRounds = this.store.get<{ n: number }>("SELECT count(DISTINCT artifact_hash) AS n FROM reviews WHERE research_id = ? AND kind = 'final'", id)!.n;
+    if (finalRounds > cfg.budget.maxRepairAttempts + 2) { this.event(id, 'final.rounds_exhausted', { finalRounds }); return 'PARTIAL_RESULT'; }
+    // The proof itself already passed adversarial review (and Lean, if run): first treat final-review
+    // findings as manuscript defects; only if they persist after two revisions reopen the proof.
+    const proofAccepted = !!w.formal?.verified || this.store.get<Row>('SELECT status FROM candidates WHERE id = ?', w.selectedCandidate)?.status === 'REVIEW_PASSED';
+    if (mathIssue && proofAccepted && (w.manuscriptRevisions ?? 0) < 2) { w.manuscriptRevisions = (w.manuscriptRevisions ?? 0) + 1; this.store.saveWorking(id, w); return 'MANUSCRIPT_GENERATION'; }
     return mathIssue ? 'PROOF_REPAIR' : 'MANUSCRIPT_GENERATION';
   }
 

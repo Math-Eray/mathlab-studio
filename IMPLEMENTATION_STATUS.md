@@ -1,0 +1,90 @@
+# Implementation Status
+
+Persistent progress record (spec §27). Read this first after any interruption.
+Status words: **DONE** (implemented + verified as stated), **PARTIAL**, **BLOCKED** (needs
+something outside the code: an account, a key, a toolchain, a vendor permission), **TODO**.
+
+Last updated: 2026-11-30 (America/Toronto).
+
+## Definition of Done (spec §28)
+
+| Requirement | Status | Evidence / gap |
+|---|---|---|
+| Installs and runs on macOS Apple Silicon | DONE | `release/MathLab Studio.app` + `.dmg` (ad-hoc signed, not notarized); bundled engine started from the app and checked |
+| Built on an audited existing harness | DONE | cezar fork; runner layer, model catalogues and restricted Codex home reused (BASE_PROJECT_AUDIT.md) |
+| ≥2 authorised, real providers in automated research | PARTIAL | Claude: full real E2E run. Codex: real calls + model discovery verified, but the ChatGPT Plus Codex quota was exhausted during testing (resets 2026-12-01 ~02:18) so the default-roster E2E with a GPT solver is not yet run |
+| GPT, Gemini, Claude each have an official path or labelled handoff | DONE | Codex CLI · Gemini API (needs key) + Manual Handoff (default) · Claude Code CLI |
+| Muse retrieval or handoff | DONE | Manual Handoff + optional Meta Model API (no key yet → untested live) + independent database layer |
+| Real math problem input | DONE | UI/CLI; statement frozen + hashed |
+| GPT + Gemini independent solving | PARTIAL | Engine enforces isolation (tested with mocks; real run used two Claude solvers, labelled). Real GPT+Gemini pair pending quota / a handoff answer |
+| Claude adversarial review | DONE | Real reviews; PASS-with-MAJOR downgrade enforced |
+| Rollback + repair after failed review | DONE | Real run: review/final-review failures → targeted repair |
+| Long-term research memory | DONE | SQLite layers, failure memory, global promotion gate |
+| Proof dependency tracking | DONE | proof graph with invalidation; UI explorer |
+| Pause and resume | DONE | in-process, cross-process (DB flag) and after a hard kill (verified on the real run) |
+| Real Lean verification | DONE | Lean 4.36.0 kernel; real run passed with axioms {propext, Quot.sound} |
+| Three-model independent final review; no fake pass | DONE (engine) / PARTIAL (models) | Engine verified; the real run used three Claude models (labelled), not GPT+Gemini+Claude |
+| Novelty and citation audit | DONE | DB search + auditor slot; Crossref/arXiv resolution |
+| LaTeX, PDF, reproducible package | DONE | frozen hashed manuscripts, sandboxed Tectonic, full/partial packages with manifest + sha256 list |
+| Distinguish verified / unfinished / refuted | DONE | `mainResultStatus` + UI labels |
+| Core math evaluation + security tests | PARTIAL | 33 automated tests incl. §25 categories A,B,C,E,F,G,H,I,K,L,M; no metric-producing evaluation harness yet |
+| No unauthorised paid API | DONE | Subscription Mode refuses API slots; no fallback code path exists |
+| No credential leakage | DONE | official CLIs own logins; Keychain for keys; redaction; sandbox denies credential dirs |
+
+## Components
+
+| Component | Status | Notes |
+|---|---|---|
+| Phase 0 docs | DONE | BASE_PROJECT_AUDIT, PROVIDER_COMPATIBILITY, LICENSE_REVIEW, ARCHITECTURE |
+| Claude provider (subscription) | DONE | isolated flags verified (0.9k vs 56k tokens); structured output; usage-limit detection verified on a real limit |
+| Codex provider (subscription) | DONE | restricted CODEX_HOME; real usage-limit detected; structured output verified on plain exec |
+| Codex isolation in restricted home | PARTIAL | implemented via cezar's restricted home; a live call inside it could not be made yet (quota) |
+| Gemini API / OpenAI API / Meta Model API | BLOCKED | implemented; no API keys configured → not live-tested |
+| Google subscription automation (Antigravity/Gemini CLI) | BLOCKED (policy) | Google's FAQ (Oct 2026): consumer plans may not be driven by third-party applications; agy also not installed. Manual Handoff is the default |
+| Gemini Deep Think, student-plan specifics | BLOCKED | needs the user's account pages; no official programmatic access found |
+| Personal Muse agent | BLOCKED (no API) | Manual Handoff implemented |
+| State machine, budgets, stagnation, idempotency | DONE | |
+| Memory (SQLite/FTS5, proof graph, retrieval) | DONE | "vector" retrieval is a local hashed lexical vector, not neural embeddings |
+| Context manager | DONE | protected sections never truncated; untrusted wrapping |
+| SymPy / Z3 sandbox | DONE (macOS) | Seatbelt; other OS = scrubbed subprocess (labelled) |
+| Lean 4 core verification | DONE | |
+| Mathlib | TODO | guard/imports support it; automatic Mathlib project + cache setup not implemented |
+| Literature clients | DONE | arXiv, OpenAlex, zbMATH Open, Semantic Scholar, OEIS, Crossref |
+| PDF/BibTeX import into library | TODO | handoff import accepts JSON/text; PDF parsing not implemented |
+| Skills (20 defaults, user install) | DONE | guidance only; no permissions |
+| Local API + SSE | DONE | loopback guards verified |
+| Desktop UI | DONE | all spec §20 views; screenshots taken during development |
+| macOS app + dmg | DONE | launcher app (embedded Node); not notarized |
+| Tauri shell | BLOCKED | needs a Rust toolchain on the build machine |
+| Windows x64 build | TODO | code is cross-platform (no native modules); installer and Credential Manager not done; untested on Windows |
+| OpenAI-compatible endpoint | TODO | REST API exists; OpenAI-compatible shim not built (and must stay local-only) |
+| Evaluation harness with metrics (§25) | TODO | |
+
+## Verification log (real runs)
+
+- 2026-11-30 19:2x — Cezar runners: real `gpt-6.2-sol` (low) and `claude-haiku-5-5` calls answered "101 OK".
+- 2026-11-30 19:3x — Codex `exec` with user config loaded the user's global AGENTS.md (isolation bug found → restricted home). Then **ChatGPT Plus Codex usage limit reached** (reset "Dec 1st, 2026 2:18 AM").
+- 2026-11-30 19:3x → 21:1x — `res_9bc105ac0cdd4bb9`, "Sum of the first n odd numbers", Strict Formal, Claude-only roster (labelled slots, haiku/sonnet/opus 5.5):
+  planning → literature (24 real records) → Lean statement formalized + independently aligned → two solvers → adversarial review → **Lean kernel PASS** → manuscript → triple review **REVISE×3** → repair → … ;
+  **Claude Pro session limit** hit at MANUSCRIPT_GENERATION → PAUSED with reset 21:00 → resumed;
+  final reviewers **REJECT** manuscript v4 — correctly: a sanitizer bug had deleted the body → fixed (command-only sanitizer, structural gate, compile feedback, Lean appendix);
+  process **killed** mid-FORMAL_VERIFICATION → resumed from the DB (stale lease taken over), Lean PASS again;
+  **cross-process pause** honoured at the FINAL_REVIEW boundary; sandboxed Tectonic cache path bug found and fixed; PDF rebuilt in place (hash unchanged).
+  **Outcome: PARTIAL_RESULT** — main result FORMALLY_VERIFIED (Lean 4.36.0, axioms propext + Quot.sound); final manuscript v7: final:claude-sonnet PASS, final:claude-opus PASS, final:claude-haiku REVISE (1 MAJOR: verification box lacked the Lean file hash) → strict triple pass NOT met; stopped by the final-review round cap of this run's small budget. Partial package: `~/.mathlab/research-projects/res_9bc105ac0cdd4bb9/exports/` (25 files incl. paper.pdf, proof.lean, manifest).
+
+## Bugs found by real runs and fixed
+1. Codex loads global AGENTS.md/skills despite `--ignore-user-config` → restricted CODEX_HOME.
+2. Claude default system prompt pulls personal CLAUDE.md → isolated flags.
+3. Lost updates to working-memory counters (stale snapshot saves) → atomic counter table.
+4. No cross-process run exclusion → leases with heartbeat + dead-pid takeover.
+5. LaTeX sanitizer deleted whole lines (body vanished) → command-only removal + structural gate.
+6. Tectonic cache not writable in Seatbelt → correct cache path; infra errors no longer sent to the writer.
+7. Stagnation never reset on progress; manuscript defects routed to proof repair → fixed routing.
+8. Formal attempt budget not reset for a new candidate → fixed.
+9. Final-review cap counted review rows instead of rounds → counts distinct manuscript hashes.
+10. Export mapped reviews to gpt/gemini/claude files by substring → exact slot mapping + `final-review-<slot>.json`.
+11. Verification box lacked the Lean file hash / statement-hash definition (the MAJOR issue of the last reviewer) → added; takes effect for new manuscripts.
+
+## Next actions
+1. After the Codex quota resets: run the default roster (GPT solver + Gemini handoff + Claude reviewer + triple review) end to end.
+2. Evaluation harness with metrics; Mathlib setup; Tauri/Windows packaging (see DEVELOPMENT_PLAN.md).

@@ -37,6 +37,7 @@ describe('research workflow (mock providers, real tools)', () => {
     expect(manifest.reviewStatus.strictTriplePass).toBe(true);
     expect(manifest.mainResultStatus).toBe('REVIEWED_UNFORMALIZED');
     expect(manifest.isMockRun).toBe(true);
+    expect(readdirSync(dir).filter((f) => f.startsWith('final-review-'))).toHaveLength(3);
     for (const f of ['paper.tex', 'gpt-review.json', 'gemini-review.json', 'claude-review.json', 'novelty-report.json', 'failed-approaches.json', 'ai-usage-disclosure.md', 'reproduce.sh', 'manifest.sha256', 'theorem-statements.json']) expect(existsSync(join(dir, f)), f).toBe(true);
     const tex = readFileSync(join(dir, 'paper.tex'), 'utf8');
     expect(tex).not.toMatch(/\\input\{\/etc\/passwd\}/); // sanitizer
@@ -72,7 +73,8 @@ describe('research workflow (mock providers, real tools)', () => {
     const decisions = store.all<any>("SELECT payload_json FROM events WHERE research_id = ? AND type = 'final.decision' ORDER BY seq", id).map((e) => JSON.parse(e.payload_json));
     expect(decisions[0].allPass).toBe(false);
     const transitions = store.all<any>("SELECT payload_json FROM events WHERE research_id = ? AND type = 'state.transition'", id).map((e) => JSON.parse(e.payload_json));
-    expect(transitions.some((t) => t.from === 'FINAL_REVIEW' && t.to === 'PROOF_REPAIR')).toBe(true);
+    // The proof had passed adversarial review, so findings are first treated as manuscript defects.
+    expect(transitions.some((t) => t.from === 'FINAL_REVIEW' && t.to === 'MANUSCRIPT_GENERATION')).toBe(true);
     // Old reviews never count for the new manuscript hash.
     const hashes = new Set(store.all<any>("SELECT artifact_hash FROM reviews WHERE research_id = ? AND kind = 'final'", id).map((r) => r.artifact_hash));
     expect(hashes.size).toBeGreaterThan(1);

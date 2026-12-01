@@ -62,7 +62,7 @@ export function Research({ id, tab }: { id: string; tab: string }) {
       <div className="min-h-0 flex-1 overflow-hidden">
         {t === 'workflow' && <WorkflowView id={id} r={r} events={stream.events} />}
         {t === 'agents' && <AgentsView id={id} r={r} agent={stream.agent} />}
-        {t === 'proof' && <ProofView id={id} />}
+        {t === 'proof' && <ProofView id={id} selected={w.selectedCandidate} />}
         {t === 'reviews' && <ReviewsView id={id} r={r} />}
         {t === 'verification' && <VerificationView id={id} r={r} />}
         {t === 'literature' && <LiteratureView id={id} />}

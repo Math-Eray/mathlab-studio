@@ -150,13 +150,16 @@ function ProofNodeBox({ data }: NodeProps) {
   );
 }
 const proofTypes = { p: ProofNodeBox };
-export function ProofView({ id }: { id: string }) {
+export function ProofView({ id, selected }: { id: string; selected?: string }) {
   const { data } = useResource<{ nodes: any[]; edges: any[] }>(`/research/${id}/graph`, 5000);
   const [sel, setSel] = useState<any>();
   const [hideSuperseded, setHide] = useState(true);
+  const candidates = useMemo(() => [...new Set((data?.nodes ?? []).map((n) => n.payload?.candidate).filter(Boolean))] as string[], [data]);
+  const [cand, setCand] = useState<string>();
+  const shown = cand ?? (selected && candidates.includes(selected) ? selected : candidates.at(-1));
   const { nodes, edges } = useMemo((): { nodes: Node[]; edges: Edge[] } => {
     if (!data) return { nodes: [] as Node[], edges: [] as Edge[] };
-    const list = data.nodes.filter((n) => !hideSuperseded || n.status !== 'SUPERSEDED');
+    const list = data.nodes.filter((n) => (!hideSuperseded || n.status !== 'SUPERSEDED') && (!n.payload?.candidate || n.payload.candidate === shown));
     const keep = new Set(list.map((n) => n.id));
     const g = new dagre.graphlib.Graph(); g.setGraph({ rankdir: 'TB', nodesep: 26, ranksep: 46 }); g.setDefaultEdgeLabel(() => ({}));
     list.forEach((n) => g.setNode(n.id, { width: 190, height: 52 }));
@@ -167,7 +170,7 @@ export function ProofView({ id }: { id: string }) {
       nodes: list.map((n) => ({ id: n.id, type: 'p', position: { x: g.node(n.id).x - 95, y: g.node(n.id).y - 26 }, data: { n } })),
       edges: es.map((e) => ({ id: e.id, source: e.src, target: e.dst, label: e.type === 'DEPENDS_ON' ? undefined : e.type.toLowerCase(), labelStyle: { fontSize: 9, fill: 'var(--ink-3)' }, labelBgStyle: { fill: 'var(--panel)' }, style: { stroke: e.type === 'CONTRADICTS' ? 'var(--bad)' : e.type === 'VERIFIED_BY' ? 'var(--ok)' : 'var(--line-strong)' }, markerEnd: { type: MarkerType.ArrowClosed, width: 12, height: 12, color: 'var(--line-strong)' } })),
     };
-  }, [data, hideSuperseded]);
+  }, [data, hideSuperseded, shown]);
   if (data && !data.nodes.length) return <Empty icon={<GitBranch size={20} />} title="No proof structure yet">Lemmas and steps appear here once a solver returns a candidate.</Empty>;
   return (
     <div className="grid h-full grid-cols-[minmax(0,1fr)_360px]">
@@ -178,6 +181,7 @@ export function ProofView({ id }: { id: string }) {
         <div className="absolute left-4 top-3 flex items-center gap-3 rounded-[7px] border border-line bg-panel px-2.5 py-1.5 text-[10.5px] text-ink-3">
           {[['VERIFIED', 'verified'], ['VERIFYING', 'reviewed / verifying'], ['UNPROVED', 'unproved'], ['ERROR', 'error'], ['NOT_STARTED', 'not started']].map(([s, l]) => <span key={s} className="flex items-center gap-1"><Dot tone={statusTone(s!)} />{l}</span>)}
           <label className="ml-2 flex items-center gap-1"><input type="checkbox" checked={hideSuperseded} onChange={(e) => setHide(e.target.checked)} /> hide superseded</label>
+          <select aria-label="Candidate" className="mono ml-2 rounded-[5px] border border-line bg-panel-2 px-1 py-0.5 text-[10.5px] text-ink-2" value={shown ?? ''} onChange={(e) => setCand(e.target.value)}>{candidates.map((c) => <option key={c} value={c}>{c}{c === selected ? ' (selected)' : ''}</option>)}</select>
         </div>
       </div>
       <aside className="overflow-y-auto border-l border-line bg-panel p-3">
