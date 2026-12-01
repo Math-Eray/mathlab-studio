@@ -91,7 +91,7 @@ export class MuseEmailProvider extends ManualHandoffProvider {
     if (!reply) return false;
     const att = reply.attachments.find((a) => /\.json$/i.test(a.filename)) ?? reply.attachments[0];
     const answer = att ? att.content : stripQuoted(reply.text);
-    this.importResponse(researchId, handoffId, answer, `Muse (email reply ${reply.date}${reply.auth === 'unchecked' ? ', sender authentication unchecked' : ''})`);
+    this.importResponse(researchId, handoffId, answer, `Muse (email reply ${reply.date}${reply.auth === 'unchecked' ? ', sender authentication unchecked' : ', DKIM/SPF pass'})`, 'email');
     return true;
   }
 }

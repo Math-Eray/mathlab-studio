@@ -42,7 +42,7 @@ Last updated: 2026-11-30 (America/Toronto).
 | Gemini API / OpenAI API / Meta Model API | BLOCKED | implemented; no API keys configured → not live-tested |
 | Google subscription via agy | DONE (user-accepted risk) | agy 1.5.20; real structured call to Gemini 4 Neon; default for solver:gemini and final:gemini (`gemini-4-neon-xhigh`); limitation: global AGENTS.md is injected |
 | Gemini Deep Think, student-plan specifics | BLOCKED | needs the user's account pages; no official programmatic access found |
-| Personal Muse agent | PARTIAL | Email bridge (Gmail IMAP/SMTP or Mail.app) implemented and tested with a fake transport; live test needs the user's Muse address + credentials |
+| Personal Muse agent | DONE (live) | Email bridge verified 2026-12-01: request sent from the user's Gmail to their @muse.ai agent, Muse replied by email after ~3 min (DKIM/SPF/DMARC pass), reply imported automatically and validated; references without DOI/arXiv stay UNVERIFIED |
 | State machine, budgets, stagnation, idempotency | DONE | |
 | Memory (SQLite/FTS5, proof graph, retrieval) | DONE | "vector" retrieval is a local hashed lexical vector, not neural embeddings |
 | Context manager | DONE | protected sections never truncated; untrusted wrapping |
@@ -86,6 +86,6 @@ Last updated: 2026-11-30 (America/Toronto).
 11. Verification box lacked the Lean file hash / statement-hash definition (the MAJOR issue of the last reviewer) → added; takes effect for new manuscripts.
 
 ## Next actions
-0. Configure Muse email (Muse address, verified sender, app password or Mail.app) and run one live request.
+0. (done) Muse email live test. Optional: ISBN resolution (Open Library) so textbook references can be verified.
 1. After the Codex quota resets: run the default roster (GPT solver + Gemini handoff + Claude reviewer + triple review) end to end.
 2. Evaluation harness with metrics; Mathlib setup; Tauri/Windows packaging (see DEVELOPMENT_PLAN.md).

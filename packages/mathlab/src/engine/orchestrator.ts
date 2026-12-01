@@ -261,7 +261,9 @@ export class ResearchEngine extends EventEmitter {
     if (!slot || w.literatureWaived || w.skippedSlots[slot.slot]) return 'FORMALIZING_PROBLEM';
     const ctx = this.baseContext(id, 'Find the most relevant existing literature: known proofs, equivalent or stronger theorems, known counterexamples, related open problems.');
     for (const h of this.retriever.literatureForContext(this.research(id).title, id, 15)) ctx.add('literature', { text: `${h.title}\n${h.text}`, source: h.id, untrusted: true });
-    const LitReport = z.object({ records: z.array(LiteratureRecord.partial().extend({ title: z.string() })), summary: z.string().optional() });
+    // Lenient on wording (Muse/other agents describe access in prose); strict on what we store.
+    const access = (v: unknown) => { const s = String(v ?? '').toLowerCase(); return /no access|not access|unavailable|paywall/.test(s) ? 'NO_ACCESS' : /full|read in full|section read|open access/.test(s) ? 'FULL_TEXT' : /abstract/.test(s) ? 'ABSTRACT_ONLY' : 'ABSTRACT_ONLY'; };
+    const LitReport = z.object({ records: z.array(LiteratureRecord.partial().extend({ title: z.string(), accessStatus: z.preprocess(access, z.enum(['FULL_TEXT', 'ABSTRACT_ONLY', 'NO_ACCESS'])).optional(), relevance: z.preprocess((v) => (typeof v === 'number' ? Math.max(0, Math.min(1, v)) : undefined), z.number().optional()), verification: z.any().optional() })), summary: z.string().optional() });
     const { value, result } = await this.callModel(id, 'LITERATURE_MUSE', slot, SYSTEM.literature!, ctx, LitReport, signal, { lenient: true });
     let n = 0;
     for (const rec of value.records) {

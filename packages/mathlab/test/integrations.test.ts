@@ -15,7 +15,8 @@ class FakeMail implements MailTransport {
   async check() { return { ok: true, detail: 'fake' }; }
 }
 const MUSE = 'ray-muse@muse.ai'; const ME = 'me@example.com';
-const litReply = { records: [{ title: 'On sums of odd numbers', doi: '10.1000/xyz', accessStatus: 'ABSTRACT_ONLY' }], summary: 'classical' };
+// Shape taken from the real Muse reply of 2026-12-01 (prose accessStatus, null identifiers).
+const litReply = { records: [{ title: 'On sums of odd numbers', authors: ['A. Author'], doi: null, arxivId: null, accessStatus: 'Open access; full text of the relevant section read', evidence: 'Section 2.5' }], summary: 'classical' };
 
 describe('Muse email bridge', () => {
   it('emails the request from the user to Muse, waits, imports the reply and auto-resumes', async () => {
@@ -42,6 +43,7 @@ describe('Muse email bridge', () => {
     const lit = engine.store.all<any>("SELECT * FROM literature WHERE research_id = ? AND source = 'muse-handoff'", id);
     expect(lit.map((l) => l.title)).toContain('On sums of odd numbers');
     expect(lit[0].verification).toBe('UNVERIFIED'); // never trusted until resolved
+    expect(lit[0].access_status).toBe('FULL_TEXT');
     expect(mail.sent).toHaveLength(1); // no duplicate email on resume
   });
 

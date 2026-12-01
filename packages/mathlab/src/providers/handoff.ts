@@ -39,7 +39,9 @@ export class ManualHandoffProvider extends BaseProvider {
     const p = this.paths(req);
     if (existsSync(p.response)) {
       const r = JSON.parse(readFileSync(p.response, 'utf8')) as { text?: string; json?: unknown; reportedModel?: string };
-      return { text: r.text ?? JSON.stringify(r.json ?? ''), json: r.json, reportedModel: r.reportedModel ? `${r.reportedModel} (user-reported)` : `${this.target.label} (model not reported)`, tokens: 0, costUsd: 0, durationMs: 0, provenance: 'manual-handoff' };
+      const r2 = r as { source?: string };
+      const label = r.reportedModel ? (r2.source === 'email' ? r.reportedModel : `${r.reportedModel} (user-reported)`) : `${this.target.label} (model not reported)`;
+      return { text: r.text ?? JSON.stringify(r.json ?? ''), json: r.json, reportedModel: label, tokens: 0, costUsd: 0, durationMs: 0, provenance: 'manual-handoff' };
     }
     if (!existsSync(p.request)) {
       writeFileSync(p.request, JSON.stringify({ handoffId: p.id, target: this.target.label, createdAt: new Date().toISOString(), system: req.system, prompt: req.prompt, jsonSchema: req.jsonSchema ?? null, requestedModel: req.model ?? null, requestedEffort: req.effort ?? null }, null, 2));
@@ -54,10 +56,10 @@ export class ManualHandoffProvider extends BaseProvider {
   }
 
   /** Import the user's answer. Accepts raw JSON text, fenced JSON, or plain text (then wrapped). */
-  importResponse(researchId: string, handoffId: string, answer: string, reportedModel?: string): void {
+  importResponse(researchId: string, handoffId: string, answer: string, reportedModel?: string, source: 'manual' | 'email' = 'manual'): void {
     const dir = ensureDir(this.handoffDir(researchId));
     let json: unknown;
     try { const m = /```(?:json)?\s*([\s\S]*?)```/.exec(answer); json = JSON.parse(m ? m[1]! : answer); } catch { json = undefined; }
-    writeFileSync(join(dir, `${handoffId}.response.json`), JSON.stringify({ text: answer, json, reportedModel, importedAt: new Date().toISOString() }, null, 2));
+    writeFileSync(join(dir, `${handoffId}.response.json`), JSON.stringify({ text: answer, json, reportedModel, source, importedAt: new Date().toISOString() }, null, 2));
   }
 }
