@@ -1,6 +1,6 @@
 /** Process, path and secure-credential helpers. The desktop front end never gets a shell: only the engine spawns fixed argv. */
 import { spawn, execFile } from 'node:child_process';
-import { existsSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync } from 'node:fs';
 import { homedir, platform } from 'node:os';
 import { join } from 'node:path';
 
@@ -39,6 +39,13 @@ export function runProcess(file: string, args: string[], opts: { cwd?: string; e
 
 export function which(cmd: string): Promise<string | null> {
   return new Promise((res) => execFile(platform() === 'win32' ? 'where' : 'which', [cmd], (err, out) => res(err ? null : out.toString().split(/\r?\n/)[0]!.trim() || null)));
+}
+
+/** Where CLIs usually live when a GUI-launched process has a minimal PATH. */
+export function commonBinDirs(): string[] {
+  const h = homedir(); const dirs = [join(h, '.local/bin'), join(h, '.claude/local'), '/opt/homebrew/bin', '/usr/local/bin'];
+  try { for (const v of readdirSync(join(h, '.nvm/versions/node')).sort().reverse()) dirs.push(join(h, '.nvm/versions/node', v, 'bin')); } catch { /* no nvm */ }
+  return dirs;
 }
 
 /** First existing candidate path or PATH lookup. */

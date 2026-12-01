@@ -11,7 +11,7 @@ import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { discoverClaudeModels } from '../../../cezar/src/core/claude-model-catalog.ts';
 import { BaseProvider, ProviderError, detectUsageLimit, type ExecuteRequest, type ExecuteResult, type HealthReport, type ModelInfo, type ProviderCapabilities } from './types.ts';
-import { ensureDir, mathlabHome, resolveBinary, runProcess } from '../util/system.ts';
+import { commonBinDirs, ensureDir, mathlabHome, resolveBinary, runProcess } from '../util/system.ts';
 
 const POLICY = {
   allowed: true,
@@ -25,7 +25,7 @@ export class ClaudeCliProvider extends BaseProvider {
   private modelCache: ModelInfo[] | null = null;
 
   private async binary(): Promise<string> {
-    this.bin ??= await resolveBinary(['claude'], [process.env.MATHLAB_CLAUDE_BIN ?? '', process.env.CEZ_CLAUDE_BIN ?? '']);
+    this.bin ??= await resolveBinary(['claude'], [process.env.MATHLAB_CLAUDE_BIN ?? '', process.env.CEZ_CLAUDE_BIN ?? '', ...commonBinDirs().map((d) => join(d, 'claude'))]);
     if (!this.bin) throw new ProviderError('NOT_INSTALLED', 'Claude Code CLI not found', { remedy: 'Install Claude Code (https://claude.com/claude-code) and run `claude auth login` in a terminal.' });
     return this.bin;
   }

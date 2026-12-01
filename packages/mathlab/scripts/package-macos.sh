@@ -40,8 +40,10 @@ RES="$(cd "$(dirname "$0")/../Resources" && pwd)"
 PORT="${MATHLAB_PORT:-4747}"
 LOGDIR="$HOME/.mathlab/logs"; mkdir -p "$LOGDIR"
 # GUI apps get a minimal PATH; take the user's login-shell PATH so the official CLIs (claude, codex, uv, lean) resolve.
-USER_PATH="$(/usr/bin/timeout 5 /bin/zsh -ilc 'printf %s "$PATH"' 2>/dev/null || true)"
-export PATH="${USER_PATH:+$USER_PATH:}$HOME/.local/bin:$HOME/.elan/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+# (macOS has no \`timeout\`; run the login shell in the background and give it 5 s.)
+TMP_PATH_FILE="$(mktemp)"; ( /bin/zsh -ilc 'printf %s "$PATH"' >"$TMP_PATH_FILE" 2>/dev/null & p=$!; ( sleep 5; kill $p 2>/dev/null ) & wait $p 2>/dev/null ) ; USER_PATH="$(cat "$TMP_PATH_FILE" 2>/dev/null)"; rm -f "$TMP_PATH_FILE"
+NVM_BINS="$(ls -d "$HOME"/.nvm/versions/node/*/bin 2>/dev/null | sort -r | tr '\n' ':')"
+export PATH="${USER_PATH:+$USER_PATH:}${NVM_BINS}$HOME/.local/bin:$HOME/.claude/local:$HOME/.elan/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
 export MATHLAB_WEB_DIR="$RES/web"
 if ! /usr/bin/curl -fsS "http://127.0.0.1:$PORT/api/v1/health" >/dev/null 2>&1; then
   nohup "$RES/node" --no-warnings "$RES/app/dist/mathlab.mjs" serve --port "$PORT" >>"$LOGDIR/server.log" 2>&1 &
