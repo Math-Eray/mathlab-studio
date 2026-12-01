@@ -64,9 +64,17 @@ atomic counters · append-only events · cancellation (AbortSignal → SIGTERM/S
 
 - The original statement is frozen (`original-problem.json`, written with `wx`, SHA-256 in DB).
 - First-round solvers get isolated contexts (no other candidate/review/confidence).
+- Solver strategy (`solverStrategy`): `parallel` (original) or `escalate` (Settings default since 2026-12-01): one
+  solver at a time in roster order; the engine moves to the next solver only on mathematical stuckness (a round
+  without a usable candidate, or the candidate still failing review after `escalateAfterRepairs` repairs). This is
+  not a provider fallback: usage limits, sign-in, policy and install errors still block the study, and only
+  user-configured solver slots are used. Every switch is an event (`solver.escalated`).
 - A reviewer `PASS` with any CRITICAL/MAJOR issue is downgraded to `REVISE` (`enforceVerdict`).
-- Final review: three fresh sessions, isolated contexts, same manuscript hash; no majority vote;
-  a missing reviewer is never a pass; reviews of an older hash never count.
+- Final review: fresh sessions, isolated contexts, same manuscript hash; no majority vote; a missing reviewer is
+  never a pass; reviews of an older hash never count. Without `finalReviewers` the original rule applies (three
+  reviewers, strict triple pass). With `finalReviewers` (Settings default: Claude only; Claude + Muse available)
+  exactly those slots must all PASS; the manifest records `reviewStatus.policy`/`policyPass` and `strictTriplePass`
+  stays false, so a single-reviewer pass is never presented as a triple review.
 - Lean: guards (sorry/admit/axiom/unsafe/native_decide/custom syntax/imports), statement lock,
   kernel check, `#print axioms` ⊆ trusted set. Mathlib (when used) is a pinned, read-only workspace reached through a recorded `LEAN_PATH`; it is never
   the sandbox's working directory nor writable. Automatic tactics (`exact?`, `simp?`, `aesop`, `decide`) produce candidate

@@ -53,7 +53,7 @@ export function NewResearch() {
             ))}
           </Panel>
           <Panel title={L('谁来做、用多大推理', 'Who does what, at which reasoning level')} sub={L('默认值来自设置，可以只改这一项研究', 'Defaults from Settings; change for this study only')}>
-            <RosterEditor slots={slots} onChange={setSlots} />
+            <RosterEditor slots={slots} onChange={setSlots} policy={settings ? { solverStrategy: settings.solverStrategy, finalReviewers: settings.finalReviewers } : undefined} />
           </Panel>
           {error && <div className="rounded-[8px] border border-bad/40 px-3 py-2 text-[12px] text-bad">{error}</div>}
           <div className="flex gap-2">

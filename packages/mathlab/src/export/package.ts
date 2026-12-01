@@ -165,14 +165,18 @@ export async function exportPackage(engine: ResearchEngine, id: string, opts: { 
   for (const f of existsSync(expDir) ? readdirSync(expDir) : []) copyFileSync(join(expDir, f), join(dir, 'experiments', f));
 
   const strictTriple = finals.length === 3 && finals.every((f) => f.verdict === 'PASS');
+  // Configured final-review policy: exactly these slots, all PASS on the current hash (no majority vote).
+  const policy = cfg.finalReviewers ?? null;
+  const policyPass = policy ? policy.every((slot) => finals.some((f) => f.slot === slot && f.verdict === 'PASS')) : strictTriple;
   const openIssues = engine.store.all<Row>("SELECT severity, category, location, description FROM issues WHERE research_id = ? AND status = 'OPEN'", id);
-  const mainStatus = r.state === 'REFUTED' ? 'REFUTED' : w.formal?.verified ? 'FORMALLY_VERIFIED' : finals.length ? (strictTriple ? 'REVIEWED_UNFORMALIZED' : 'REVIEW_INCOMPLETE_OR_FAILED') : 'UNPROVEN';
+  const mainStatus = r.state === 'REFUTED' ? 'REFUTED' : w.formal?.verified ? 'FORMALLY_VERIFIED' : finals.length ? (policyPass ? 'REVIEWED_UNFORMALIZED' : 'REVIEW_INCOMPLETE_OR_FAILED') : 'UNPROVEN';
   const used = slotsUsed(engine, id);
   put('research-summary.md', [
     `# ${r.title}`, '', `Research ID: ${id}`, `Final state: **${r.state}**${r.status_note ? ` — ${r.status_note}` : ''}`, `Main result status: **${mainStatus}**`, '',
     '## Original statement', '', r.statement, '',
     '## What was established', '', w.formal?.verified ? `- Lean 4 kernel-checked proof of the locked statement \`${w.formal.statement}\`.` : '- No formal (Lean) verification was completed.',
-    `- Independent final reviews on manuscript ${w.manuscript?.hash?.slice(0, 16) ?? '—'}: ${finals.map((f) => `${f.slot}=${f.verdict}`).join(', ') || 'none'} (strict triple pass: ${strictTriple ? 'yes' : 'no'}).`,
+    `- Independent final reviews on manuscript ${w.manuscript?.hash?.slice(0, 16) ?? '—'}: ${finals.map((f) => `${f.slot}=${f.verdict}`).join(', ') || 'none'} (${policy ? `final-review policy: ${policy.join(' + ')} must all pass — ${policyPass ? 'met' : 'NOT met'}; this is not the three-model triple review` : `strict triple pass: ${strictTriple ? 'yes' : 'no'}`}).`,
+    `- Solver strategy: ${cfg.solverStrategy}${cfg.solverStrategy === 'escalate' ? ` (switches: ${w.escalations ?? 0})` : ''}.`,
     `- Novelty audit: ${w.novelty?.classes.join(', ') ?? 'not run'}${w.novelty?.reclassification && w.novelty.reclassification !== 'NONE' ? ` → reclassified as ${w.novelty.reclassification}` : ''}.`, '',
     '## Open issues', '', ...(openIssues.length ? openIssues.map((i) => `- ${i.severity} ${i.category} @ ${i.location}: ${i.description}`) : ['- none recorded']), '',
     '## Next possible directions', '', ...(w.nextActions.length ? w.nextActions.map((a) => `- ${a}`) : ['- —']),
@@ -199,7 +203,7 @@ export async function exportPackage(engine: ResearchEngine, id: string, opts: { 
     artifactHashes: hashes, manuscriptHash: w.manuscript?.hash ?? null,
     modelVersions: used, researchConfiguration: { ...cfg, slots: cfg.slots },
     verificationStatus: { leanPassed: !!w.formal?.verified, leanStatementAligned: !!w.formal?.aligned, toolchain: leanRep?.toolchain ?? null, axioms: leanRep?.axioms ?? null },
-    reviewStatus: { strictTriplePass: strictTriple, finals: finals.map((f) => ({ slot: f.slot, model: f.model, verdict: f.verdict, hash: f.artifact_hash })), openIssues: openIssues.length },
+    reviewStatus: { policy: policy ?? 'triple', policyPass, strictTriplePass: strictTriple, finals: finals.map((f) => ({ slot: f.slot, model: f.model, verdict: f.verdict, hash: f.artifact_hash })), openIssues: openIssues.length },
     noveltyAuditStatus: w.novelty ?? null,
     requiredDependencies: { lean: leanRep?.toolchain ?? DEFAULT_TOOLCHAIN, latex: 'tectonic', python: 'sympy==1.14.0 mpmath==1.3.0 z3-solver==5.4.1.0 (only for experiments)' },
     softwareVersions: { mathlab: '0.1.0', node: process.version, leanVersion: leanRep?.leanVersion ?? null },

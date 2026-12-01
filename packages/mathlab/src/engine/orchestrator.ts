@@ -49,6 +49,8 @@ export interface Working {
   waiting?: { kind: 'handoff' | 'approval' | 'statement' | 'blocked'; detail: string; remedy?: string; handoffs?: Array<{ slot: string; provider: string; handoffId: string; promptPath: string }>; resetsAt?: string };
   startedAt: string; modelCalls: number; toolExecutions: number; costUsd: number; contextTokensMax: number;
   verifiedLemmas: number; lastIssueSignature?: string; nextActions: string[]; roundOpen?: boolean; manuscriptRevisions?: number;
+  /** Escalating solver strategy: index into the solver slots, repairs spent on the current solver, switches so far. */
+  activeSolver?: number; repairsThisSolver?: number; escalations?: number;
 }
 
 type HandoffRef = { slot: string; provider: string; handoffId: string; promptPath: string };
@@ -319,7 +321,9 @@ export class ResearchEngine extends EventEmitter {
     // A resumed round (after a handoff/limit pause) keeps its number so finished solver calls replay from cache.
     if (!w.roundOpen) { w.round += 1; w.candidatesThisRound = []; w.roundOpen = true; this.store.saveWorking(id, w); }
     this.store.run('UPDATE research SET round = ? WHERE id = ?', w.round, id);
-    const solvers = this.slotsFor(id, 'solver').filter((s) => !w.skippedSlots[s.slot]).slice(0, cfg.budget.maxParallelSolvers);
+    const available = this.slotsFor(id, 'solver').filter((s) => !w.skippedSlots[s.slot]);
+    // Escalating strategy: only the active solver works; others are used only after it got stuck.
+    const solvers = cfg.solverStrategy === 'escalate' ? available.slice((w.activeSolver ?? 0) % Math.max(1, available.length)).slice(0, 1) : available.slice(0, cfg.budget.maxParallelSolvers);
     if (!solvers.length) throw new NodeBlocked('blocked', 'No solver slot is available', { remedy: 'Configure at least one solver in Settings.' });
     const ctxFor = () => {
       // Independent first round: NO other model's candidates, reviews or confidence are included.
@@ -363,6 +367,7 @@ export class ResearchEngine extends EventEmitter {
     if (!pick) {
       w.stagnation += 1; this.store.saveWorking(id, w);
       this.event(id, 'selection.none', { round: w.round, stagnation: w.stagnation });
+      this.escalateSolver(id, 'no usable candidate this round');
       if (w.round >= this.config(id).budget.maxRounds) return 'PARTIAL_RESULT';
       return 'PARALLEL_PROVING';
     }
@@ -460,6 +465,14 @@ export class ResearchEngine extends EventEmitter {
     const w = this.working(id); const cfg = this.config(id);
     w.repairAttempts += 1; this.store.saveWorking(id, w);
     if (w.repairAttempts > cfg.budget.maxRepairAttempts) { this.event(id, 'repair.exhausted', { attempts: w.repairAttempts - 1 }); return 'PARTIAL_RESULT'; }
+    if (cfg.solverStrategy === 'escalate' && (w.repairsThisSolver ?? 0) >= cfg.budget.escalateAfterRepairs && this.escalateSolver(id, `candidate still failing after ${w.repairsThisSolver} repairs`)) {
+      // The stuck solver's candidate is set aside (kept for the record); the next solver starts a fresh round.
+      const fresh = this.working(id);
+      this.store.run('UPDATE candidates SET status = ? WHERE id = ?', 'ABANDONED_ESCALATED', fresh.selectedCandidate);
+      fresh.repairAttempts -= 1; fresh.roundOpen = false; this.store.saveWorking(id, fresh);
+      return 'PARALLEL_PROVING';
+    }
+    w.repairsThisSolver = (w.repairsThisSolver ?? 0) + 1; this.store.saveWorking(id, w);
     const row = this.store.get<Row>('SELECT * FROM candidates WHERE id = ?', w.selectedCandidate)!;
     const open = this.store.all<Row>("SELECT * FROM issues WHERE research_id = ? AND status = 'OPEN' ORDER BY created_at DESC LIMIT 30", id);
     const ctx = this.baseContext(id, [
@@ -590,7 +603,13 @@ export class ResearchEngine extends EventEmitter {
     if (mechProblems.length) { this.event(id, 'mechanical.check_failed', { stage: 'final-review', manuscriptHash: m.hash, problems: mechProblems }); throw new MechanicalCheckError(mechProblems); }
     this.event(id, 'mechanical.check_passed', { manuscriptHash: m.hash, leanVerified: !!w.formal?.verified });
     const resolved = this.resolvedIssues(id, 'final');
-    const slots = this.slotsFor(id, 'final-reviewer').slice(0, cfg.budget.maxParallelReviewers);
+    const policy = cfg.finalReviewers; // undefined → original strict triple rule
+    const configured = this.slotsFor(id, 'final-reviewer');
+    if (policy) {
+      const missing = policy.filter((p) => !configured.some((s) => s.slot === p));
+      if (missing.length) throw new NodeBlocked('blocked', `final-review policy names slot(s) not in the roster: ${missing.join(', ')}`, { remedy: 'Add the slot(s) to the roster or change the final-review setting, then resume.' });
+    }
+    const slots = (policy ? configured.filter((s) => policy.includes(s.slot)) : configured).slice(0, policy ? policy.length : cfg.budget.maxParallelReviewers);
     const results = await Promise.allSettled(slots.map((s) => {
       // Isolated context: manuscript + statements only. No other reviewer's verdict, no authorship, no confidence.
       const ctx = new ContextBuilder(cfg.budget.maxContextTokens)
@@ -616,12 +635,13 @@ export class ResearchEngine extends EventEmitter {
     });
     if (blocked.length) throw new NodeBlocked(blocked.some((b) => b.kind === 'blocked') ? 'blocked' : 'handoff', `Final review incomplete: ${blocked.map((b) => b.message).join(' | ')}`, { handoffs: blocked.flatMap((b) => b.extra.handoffs ?? []), remedy: 'A missing reviewer is never treated as PASS. Import the handoff answer(s) or restore the provider, then resume.' });
     writeFileSync(join(r.workspace, 'reviews', `final-v${m.version}.json`), JSON.stringify({ manuscriptHash: m.hash, verdicts }, null, 2));
-    const allPass = verdicts.length === 3 && verdicts.every((v) => v.verdict === 'PASS');
+    // No majority vote under either policy: every required reviewer must PASS on this hash.
+    const allPass = policy ? verdicts.length === policy.length && verdicts.every((v) => v.verdict === 'PASS') : verdicts.length === 3 && verdicts.every((v) => v.verdict === 'PASS');
     const formalOk = cfg.mode !== 'strict-formal' || !!w.formal?.verified;
     const citationsOk = m.citationProblems === 0;
-    this.event(id, 'final.decision', { allPass, formalOk, citationsOk, verdicts: verdicts.map((v) => `${v.slot}:${v.verdict}`), reviewers: verdicts.length });
+    this.event(id, 'final.decision', { allPass, passedPolicy: allPass, policy: policy ?? 'triple', formalOk, citationsOk, verdicts: verdicts.map((v) => `${v.slot}:${v.verdict}`), reviewers: verdicts.length });
     if (allPass && formalOk && citationsOk) return 'NOVELTY_AUDIT';
-    if (verdicts.length < 3 && verdicts.every((v) => v.verdict === 'PASS') && formalOk && citationsOk) {
+    if (!policy && verdicts.length < 3 && verdicts.every((v) => v.verdict === 'PASS') && formalOk && citationsOk) {
       // Fewer than three reviewers (user skipped one): never a strict pass; continue but record it.
       this.event(id, 'final.degraded', { reviewers: verdicts.length, note: 'strict triple-review condition NOT met' });
       return 'NOVELTY_AUDIT';
@@ -754,6 +774,22 @@ export class ResearchEngine extends EventEmitter {
     if (w.stagnation >= cfg.budget.stagnationThreshold) throw new BudgetStop('STAGNATED', `no substantive progress for ${w.stagnation} consecutive signals`);
   }
   private bumpTool(id: string): void { this.store.incr(id, 'toolExecutions', 1); }
+
+  /**
+   * Escalating solver strategy: move to the next solver slot (roster order, cyclic). Only mathematical
+   * stuckness calls this; usage limits, sign-in and policy errors block the research instead.
+   * Returns false when the strategy is not `escalate` or there is no other solver.
+   */
+  private escalateSolver(id: string, reason: string): boolean {
+    const cfg = this.config(id); const w = this.working(id);
+    const solvers = this.slotsFor(id, 'solver').filter((s) => !w.skippedSlots[s.slot]);
+    if (cfg.solverStrategy !== 'escalate' || solvers.length < 2) return false;
+    const from = solvers[(w.activeSolver ?? 0) % solvers.length]!;
+    w.activeSolver = ((w.activeSolver ?? 0) + 1) % solvers.length; w.repairsThisSolver = 0; w.escalations = (w.escalations ?? 0) + 1;
+    this.store.saveWorking(id, w);
+    this.event(id, 'solver.escalated', { from: from.slot, to: solvers[w.activeSolver]!.slot, reason, escalations: w.escalations });
+    return true;
+  }
 
   /** Ablation switches are honoured only inside the evaluation harness (MATHLAB_EVAL=1). */
   ablations(id: string): { literature: boolean; adversarialReview: boolean } {

@@ -7,12 +7,12 @@ interface Choice { key: string; provider: string; base?: string; label: string; 
 
 const ROLE: Record<string, [string, string, string, string]> = {
   planner: ['规划', 'Planning', '读题、拆解问题', 'Fixes the statement and plan'],
-  solver: ['求证', 'Prover', '独立给出证明（两位互不可见）', 'Independent proofs'],
+  solver: ['求证', 'Prover', '独立给出证明', 'Independent proof'],
   reviewer: ['审稿', 'Referee', '严格挑错', 'Hunts for errors'],
   repairer: ['修复', 'Repair', '按审稿意见修证明', 'Fixes reviewed issues'],
   formalizer: ['Lean 形式化', 'Lean', '把证明写成 Lean 4', 'Writes the Lean proof'],
   writer: ['写论文', 'Writer', '撰写 LaTeX 论文', 'Writes the paper'],
-  'final-reviewer': ['终审', 'Final review', '独立终审（三位）', 'Independent final review'],
+  'final-reviewer': ['终审', 'Final review', '独立终审', 'Independent final review'],
   literature: ['文献', 'Literature', '文献检索', 'Literature search'],
   novelty: ['原创性', 'Novelty', '原创性审核', 'Novelty audit'],
 };
@@ -53,7 +53,21 @@ function choiceOf(s: Slot, choices: Choice[]): Choice | undefined {
 }
 function effortOf(s: Slot): string | undefined { return s.provider === 'antigravity-cli' ? /-(low|medium|high|xhigh)$/.exec(s.model ?? '')?.[1] : s.effort; }
 
-export function RosterEditor({ slots, onChange }: { slots: Slot[]; onChange: (s: Slot[]) => void }) {
+export interface RosterPolicy { solverStrategy?: 'parallel' | 'escalate'; finalReviewers?: string[] }
+
+/** What a slot does under the current solver / final-review policy (shown under the role name). */
+function policyNote(s: Slot, slots: Slot[], p?: RosterPolicy): [string, string] | null {
+  if (!p) return null;
+  if (s.role === 'solver') {
+    const i = slots.filter((x) => x.role === 'solver').findIndex((x) => x.slot === s.slot);
+    if (p.solverStrategy === 'escalate') return i === 0 ? ['先由这一位求证', 'Proves first'] : [`第 ${i + 1} 位：前一位卡壳时才启用`, `#${i + 1}: used only when the previous one is stuck`];
+    return ['与其他求证者同时独立求证（互不可见）', 'Works in parallel, independently'];
+  }
+  if (s.role === 'final-reviewer' && p.finalReviewers) return p.finalReviewers.includes(s.slot) ? ['必须通过', 'Must pass'] : ['当前终审设置未使用', 'Not used by the final-review setting'];
+  return null;
+}
+
+export function RosterEditor({ slots, onChange, policy }: { slots: Slot[]; onChange: (s: Slot[]) => void; policy?: RosterPolicy }) {
   const choices = useModelChoices();
   const groups = [...new Set(choices.map((c) => c.group))];
   const field = 'h-[32px] w-full rounded-[8px] border border-line bg-panel px-2 text-[12.5px] text-ink outline-none focus:border-accent';
@@ -69,7 +83,7 @@ export function RosterEditor({ slots, onChange }: { slots: Slot[]; onChange: (s:
         const c = choiceOf(s, choices); const e = effortOf(s); const role = ROLE[s.role] ?? [s.role, s.role, '', ''];
         return (
           <div key={s.slot} className="grid grid-cols-1 items-center gap-2 px-4 py-2.5 sm:grid-cols-[150px_minmax(0,1fr)_150px]">
-            <div><div className="text-[13px] font-semibold text-ink">{L(role[0], role[1])}{s.slot.includes(':') && <span className="ml-1 text-[11.5px] font-normal text-ink-3">{s.slot.split(':')[1]}</span>}</div><div className="text-[11.5px] text-ink-3">{L(role[2], role[3])}</div></div>
+            <div><div className="text-[13px] font-semibold text-ink">{L(role[0], role[1])}{s.slot.includes(':') && <span className="ml-1 text-[11.5px] font-normal text-ink-3">{s.slot.split(':')[1]}</span>}</div><div className="text-[11.5px] text-ink-3">{(() => { const n = policyNote(s, slots, policy); return n ? L(n[0], n[1]) : L(role[2], role[3]); })()}</div></div>
             <select aria-label={L('模型', 'Model')} className={field} value={c?.key ?? ''} onChange={(ev) => { const nc = choices.find((x) => x.key === ev.target.value); if (nc) set(i, nc, e); }}>
               {!c && <option value="">{s.provider}{s.model ? ` / ${s.model}` : ''}</option>}
               {groups.map((g) => <optgroup key={g} label={g}>{choices.filter((x) => x.group === g).map((x) => <option key={x.key} value={x.key}>{x.label}</option>)}</optgroup>)}

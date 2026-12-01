@@ -23,6 +23,7 @@ import { createApp } from './server/app.ts';
 import { pollEmailHandoffs, startEmailWatcher } from './email/watcher.ts';
 import { mathlabHome } from './util/system.ts';
 import { mathlibStatus, setupMathlib, MATHLIB } from './tools/mathlib.ts';
+import { policyFrom } from './providers/registry.ts';
 
 export function boot() {
   const settings = loadSettings();
@@ -61,7 +62,7 @@ async function main(argv: string[]) {
       if (!title || !statement) throw new Error('usage: mathlab new "<title>" "<statement>"');
       const slots = flag('--slots') ? JSON.parse(readFileSync(flag('--slots')!, 'utf8')) : settings.defaultSlots;
       const budget = flag('--budget') ? JSON.parse(readFileSync(flag('--budget')!, 'utf8')) : {};
-      console.log(engine.create({ title, statement }, { mode: rest.includes('--strict') ? 'strict-formal' : 'exploratory', runMode: settings.runMode, slots, budget }));
+      console.log(engine.create({ title, statement }, { mode: rest.includes('--strict') ? 'strict-formal' : 'exploratory', runMode: settings.runMode, slots, budget, ...policyFrom({}, settings) }));
       return;
     }
     case 'run': console.log('final state:', await engine.run(rest[0]!)); return status(engine, rest[0]!);

@@ -118,7 +118,7 @@ describe('configurations A/B/C (mock models)', () => {
       const reg = mockRegistry(problems);
       const guard = new BudgetGuard({ maxCalls: 500 });
       for (const p of reg.list()) if ((await p.discover_capabilities()).is_mock) reg.register(new BudgetedProvider(p, guard));
-      const opts: EvalOptions = { config: 'C', suite: 'smoke', mock: true, budget: { maxCalls: 500 }, leanAttempts: 3, solvers: 1, maxCallsPerProblem: 40, ablations: { literature: true, adversarialReview: true }, outDir: out(), ...o };
+      const opts: EvalOptions = { config: 'C', suite: 'smoke', mock: true, budget: { maxCalls: 500 }, leanAttempts: 3, solvers: 1, solverStrategy: 'parallel', maxCallsPerProblem: 40, ablations: { literature: true, adversarialReview: true }, outDir: out(), ...o };
       return runEval({ registry: reg, slots: MOCK_SLOTS, guard, home: mkdtempSync(join(tmpdir(), 'evalC-')) }, problems, opts, { search: offlineSearch, verifyCitations: async () => [] });
     };
     const full = await run({});

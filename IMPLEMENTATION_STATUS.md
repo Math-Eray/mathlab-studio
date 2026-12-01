@@ -23,7 +23,8 @@ Last updated: 2026-11-30 (America/Toronto).
 | Proof dependency tracking | DONE | proof graph with invalidation; UI explorer |
 | Pause and resume | DONE | in-process, cross-process (DB flag) and after a hard kill (verified on the real run) |
 | Real Lean verification | DONE | Lean 4.36.0 kernel; real run passed with axioms {propext, Quot.sound} |
-| Three-model independent final review; no fake pass | DONE (engine) / PARTIAL (models) | Engine verified; the real run used three Claude models (labelled), not GPT+Gemini+Claude |
+| Three-model independent final review; no fake pass | DONE (engine) / PARTIAL (models) | Engine verified; the real run used three Claude models (labelled), not GPT+Gemini+Claude. **User decision 2026-12-01:** new studies use a configurable final-review policy, default Claude only (Claude + Muse or the triple rule selectable in Settings). Invariant changed with tests (`test/policy.test.ts`): still no majority vote, missing reviewer never passes, manifest records the policy and keeps `strictTriplePass` false. |
+| Solver strategy (one model at a time, switch when stuck) | DONE (tests) / unverified live | **User decision 2026-12-01**, Settings default `escalate`. Switch triggers: no usable candidate in a round, or the candidate still fails review after `escalateAfterRepairs` (default 3) repairs; limits/auth never switch (tested). Existing studies keep `parallel`. Not yet observed in a real run; the trigger thresholds are a first guess to be tuned with the evaluation harness. |
 | Novelty and citation audit | DONE | DB search + auditor slot; Crossref/arXiv resolution |
 | LaTeX, PDF, reproducible package | DONE | frozen hashed manuscripts, sandboxed Tectonic, full/partial packages with manifest + sha256 list |
 | Distinguish verified / unfinished / refuted | DONE | `mainResultStatus` + UI labels |

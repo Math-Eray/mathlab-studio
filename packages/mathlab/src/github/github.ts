@@ -119,7 +119,7 @@ export function localReadiness(f: { state: string; leanVerified: boolean; strict
   const novel = (f.novelty ?? []).some((c) => /POSSIBLY_NOVEL/.test(c));
   const reasons: Readiness['reasons'] = [
     { ok: f.leanVerified, zh: f.leanVerified ? 'Lean 内核验证通过' : '没有 Lean 验证', en: f.leanVerified ? 'Lean kernel check passed' : 'No Lean check' },
-    { ok: f.strictTriple, zh: f.strictTriple ? '三位独立终审全部通过' : f.finals ? '三位终审没有全部通过' : '还没有终审', en: f.strictTriple ? 'All three final reviews passed' : 'Final reviews incomplete' },
+    { ok: f.strictTriple, zh: f.strictTriple ? `所有指定终审全部通过（${f.finals} 位）` : f.finals ? '指定终审没有全部通过' : '还没有终审', en: f.strictTriple ? `All required final reviews passed (${f.finals})` : 'Final reviews incomplete' },
     { ok: novel && !known, zh: known ? '原创性审核：结果已知' : novel ? '原创性审核：可能是新结果' : '还没做原创性审核', en: known ? 'Novelty: known result' : novel ? 'Novelty: possibly new' : 'Novelty not audited' },
     { ok: f.citationProblems === 0, zh: f.citationProblems === 0 ? '引用都已核实' : f.citationProblems == null ? '还没有论文' : `${f.citationProblems} 条引用未核实`, en: f.citationProblems === 0 ? 'Citations verified' : 'Citations not all verified' },
   ];
