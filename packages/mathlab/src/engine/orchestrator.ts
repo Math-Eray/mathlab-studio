@@ -25,7 +25,8 @@ import { verifyLean, THEOREM_NAME } from '../tools/lean.ts';
 import { searchAll } from '../literature/clients.ts';
 import { matchSkills } from '../skills.ts';
 import { verifyCitations } from '../literature/citations.ts';
-import { writeManuscript, exportPackage, manuscriptProblems, compilePdf } from '../export/package.ts';
+import { writeManuscript, exportPackage, manuscriptProblems, compilePdf, renderManuscriptTex, manuscriptLeanFacts } from '../export/package.ts';
+import { applyReviewRules, checkManuscriptMechanics, generatedSectionProblems, quotedStatementProblems, MechanicalCheckError, MECHANICAL_REVIEW_RULE, RESOLVED_ISSUE_RULE, type AdjustedIssue, type ResolvedIssue } from './mechanical.ts';
 import {
   AlignmentOutput, CandidateOutput, FormalizationOutput, LiteratureRecord, ManuscriptOutput, NoveltyOutput, PlanOutput, ProblemInput, ResearchConfig, ReviewOutput,
   TERMINAL_STATES, type AgentSlot, type ResearchState,
@@ -404,9 +405,13 @@ export class ResearchEngine extends EventEmitter {
       : 'Referee this candidate proof of the ORIGINAL statement. Find every error.');
     ctx.add('dependencies', { text: `Candidate ${row.id} (artifact hash ${row.artifact_hash}):\n${JSON.stringify({ lemmas: c.lemmas, proofSteps: c.proofSteps, assumptions: c.assumptions, counterexample: c.counterexample, unresolvedObligations: c.unresolvedObligations, proofLatex: c.proofLatex }, null, 1)}`, source: String(row.id), untrusted: true });
     if (existsSync(evidencePath)) ctx.add('dependencies', { text: `Sandboxed computation results (exact, but only evidence for the computed cases):\n${readFileSync(evidencePath, 'utf8').slice(0, 6000)}`, source: 'experiments' });
-    const { value, result } = await this.callModel(id, 'ADVERSARIAL_REVIEW', this.slot(id, 'reviewer'), SYSTEM.reviewer!, ctx, ReviewOutput, signal, { freshSession: true });
-    const verdict = enforceVerdict(value);
-    const reviewId = this.saveReview(id, 'adversarial', this.slot(id, 'reviewer'), result, 'candidate', String(row.id), String(row.artifact_hash), verdict, value);
+    const resolved = this.resolvedIssues(id, 'adversarial');
+    this.addResolvedIssues(ctx, resolved);
+    const { value: raw, result } = await this.callModel(id, 'ADVERSARIAL_REVIEW', this.slot(id, 'reviewer'), SYSTEM.reviewer!, ctx, ReviewOutput, signal, { freshSession: true });
+    const ruled = applyReviewRules(raw, { resolved, mechanicalVerified: false, sim: Retriever.similarity });
+    const verdict = ruled.verdict;
+    const value = { ...raw, issues: ruled.issues.filter((i) => !i.duplicateOf) };
+    const reviewId = this.saveReview(id, 'adversarial', this.slot(id, 'reviewer'), result, 'candidate', String(row.id), String(row.artifact_hash), verdict, raw, ruled.issues, ruled.adjustments);
     const graph = new ProofGraph(this.store, id);
 
     if (c.verdictOnStatement === 'DISPROVED') {
@@ -518,9 +523,15 @@ export class ResearchEngine extends EventEmitter {
       const { value } = await this.callModel(id, 'MANUSCRIPT_GENERATION', this.slot(id, 'writer'), SYSTEM.writer!, ctx, ManuscriptOutput, signal, { salt: `${prevVersion}-${attempt}` });
       const problems = manuscriptProblems(value.latexBody);
       if (problems.length) { this.event(id, 'manuscript.rejected', { problems }); ctx.add('issues', `Your previous manuscript was rejected by the structural gate: ${problems.join('; ')}.`); continue; }
-      version += 1;
       citations = await (this.opts.verifyCitations ?? verifyCitations)(value.bibtex, signal).catch((e) => [{ key: '*', status: 'ERROR' as const, detail: (e as Error).message }]);
-      m = await writeManuscript(this, id, version, value, citations);
+      const tex = renderManuscriptTex(this, id, value, citations);
+      const mech = this.mechanicsInput(id, tex);
+      const generated = generatedSectionProblems(mech);
+      if (generated.length) { this.event(id, 'mechanical.check_failed', { stage: 'manuscript', problems: generated }); throw new MechanicalCheckError(generated); }
+      const quoted = quotedStatementProblems(mech);
+      if (quoted.length) { this.event(id, 'manuscript.rejected', { problems: quoted }); ctx.add('issues', `Your previous manuscript was rejected by the mechanical statement check (Lean code quoted in the paper must match the Lean file verbatim; quote it exactly or not at all): ${quoted.join('; ')}.`); continue; }
+      version += 1;
+      m = await writeManuscript(this, id, version, value, citations, tex);
       if (m.pdf || !m.pdfAttempted) break;
       if (m.infraFailure) { this.event(id, 'manuscript.pdf_infra_failure', { version, log: m.log.slice(-800) }); break; }
       this.event(id, 'manuscript.compile_failed', { version, log: m.log.slice(-1500) });
@@ -543,25 +554,32 @@ export class ResearchEngine extends EventEmitter {
       const c = await compilePdf(m.dir); // same .tex, same hash
       if (c.pdf) { m.pdf = true; w.manuscript = m; this.store.saveWorking(id, w); this.event(id, 'manuscript.pdf_rebuilt', { version: m.version, hash: m.hash }); }
     }
+    // Mechanical gate: no reviewer is called on a manuscript whose generated sections or quoted Lean statements do not match the Lean run.
+    const mechProblems = checkManuscriptMechanics(this.mechanicsInput(id, tex));
+    if (mechProblems.length) { this.event(id, 'mechanical.check_failed', { stage: 'final-review', manuscriptHash: m.hash, problems: mechProblems }); throw new MechanicalCheckError(mechProblems); }
+    this.event(id, 'mechanical.check_passed', { manuscriptHash: m.hash, leanVerified: !!w.formal?.verified });
+    const resolved = this.resolvedIssues(id, 'final');
     const slots = this.slotsFor(id, 'final-reviewer').slice(0, cfg.budget.maxParallelReviewers);
     const results = await Promise.allSettled(slots.map((s) => {
       // Isolated context: manuscript + statements only. No other reviewer's verdict, no authorship, no confidence.
       const ctx = new ContextBuilder(cfg.budget.maxContextTokens)
         .add('statement', r.statement)
-        .add('task', `Referee the frozen manuscript with SHA-256 ${m.hash}. Report every issue with its exact location.`)
+        .add('task', `Referee the frozen manuscript with SHA-256 ${m.hash}. Report every issue with its exact location.\n${MECHANICAL_REVIEW_RULE}`)
         .add('dependencies', { text: tex, source: `manuscript-v${m.version}`, untrusted: true });
       if (w.formal) ctx.add('dependencies', { text: `Lean statement (${w.formal.verified ? 'kernel-checked' : 'NOT verified'}):\n${w.formal.statement}`, source: 'formal-statement' });
+      this.addResolvedIssues(ctx, resolved);
       return this.callModel(id, 'FINAL_REVIEW', s, SYSTEM['final-reviewer']!, ctx, ReviewOutput, signal, { freshSession: true, salt: m.hash });
     }));
     const blocked: NodeBlocked[] = []; const verdicts: Array<{ slot: string; verdict: string; issues: z.infer<typeof ReviewOutput>['issues'] }> = [];
     results.forEach((res, i) => {
       const s = slots[i]!;
       if (res.status === 'fulfilled') {
-        const v = enforceVerdict(res.value.value);
+        const ruled = applyReviewRules(res.value.value, { resolved, mechanicalVerified: true, sim: Retriever.similarity });
+        const v = ruled.verdict;
         // Same manuscript hash for every review is enforced by recording the hash we sent.
         const exists = this.store.get<Row>("SELECT id FROM reviews WHERE research_id = ? AND kind = 'final' AND slot = ? AND artifact_hash = ?", id, s.slot, m.hash);
-        if (!exists) this.saveReview(id, 'final', s, res.value.result, 'manuscript', `v${m.version}`, m.hash, v, res.value.value);
-        verdicts.push({ slot: s.slot, verdict: v, issues: res.value.value.issues });
+        if (!exists) this.saveReview(id, 'final', s, res.value.result, 'manuscript', `v${m.version}`, m.hash, v, res.value.value, ruled.issues, ruled.adjustments);
+        verdicts.push({ slot: s.slot, verdict: v, issues: ruled.issues.filter((i) => !i.duplicateOf) });
       } else if (res.reason instanceof NodeBlocked) blocked.push(res.reason);
       else throw res.reason;
     });
@@ -750,15 +768,39 @@ export class ResearchEngine extends EventEmitter {
     return cid;
   }
 
-  private saveReview(id: string, kind: 'adversarial' | 'final', slot: AgentSlot, result: ExecuteResult, artifactType: string, artifactId: string, artifactHash: string, verdict: string, value: z.infer<typeof ReviewOutput>): string {
+  /**
+   * Store a review. `issues` are the issues after the program's review rules (duplicates of resolved
+   * issues are stored with status DUPLICATE and never block; mechanical items keep their original
+   * severity in the JSON). The model's own verdict is kept as `modelVerdict`.
+   */
+  private saveReview(id: string, kind: 'adversarial' | 'final', slot: AgentSlot, result: ExecuteResult, artifactType: string, artifactId: string, artifactHash: string, verdict: string, value: z.infer<typeof ReviewOutput>, issuesIn?: AdjustedIssue[], adjustments: string[] = []): string {
     const rid = newId('rev'); const ts = nowIso();
+    const issues: AdjustedIssue[] = issuesIn ?? value.issues;
+    const stored = { ...value, issues, verdict, modelVerdict: value.verdict, ruleAdjustments: adjustments };
     this.store.tx(() => {
-      this.store.insert('reviews', { id: rid, research_id: id, kind, slot: slot.slot, provider: slot.provider, model: result.reportedModel ?? slot.model ?? null, artifact_type: artifactType, artifact_id: artifactId, artifact_hash: artifactHash, verdict, json: JSON.stringify({ ...value, verdict, modelVerdict: value.verdict, provenance: result.provenance, sessionId: result.sessionId }), created_at: ts });
-      for (const i of value.issues) this.store.insert('issues', { id: newId('iss'), review_id: rid, research_id: id, severity: i.severity, category: i.category, location: i.location, description: i.description, evidence: i.evidence, required_repair: i.requiredRepair, status: 'OPEN', created_at: ts });
+      this.store.insert('reviews', { id: rid, research_id: id, kind, slot: slot.slot, provider: slot.provider, model: result.reportedModel ?? slot.model ?? null, artifact_type: artifactType, artifact_id: artifactId, artifact_hash: artifactHash, verdict, json: JSON.stringify({ ...stored, provenance: result.provenance, sessionId: result.sessionId }), created_at: ts });
+      for (const i of issues) this.store.insert('issues', { id: newId('iss'), review_id: rid, research_id: id, severity: i.severity, category: i.category, location: i.location, description: i.description, evidence: i.evidence, required_repair: i.requiredRepair, status: i.duplicateOf ? 'DUPLICATE' : 'OPEN', resolved_by: i.duplicateOf ?? null, created_at: ts });
     });
-    writeFileSync(join(this.research(id).workspace, 'reviews', `${rid}.json`), JSON.stringify({ ...value, reviewId: rid, kind, reviewer: slot.slot, provider: slot.provider, reviewerModel: result.reportedModel ?? slot.model, artifactType, artifactId, artifactHash, verdict, modelVerdict: value.verdict, provenance: result.provenance }, null, 2), { flag: 'wx' });
-    this.event(id, 'review.saved', { review: rid, kind, slot: slot.slot, verdict, critical: value.issues.filter((i) => i.severity === 'CRITICAL').length, major: value.issues.filter((i) => i.severity === 'MAJOR').length, artifactHash });
+    writeFileSync(join(this.research(id).workspace, 'reviews', `${rid}.json`), JSON.stringify({ ...stored, reviewId: rid, kind, reviewer: slot.slot, provider: slot.provider, reviewerModel: result.reportedModel ?? slot.model, artifactType, artifactId, artifactHash, provenance: result.provenance }, null, 2), { flag: 'wx' });
+    const live = issues.filter((i) => !i.duplicateOf);
+    this.event(id, 'review.saved', { review: rid, kind, slot: slot.slot, verdict, modelVerdict: value.verdict, critical: live.filter((i) => i.severity === 'CRITICAL').length, major: live.filter((i) => i.severity === 'MAJOR').length, duplicates: issues.length - live.length, adjustments, artifactHash });
     return rid;
+  }
+
+  /** Issues of this review kind that an earlier round marked resolved (repair/revision addressed them). */
+  private resolvedIssues(id: string, kind: 'adversarial' | 'final'): ResolvedIssue[] {
+    return this.store.all<Row>("SELECT i.id, i.category, i.location, i.description, i.evidence, i.required_repair FROM issues i JOIN reviews v ON v.id = i.review_id WHERE i.research_id = ? AND v.kind = ? AND i.status = 'ADDRESSED' ORDER BY i.created_at", id, kind)
+      .map((r) => ({ id: String(r.id), category: String(r.category), location: String(r.location), description: String(r.description), evidence: r.evidence == null ? null : String(r.evidence), requiredRepair: r.required_repair == null ? null : String(r.required_repair) }));
+  }
+  private addResolvedIssues(ctx: ContextBuilder, resolved: ResolvedIssue[]): void {
+    if (!resolved.length) return;
+    ctx.add('issues', `RESOLVED ISSUES (raised earlier, marked resolved):\n${resolved.slice(-30).map((i) => `- [${i.id}] ${i.category} at ${i.location}: ${i.description}`).join('\n')}\n${RESOLVED_ISSUE_RULE}`);
+  }
+  /** Inputs of the mechanical manuscript check, from the stored Lean run. */
+  private mechanicsInput(id: string, tex: string) {
+    const w = this.working(id);
+    const { facts, source } = manuscriptLeanFacts(this, id);
+    return { tex, mode: this.config(id).mode, facts, leanSource: source, lockedStatement: w.formal?.aligned ? w.formal.statement : undefined };
   }
 
   async exportPartial(id: string, reason?: string): Promise<void> {

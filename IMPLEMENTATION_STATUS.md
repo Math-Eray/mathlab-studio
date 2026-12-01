@@ -48,6 +48,7 @@ Last updated: 2026-11-30 (America/Toronto).
 | Context manager | DONE | protected sections never truncated; untrusted wrapping |
 | SymPy / Z3 sandbox | DONE (macOS) | Seatbelt; other OS = scrubbed subprocess (labelled) |
 | Lean 4 core verification | DONE | |
+| Mechanical manuscript checks (box/appendix generated from the Lean run, verbatim statement check before final review, mechanical-issue and resolved-issue review rules) | DONE (tests) / unverified live | 16 tests incl. tampered-hash and tampered-statement cases, using mock models and a fake `lean` binary; not yet exercised in a real research run with real Lean and real reviewers. Quoted-statement check covers Lean code quoted in verbatim/lstlisting/minted/`\texttt`/`\verb`; natural-language theorem text cannot be matched mechanically and stays with the reviewers. Duplicate detection is lexical (threshold 0.55) — paraphrases with very different wording can slip through, and that is the safe direction (they still block). |
 | Mathlib | TODO | guard/imports support it; automatic Mathlib project + cache setup not implemented |
 | Literature clients | DONE | arXiv, OpenAlex, zbMATH Open, Semantic Scholar, OEIS, Crossref |
 | PDF/BibTeX import into library | TODO | handoff import accepts JSON/text; PDF parsing not implemented |
@@ -84,6 +85,7 @@ Last updated: 2026-11-30 (America/Toronto).
 9. Final-review cap counted review rows instead of rounds → counts distinct manuscript hashes.
 10. Export mapped reviews to gpt/gemini/claude files by substring → exact slot mapping + `final-review-<slot>.json`.
 11. Verification box lacked the Lean file hash / statement-hash definition (the MAJOR issue of the last reviewer) → added; takes effect for new manuscripts.
+12. Follow-up to 11: the box printed a truncated hash and was still prose → replaced by a fixed template filled from the Lean run (full hash, theorem name, verification time), checked byte-for-byte before final review; reviewers may no longer block on these items.
 
 ## Next actions
 0. (done) Muse email live test. Optional: ISBN resolution (Open Library) so textbook references can be verified.

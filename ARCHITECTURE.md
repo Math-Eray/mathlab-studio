@@ -74,6 +74,18 @@ atomic counters · append-only events · cancellation (AbortSignal → SIGTERM/S
 - No automatic fallback between providers; Subscription Mode refuses paid-API slots.
 - Unverified (`MODEL_CLAIMED`) knowledge is never served as fact and cannot be promoted globally.
 - Export refuses mock output outside tests; manifests carry hashes, models, verification status.
+- Mechanical items are programmatic (`engine/mechanical.ts`): the verification box and the Lean appendix are
+  rendered through fixed templates from the Lean run (version, toolchain, full file SHA-256, statement hash,
+  theorem name, axioms, verification time); writer text may not imitate them. Before any final reviewer is
+  called, the frozen manuscript must reproduce those sections byte-for-byte, the Lean source must hash to the
+  run's file hash, and every Lean declaration quoted in the paper must match the `.lean` file verbatim
+  (whitespace-insensitive); otherwise the research stops with an error. A writer's misquote is sent back to the
+  writer before the manuscript is frozen.
+- Review rules: a CRITICAL/MAJOR final-review issue that is only about a program-guaranteed mechanical item is
+  recorded as MINOR (original severity kept); an issue that restates one already marked resolved, without new
+  concrete evidence, is stored as DUPLICATE and does not block. A REVISE is turned into PASS only if *every*
+  blocking issue was such a duplicate or mechanical item; REJECT/INCONCLUSIVE are never upgraded. The model's
+  own verdict is kept as `modelVerdict`.
 
 ## Decisions
 

@@ -37,6 +37,10 @@ export interface LeanReport {
   isolation: Isolation | 'none';
   fileHash: string;
   statementHash: string;
+  /** Name of the checked theorem (the `#print axioms` target). */
+  theoremName: string;
+  /** ISO time at which the kernel check finished; set only for a passing run. */
+  verifiedAt?: string;
   durationMs: number;
 }
 
@@ -89,7 +93,7 @@ export async function leanBinary(): Promise<string | null> {
 export async function verifyLean(projectDir: string, source: string, lockedStatement: string, opts: { trustedAxioms: string[]; allowMathlib?: boolean; toolchain?: string; timeoutMs?: number; signal?: AbortSignal }): Promise<LeanReport> {
   const t0 = Date.now();
   const toolchain = opts.toolchain ?? DEFAULT_TOOLCHAIN;
-  const base: LeanReport = { ok: false, stage: 'guard', guardIssues: [], statementLocked: false, compileOutput: '', axioms: [], untrustedAxioms: [], toolchain, leanVersion: '', isolation: 'none', fileHash: sha256(source), statementHash: sha256(norm(lockedStatement)), durationMs: 0 };
+  const base: LeanReport = { ok: false, stage: 'guard', guardIssues: [], statementLocked: false, compileOutput: '', axioms: [], untrustedAxioms: [], toolchain, leanVersion: '', isolation: 'none', fileHash: sha256(source), statementHash: sha256(norm(lockedStatement)), theoremName: THEOREM_NAME, durationMs: 0 };
   const done = (r: Partial<LeanReport>): LeanReport => ({ ...base, ...r, durationMs: Date.now() - t0 });
 
   const guardIssues = guardLeanSource(source, { allowMathlib: !!opts.allowMathlib });
@@ -119,7 +123,7 @@ export async function verifyLean(projectDir: string, source: string, lockedState
   if (axioms === null) return done({ stage: 'axioms', statementLocked: true, compileOutput: `could not read #print axioms output\n${out.slice(-5000)}`, leanVersion, isolation: r.isolation });
   const untrusted = axioms.filter((a) => !opts.trustedAxioms.includes(a));
   if (untrusted.length) return done({ stage: 'axioms', statementLocked: true, compileOutput: out.slice(-20_000), axioms, untrustedAxioms: untrusted, leanVersion, isolation: r.isolation });
-  return done({ ok: true, stage: 'passed', statementLocked: true, compileOutput: out.slice(-20_000), axioms, leanVersion, isolation: r.isolation });
+  return done({ ok: true, stage: 'passed', statementLocked: true, compileOutput: out.slice(-20_000), axioms, leanVersion, isolation: r.isolation, verifiedAt: new Date().toISOString() });
 }
 
 export function readLeanFile(p: string): string { return readFileSync(p, 'utf8'); }
