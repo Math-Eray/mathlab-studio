@@ -195,6 +195,7 @@ export async function exportPackage(engine: ResearchEngine, id: string, opts: { 
   const manifest = {
     researchId: id, packageType: opts.partial ? 'PARTIAL' : 'FULL', createdAt: nowIso(), state: r.state, reason: opts.reason ?? r.status_note,
     mainResultStatus: mainStatus, isMockRun: mock,
+    ablations: engine.ablations(id), evaluationRun: process.env.MATHLAB_EVAL === '1',
     artifactHashes: hashes, manuscriptHash: w.manuscript?.hash ?? null,
     modelVersions: used, researchConfiguration: { ...cfg, slots: cfg.slots },
     verificationStatus: { leanPassed: !!w.formal?.verified, leanStatementAligned: !!w.formal?.aligned, toolchain: leanRep?.toolchain ?? null, axioms: leanRep?.axioms ?? null },

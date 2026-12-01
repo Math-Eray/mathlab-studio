@@ -58,6 +58,11 @@ export const ResearchConfig = z.object({
   /** Axioms a Lean proof may depend on. Anything else fails verification. */
   trustedAxioms: z.array(z.string()).default(['propext', 'Classical.choice', 'Quot.sound']),
   requireHumanApproval: z.boolean().default(true),
+  /**
+   * Evaluation-only ablation switches. Honoured ONLY when the process runs the evaluation harness
+   * (MATHLAB_EVAL=1); a normal research ignores them, so they cannot be used to skip a gate.
+   */
+  ablations: z.object({ literature: z.boolean().default(true), adversarialReview: z.boolean().default(true) }).default({ literature: true, adversarialReview: true }),
 });
 export type ResearchConfig = z.infer<typeof ResearchConfig>;
 

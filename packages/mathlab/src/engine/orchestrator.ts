@@ -251,6 +251,7 @@ export class ResearchEngine extends EventEmitter {
 
   private async literature(id: string, signal: AbortSignal): Promise<ResearchState> {
     const r = this.research(id); const w = this.working(id);
+    if (!this.ablations(id).literature) { this.event(id, 'ablation.skipped', { node: 'LITERATURE_RESEARCH' }); return 'FORMALIZING_PROBLEM'; }
     const queries = (w.plan?.searchQueries ?? [r.title]).slice(0, 4);
     const key = this.idemKey(id, 'LITERATURE_DB', canonicalJson(queries));
     let report = this.cachedOutput<Awaited<ReturnType<typeof searchAll>>>(key);
@@ -399,6 +400,13 @@ export class ResearchEngine extends EventEmitter {
     const w = this.working(id); const cfg = this.config(id);
     const row = this.store.get<Row>('SELECT * FROM candidates WHERE id = ?', w.selectedCandidate)!;
     const c = JSON.parse(String(row.json)) as z.infer<typeof CandidateOutput>;
+    if (!this.ablations(id).adversarialReview) {
+      // Evaluation ablation only: no referee. A claimed disproof is never accepted without one.
+      this.store.run('UPDATE candidates SET status = ? WHERE id = ?', 'REVIEW_SKIPPED_ABLATION', row.id);
+      this.event(id, 'ablation.skipped', { node: 'ADVERSARIAL_REVIEW', candidate: row.id });
+      if (c.verdictOnStatement === 'DISPROVED') return 'PARTIAL_RESULT';
+      return cfg.mode === 'strict-formal' || !!w.formal?.aligned ? 'FORMAL_VERIFICATION' : 'MANUSCRIPT_GENERATION';
+    }
     const evidencePath = join(this.research(id).workspace, 'experiments', `${row.id}.json`);
     const ctx = this.baseContext(id, c.verdictOnStatement === 'DISPROVED'
       ? 'Referee this claimed COUNTEREXAMPLE: does it satisfy every hypothesis of the ORIGINAL statement and violate its conclusion? Verdict PASS means the counterexample is valid.'
@@ -485,6 +493,7 @@ export class ResearchEngine extends EventEmitter {
     this.bumpTool(id);
     const projectDir = join(this.research(id).workspace, 'formalization', `attempt-${w.formalAttempts}`);
     const report = await verifyLean(projectDir, value.leanProof, w.formal.statement, { trustedAxioms: cfg.trustedAxioms, allowMathlib: w.formal.usesMathlib, signal });
+    mkdirSync(projectDir, { recursive: true }); // verifyLean returns before creating it when the guard or the toolchain check fails
     writeFileSync(join(projectDir, 'formal-verification.json'), JSON.stringify(report, null, 2));
     this.event(id, 'lean.result', { attempt: w.formalAttempts, ok: report.ok, stage: report.stage, axioms: report.axioms, guard: report.guardIssues });
     const graph = new ProofGraph(this.store, id);
@@ -724,6 +733,11 @@ export class ResearchEngine extends EventEmitter {
   }
   private bumpTool(id: string): void { this.store.incr(id, 'toolExecutions', 1); }
 
+  /** Ablation switches are honoured only inside the evaluation harness (MATHLAB_EVAL=1). */
+  ablations(id: string): { literature: boolean; adversarialReview: boolean } {
+    if (process.env.MATHLAB_EVAL !== '1') return { literature: true, adversarialReview: true };
+    return this.config(id).ablations;
+  }
   slotsFor(id: string, role: AgentSlot['role']): AgentSlot[] { return this.config(id).slots.filter((s) => s.role === role); }
   slotOrNull(id: string, slotOrRole: string): AgentSlot | null { const s = this.config(id).slots; return s.find((x) => x.slot === slotOrRole) ?? s.find((x) => x.role === slotOrRole) ?? null; }
   slot(id: string, slotOrRole: string): AgentSlot { const s = this.slotOrNull(id, slotOrRole); if (!s) throw new NodeBlocked('blocked', `no ${slotOrRole} slot configured`, { remedy: 'Configure it in Settings → Models.' }); return s; }

@@ -46,6 +46,7 @@
     "typecheck:release": "tsc -p scripts/tsconfig.release.json",
     "test:mathlab": "npm test -w @mathlab/engine",
     "mathlab": "npm run cli -w @mathlab/engine --",
+    "mathlab:eval": "npm run eval -w @mathlab/engine --",
     "build:mathlab-web": "npm run build -w @mathlab/web"
   },
   "devDependencies": {

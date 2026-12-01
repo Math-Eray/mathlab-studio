@@ -27,7 +27,7 @@ Last updated: 2026-11-30 (America/Toronto).
 | Novelty and citation audit | DONE | DB search + auditor slot; Crossref/arXiv resolution |
 | LaTeX, PDF, reproducible package | DONE | frozen hashed manuscripts, sandboxed Tectonic, full/partial packages with manifest + sha256 list |
 | Distinguish verified / unfinished / refuted | DONE | `mainResultStatus` + UI labels |
-| Core math evaluation + security tests | PARTIAL | 33 automated tests incl. §25 categories A,B,C,E,F,G,H,I,K,L,M; no metric-producing evaluation harness yet |
+| Core math evaluation + security tests | PARTIAL | automated tests incl. §25 categories A,B,C,E,F,G,H,I,K,L,M; metric-producing evaluation harness added (mock-verified only, see below) |
 | No unauthorised paid API | DONE | Subscription Mode refuses API slots; no fallback code path exists |
 | No credential leakage | DONE | official CLIs own logins; Keychain for keys; redaction; sandbox denies credential dirs |
 
@@ -59,7 +59,7 @@ Last updated: 2026-11-30 (America/Toronto).
 | Tauri shell | BLOCKED | needs a Rust toolchain on the build machine |
 | Windows x64 build | TODO | code is cross-platform (no native modules); installer and Credential Manager not done; untested on Windows |
 | OpenAI-compatible endpoint | TODO | REST API exists; OpenAI-compatible shim not built (and must stay local-only) |
-| Evaluation harness with metrics (§25) | TODO | |
+| Evaluation harness with metrics (§25) | DONE (mock) / unverified live | `packages/mathlab/eval/` (README there): 15 own problems (5 intro, 5 medium, 5 core-Lean), configs A/B/C, metrics, ablations (`--no-literature`, `--no-adversarial-review`, `--solvers`), JSON + Markdown summary with comparison, hard call/token/time budget, mock mode for CI; `npm run mathlab:eval`. 11 tests. **Not yet run against real models** (needs your consent and a `--max-calls` limit) and **not yet run with a real Lean**: the Lean reference proofs in the bank were not kernel-checked here. Token limit can overshoot by the calls in flight. |
 
 ## Verification log (real runs)
 
@@ -86,6 +86,7 @@ Last updated: 2026-11-30 (America/Toronto).
 10. Export mapped reviews to gpt/gemini/claude files by substring → exact slot mapping + `final-review-<slot>.json`.
 11. Verification box lacked the Lean file hash / statement-hash definition (the MAJOR issue of the last reviewer) → added; takes effect for new manuscripts.
 12. Follow-up to 11: the box printed a truncated hash and was still prose → replaced by a fixed template filled from the Lean run (full hash, theorem name, verification time), checked byte-for-byte before final review; reviewers may no longer block on these items.
+13. With Lean not installed, FORMAL_VERIFICATION crashed (ENOENT writing `formal-verification.json` into a directory `verifyLean` had not created) and paused the research with an error → directory created first (found by the evaluation harness).
 
 ## Next actions
 0. (done) Muse email live test. Optional: ISBN resolution (Open Library) so textbook references can be verified.
