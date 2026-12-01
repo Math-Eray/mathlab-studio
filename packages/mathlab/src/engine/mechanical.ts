@@ -106,7 +106,19 @@ const APPENDIX_TEMPLATE = [
 
 /** Escape a value for LaTeX text mode (values come from the Lean run, never from a model). */
 export function texEscape(s: string): string {
-  return s.replace(/\\/g, '\\textbackslash{}').replace(/([#$%&_{}])/g, '\\$1').replace(/~/g, '\\textasciitilde{}').replace(/\^/g, '\\textasciicircum{}');
+  const latexEscapes: Record<string, string> = {
+    '\\': '\\textbackslash{}',
+    '#': '\\#',
+    '$': '\\$',
+    '%': '\\%',
+    '&': '\\&',
+    '_': '\\_',
+    '{': '\\{',
+    '}': '\\}',
+    '~': '\\textasciitilde{}',
+    '^': '\\textasciicircum{}',
+  };
+  return s.replace(/[\\#$%&_{}~^]/g, (ch) => latexEscapes[ch]!);
 }
 
 /** Fill `@@KEY@@` placeholders. Every placeholder must be supplied, every value is used verbatim. */
