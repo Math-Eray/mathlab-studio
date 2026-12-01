@@ -17,6 +17,9 @@ fi
 
 step "1/5 Install dependencies"
 npm ci --no-audit --no-fund
+# The SymPy sandbox runs uv offline: cache the pinned Python + SymPy/mpmath/Z3 once (needs network).
+echo "Preparing the SymPy tool (first time downloads Python 3.12 and SymPy)…"
+(cd packages/mathlab && node --no-warnings --import tsx -e "import('./src/tools/python.ts').then((m) => m.provisionPython()).then((v) => console.log('SymPy', v, 'ready'))")
 step "2/5 Run the tests"
 npm run test:mathlab
 step "3/5 Build the app"
