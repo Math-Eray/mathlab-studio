@@ -199,3 +199,40 @@ describe('GitHub projects and publication readiness', async () => {
     expect(localReadiness({ ...base, state: 'PARTIAL_RESULT', leanVerified: false, strictTriple: false }).level).toBe('not-ready');
   });
 });
+
+describe('python tool fallback', () => {
+  it('runs stdlib Python inside the sandbox with deps: [] when uv is unavailable', async () => {
+    const { runPython } = await import('../src/tools/python.ts');
+    const prevUv = process.env.MATHLAB_UV_BIN;
+    const prevPy = process.env.MATHLAB_PYTHON_BIN;
+    try {
+      process.env.MATHLAB_UV_BIN = '';
+      delete process.env.MATHLAB_PYTHON_BIN;
+      const r = await runPython('print("COUNTEREXAMPLE_CONFIRMED", 2**4 == 4**2)');
+      expect(r.ok).toBe(true);
+      expect(r.stdout.trim()).toBe('COUNTEREXAMPLE_CONFIRMED True');
+      expect(r.deps).toEqual([]);
+    } finally {
+      if (prevUv === undefined) delete process.env.MATHLAB_UV_BIN; else process.env.MATHLAB_UV_BIN = prevUv;
+      if (prevPy === undefined) delete process.env.MATHLAB_PYTHON_BIN; else process.env.MATHLAB_PYTHON_BIN = prevPy;
+    }
+  });
+
+  it('returns ok: false without throwing when neither uv nor python3 is available', async () => {
+    const { runPython } = await import('../src/tools/python.ts');
+    const prevUv = process.env.MATHLAB_UV_BIN;
+    const prevPy = process.env.MATHLAB_PYTHON_BIN;
+    try {
+      process.env.MATHLAB_UV_BIN = '';
+      process.env.MATHLAB_PYTHON_BIN = '';
+      const r = await runPython('print(1)');
+      expect(r.ok).toBe(false);
+      expect(r.stderr).toMatch(/neither uv.*nor python3/);
+      expect(r.deps).toEqual([]);
+    } finally {
+      if (prevUv === undefined) delete process.env.MATHLAB_UV_BIN; else process.env.MATHLAB_UV_BIN = prevUv;
+      if (prevPy === undefined) delete process.env.MATHLAB_PYTHON_BIN; else process.env.MATHLAB_PYTHON_BIN = prevPy;
+    }
+  });
+});
+
