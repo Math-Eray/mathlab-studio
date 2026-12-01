@@ -54,7 +54,7 @@ Last updated: 2026-11-30 (America/Toronto).
 | Skills (20 defaults, user install) | DONE | guidance only; no permissions |
 | Local API + SSE | DONE | loopback guards verified |
 | Desktop UI | DONE | all spec §20 views; screenshots taken during development |
-| macOS app + dmg | DONE | launcher app (embedded Node); not notarized |
+| macOS app + dmg | DONE | native Swift/Cocoa shell (Dock icon, menu, ⌘Q stops engine, SIGTERM-safe), opens the UI in the user's Edge; embedded Node + bundle; app icon; installed to /Applications; ad-hoc signed, not notarized |
 | Tauri shell | BLOCKED | needs a Rust toolchain on the build machine |
 | Windows x64 build | TODO | code is cross-platform (no native modules); installer and Credential Manager not done; untested on Windows |
 | OpenAI-compatible endpoint | TODO | REST API exists; OpenAI-compatible shim not built (and must stay local-only) |

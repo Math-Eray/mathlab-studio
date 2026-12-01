@@ -72,6 +72,15 @@ async function main(argv: string[]) {
       const app = createApp(engine, { staticDir: process.env.MATHLAB_WEB_DIR ?? join(here, '..', '..', 'mathlab-web', 'dist') });
       serve({ fetch: app.fetch, hostname: '127.0.0.1', port }, () => console.log(`MathLab Studio on http://127.0.0.1:${port}  (loopback only)`));
       startEmailWatcher(engine);
+      // Quitting the app sends SIGTERM: pause running research at the current node so it resumes cleanly later.
+      const shutdown = () => {
+        const ids = engine.runningIds();
+        for (const id of ids) engine.pause(id);
+        const deadline = Date.now() + 8000;
+        const tick = () => (engine.runningIds().length === 0 || Date.now() > deadline ? process.exit(0) : setTimeout(tick, 100));
+        tick();
+      };
+      process.once('SIGTERM', shutdown); process.once('SIGINT', shutdown);
       // Crash recovery: research that was mid-run when the process died is left PAUSED-able; nothing auto-spends.
       return new Promise(() => undefined);
     }

@@ -84,5 +84,6 @@ atomic counters · append-only events · cancellation (AbortSignal → SIGTERM/S
 - **cezar server left unmodified**: mounting MathLab into it would pull sources outside cezar's
   `rootDir` and break its build; MathLab runs its own loopback server. Upstream merges stay clean.
 - **SQLite via `node:sqlite`**: no native module to rebuild for Electron/Tauri/Windows.
-- **Packaging**: self-contained `.app` (embedded Node + esbuild bundle) now; Tauri shell later
-  (needs a Rust toolchain on the build machine).
+- **Packaging**: self-contained `.app`: a small native Swift/Cocoa shell owns the engine process (embedded Node +
+  esbuild bundle) and opens the UI in the user's Edge (user preference over an embedded web view). Tauri remains an
+  option if an embedded window is wanted later (needs a Rust toolchain).

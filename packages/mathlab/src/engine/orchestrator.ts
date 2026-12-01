@@ -110,6 +110,7 @@ export class ResearchEngine extends EventEmitter {
     const c = this.store.counters(id);
     return { ...w, modelCalls: c.modelCalls ?? 0, toolExecutions: c.toolExecutions ?? 0, costUsd: c.costUsd ?? 0, contextTokensMax: c.contextTokensMax ?? 0 };
   }
+  runningIds(): string[] { return [...this.running.keys()]; }
   isRunning(id: string): boolean { return this.running.has(id) || this.store.leaseHolder(id) !== null; }
 
   /** Run until a terminal, waiting or paused state. Safe to call after a crash: finished nodes are replayed from cache. */
