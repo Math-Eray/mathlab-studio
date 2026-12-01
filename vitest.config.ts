@@ -20,6 +20,7 @@ export default defineConfig({
       './packages/api-client/vitest.config.ts',
       './packages/web/vitest.config.ts',
       './packages/desktop/vitest.config.ts',
+      './packages/mathlab/vitest.config.ts',
     ],
   },
 })

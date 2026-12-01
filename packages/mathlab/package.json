@@ -1,0 +1,25 @@
+{
+  "name": "@mathlab/engine",
+  "version": "0.1.0",
+  "private": true,
+  "description": "MathLab Studio research engine: deterministic research state machine, provider gateway, mathematical memory, proof graph, Lean/SymPy tools, literature verification and research-package export. Built on cezar's runner layer.",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "mathlab": "src/cli.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "cli": "node --no-warnings --import tsx src/cli.ts",
+    "smoke": "node --no-warnings --import tsx scripts/smoke-cezar-runners.ts"
+  },
+  "dependencies": {
+    "@hono/node-server": "^2.1.3",
+    "hono": "^4.6.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7"
+  }
+}

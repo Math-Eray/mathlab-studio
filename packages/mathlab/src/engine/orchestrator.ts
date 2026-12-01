@@ -1,0 +1,727 @@
+/**
+ * MathLab Research Orchestrator — a deterministic state machine (spec §4–§10, §14–§18).
+ *
+ * Models produce structured artefacts; only this code decides transitions, using the table in
+ * states.ts. Every model call goes through `callModel`, which gives each node: input/output
+ * schemas, timeout, retry policy, error classification, an idempotency key (a crashed run resumes
+ * without re-calling models for nodes that already finished), usage/budget accounting, an append-only
+ * event record and cancellation.
+ */
+import { EventEmitter } from 'node:events';
+import { mkdirSync, writeFileSync, existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { z } from 'zod';
+import { MemoryStore, type Row } from '../memory/db.ts';
+import { ProofGraph } from '../memory/proof-graph.ts';
+import { Retriever } from '../memory/retrieval.ts';
+import { ContextBuilder } from '../context/manager.ts';
+import { ProviderRegistry } from '../providers/registry.ts';
+import { ManualHandoffProvider } from '../providers/handoff.ts';
+import { ProviderError, type ExecuteResult } from '../providers/types.ts';
+import { SYSTEM } from './prompts.ts';
+import { canTransition } from './states.ts';
+import { runPython } from '../tools/python.ts';
+import { verifyLean, THEOREM_NAME } from '../tools/lean.ts';
+import { searchAll } from '../literature/clients.ts';
+import { verifyCitations } from '../literature/citations.ts';
+import { writeManuscript, exportPackage } from '../export/package.ts';
+import {
+  AlignmentOutput, CandidateOutput, FormalizationOutput, LiteratureRecord, ManuscriptOutput, NoveltyOutput, PlanOutput, ProblemInput, ResearchConfig, ReviewOutput,
+  TERMINAL_STATES, type AgentSlot, type ResearchState,
+} from '../types.ts';
+import { canonicalJson, extractJson, newId, nowIso, parseWith, sha256 } from '../util/core.ts';
+
+export interface Working {
+  round: number; branchId: string; mainNodeId: string;
+  plan?: z.infer<typeof PlanOutput>;
+  candidatesThisRound: string[]; selectedCandidate?: string;
+  repairAttempts: number; formalAttempts: number; stagnation: number; lastLeanErrors: string[];
+  formal?: { statement: string; hash: string; aligned: boolean; usesMathlib: boolean; verified?: boolean; report?: unknown };
+  manuscript?: { version: number; hash: string; dir: string; citationProblems: number };
+  novelty?: { classes: string[]; reclassification: string };
+  skippedSlots: Record<string, string>;
+  literatureWaived?: boolean;
+  waiting?: { kind: 'handoff' | 'approval' | 'statement' | 'blocked'; detail: string; remedy?: string; handoffs?: Array<{ slot: string; provider: string; handoffId: string; promptPath: string }>; resetsAt?: string };
+  startedAt: string; modelCalls: number; toolExecutions: number; costUsd: number; contextTokensMax: number;
+  verifiedLemmas: number; lastIssueSignature?: string; nextActions: string[]; roundOpen?: boolean;
+}
+
+type HandoffRef = { slot: string; provider: string; handoffId: string; promptPath: string };
+class NodeBlocked extends Error {
+  constructor(readonly kind: 'handoff' | 'blocked', message: string, readonly extra: { remedy?: string; handoffs?: HandoffRef[]; resetsAt?: string } = {}) { super(message); }
+}
+class BudgetStop extends Error { constructor(readonly state: 'BUDGET_EXCEEDED' | 'STAGNATED', message: string) { super(message); } }
+
+export interface EngineOptions {
+  /** Literature database search (default: live arXiv/OpenAlex/zbMATH/Semantic Scholar). Injectable for offline tests. */
+  search?: typeof searchAll;
+  verifyCitations?: typeof verifyCitations;
+}
+
+export interface ResearchRow { id: string; title: string; statement: string; statement_hash: string; input_kind: string; config_json: string; state: ResearchState; resume_state: ResearchState | null; round: number; workspace: string; status_note: string | null; created_at: string; updated_at: string }
+
+const FINAL_STATES_OK = new Set<ResearchState>(['COMPLETED']);
+
+export class ResearchEngine extends EventEmitter {
+  readonly retriever: Retriever;
+  private running = new Map<string, AbortController>();
+  private pauseRequested = new Set<string>();
+
+  constructor(readonly store: MemoryStore, readonly registry: ProviderRegistry, readonly workspaceRoot: string, readonly opts: EngineOptions = {}) {
+    super();
+    this.retriever = new Retriever(store);
+  }
+
+  // ─── Lifecycle ────────────────────────────────────────────────────────────────
+  create(problemIn: z.input<typeof ProblemInput>, configIn: z.input<typeof ResearchConfig>): string {
+    const problem = ProblemInput.parse(problemIn);
+    const config = ResearchConfig.parse(configIn);
+    const id = newId('res');
+    const ws = join(this.workspaceRoot, id);
+    for (const d of ['problem', 'literature', 'memory', 'branches', 'proofs', 'formalization', 'experiments', 'reviews', 'manuscripts', 'novelty', 'checkpoints', 'logs', 'exports', 'handoff']) mkdirSync(join(ws, d), { recursive: true });
+    const statementHash = sha256(problem.statement);
+    const original = { researchId: id, ...problem, statementHash, frozenAt: nowIso() };
+    writeFileSync(join(ws, 'problem', 'original-problem.json'), JSON.stringify(original, null, 2), { flag: 'wx' });
+    const ts = nowIso();
+    this.store.tx(() => {
+      this.store.insert('research', { id, title: problem.title, statement: problem.statement, statement_hash: statementHash, input_kind: problem.inputKind, config_json: JSON.stringify(config), state: 'CREATED', resume_state: null, round: 0, workspace: ws, status_note: null, created_at: ts, updated_at: ts });
+      const branchId = newId('br');
+      this.store.insert('branches', { id: branchId, research_id: id, parent_id: null, kind: 'main', statement: problem.statement, statement_hash: statementHash, status: 'ACTIVE', note: 'original statement', created_at: ts });
+      const graph = new ProofGraph(this.store, id);
+      const mainNodeId = graph.addNode({ kind: 'THEOREM', label: 'Main theorem', statement: problem.statement, status: 'NOT_STARTED', branchId });
+      const w: Working = { round: 0, branchId, mainNodeId, candidatesThisRound: [], repairAttempts: 0, formalAttempts: 0, stagnation: 0, lastLeanErrors: [], skippedSlots: {}, startedAt: ts, modelCalls: 0, toolExecutions: 0, costUsd: 0, contextTokensMax: 0, verifiedLemmas: 0, nextActions: ['Start research'] };
+      this.store.saveWorking(id, w);
+      this.store.insert('artifacts', { id: newId('art'), research_id: id, kind: 'original-problem', path: join(ws, 'problem', 'original-problem.json'), sha256: sha256(JSON.stringify(original, null, 2)), version: 1, immutable: 1, created_at: ts });
+    });
+    this.event(id, 'research.created', { title: problem.title, statementHash, mode: config.mode, runMode: config.runMode });
+    return id;
+  }
+
+  research(id: string): ResearchRow {
+    const r = this.store.get<ResearchRow>('SELECT * FROM research WHERE id = ?', id);
+    if (!r) throw new Error(`unknown research ${id}`);
+    return r;
+  }
+  config(id: string): ResearchConfig { return ResearchConfig.parse(JSON.parse(this.research(id).config_json)); }
+  working(id: string): Working { return this.store.loadWorking<Working>(id)!; }
+  isRunning(id: string): boolean { return this.running.has(id); }
+
+  /** Run until a terminal, waiting or paused state. Safe to call after a crash: finished nodes are replayed from cache. */
+  async run(id: string): Promise<ResearchState> {
+    if (this.running.has(id)) throw new Error('research is already running');
+    const ctl = new AbortController();
+    this.running.set(id, ctl);
+    this.pauseRequested.delete(id);
+    this.event(id, 'run.started', { state: this.research(id).state });
+    try {
+      for (;;) {
+        const r = this.research(id);
+        if (TERMINAL_STATES.has(r.state) || r.state === 'PAUSED' || r.state === 'WAITING_FOR_HUMAN' || r.state === 'WAITING_FOR_LITERATURE' && this.working(id).waiting) return r.state;
+        if (this.pauseRequested.has(id)) { this.transition(id, 'PAUSED', 'paused by user', r.state); return 'PAUSED'; }
+        try {
+          this.checkBudget(id);
+          const next = await this.step(id, r.state, ctl.signal);
+          this.transition(id, next);
+          this.store.checkpoint(id, next, this.working(id).round, this.working(id));
+          if (TERMINAL_STATES.has(next) && next !== 'COMPLETED') await this.exportPartial(id, next === 'REFUTED' ? 'refuted' : undefined);
+        } catch (e) {
+          if (e instanceof NodeBlocked) {
+            const w = this.working(id);
+            w.waiting = { kind: e.kind, detail: e.message, remedy: e.extra.remedy, handoffs: e.extra.handoffs, resetsAt: e.extra.resetsAt };
+            this.store.saveWorking(id, w);
+            this.transition(id, e.kind === 'handoff' ? 'WAITING_FOR_HUMAN' : 'PAUSED', e.message, r.state);
+            return this.research(id).state;
+          }
+          if (e instanceof BudgetStop) { this.transition(id, e.state, e.message); await this.exportPartial(id); return e.state; }
+          if (ctl.signal.aborted) {
+            if (this.pauseRequested.has(id)) { this.transition(id, 'PAUSED', 'paused by user', r.state); return 'PAUSED'; }
+            this.transition(id, 'FAILED', 'cancelled by user'); await this.exportPartial(id); return 'FAILED';
+          }
+          this.event(id, 'run.error', { state: r.state, error: (e as Error).message, stack: (e as Error).stack?.split('\n').slice(0, 4) });
+          this.transition(id, 'PAUSED', `error in ${r.state}: ${(e as Error).message}`, r.state);
+          return 'PAUSED';
+        }
+      }
+    } finally {
+      this.running.delete(id);
+      this.event(id, 'run.stopped', { state: this.research(id).state });
+    }
+  }
+
+  pause(id: string): void { this.pauseRequested.add(id); this.running.get(id)?.abort(); if (!this.running.has(id)) { const r = this.research(id); if (!TERMINAL_STATES.has(r.state) && r.state !== 'PAUSED') this.transition(id, 'PAUSED', 'paused by user', r.state); } }
+  async cancel(id: string): Promise<void> {
+    const ctl = this.running.get(id);
+    if (ctl) { ctl.abort(); return; }
+    const r = this.research(id);
+    if (!TERMINAL_STATES.has(r.state)) { this.transition(id, 'FAILED', 'cancelled by user'); await this.exportPartial(id); }
+  }
+  /** Resume a PAUSED/WAITING research at the state it was parked in. */
+  async resume(id: string): Promise<ResearchState> {
+    const r = this.research(id);
+    if ((r.state === 'PAUSED' || r.state === 'WAITING_FOR_HUMAN') && r.resume_state) {
+      const w = this.working(id); delete w.waiting; this.store.saveWorking(id, w);
+      this.transition(id, r.resume_state, 'resumed');
+    }
+    return this.run(id);
+  }
+
+  /** Human actions (spec §6, §16, §23): import handoff answers, approve/reject, skip a blocked slot, confirm statement. */
+  async humanAction(id: string, a: { type: 'import-handoff'; provider: string; handoffId: string; answer: string; reportedModel?: string } | { type: 'approve' | 'reject'; note?: string } | { type: 'skip-slot'; slot: string; reason: string } | { type: 'waive-literature'; reason: string } | { type: 'confirm-statement'; leanStatement?: string }): Promise<void> {
+    const r = this.research(id); const w = this.working(id);
+    this.event(id, 'human.action', { ...a, answer: 'answer' in a ? `[${a.answer.length} chars]` : undefined });
+    if (a.type === 'import-handoff') {
+      const p = this.registry.get(a.provider);
+      if (!(p instanceof ManualHandoffProvider)) throw new Error(`${a.provider} is not a handoff provider`);
+      p.importResponse(id, a.handoffId, a.answer, a.reportedModel);
+      if (w.waiting?.handoffs) w.waiting.handoffs = w.waiting.handoffs.filter((h) => h.handoffId !== a.handoffId);
+      this.store.saveWorking(id, w);
+      return;
+    }
+    if (a.type === 'skip-slot') { w.skippedSlots[a.slot] = a.reason; this.store.saveWorking(id, w); return; }
+    if (a.type === 'waive-literature') { w.literatureWaived = true; this.store.saveWorking(id, w); return; }
+    if (a.type === 'confirm-statement') {
+      if (a.leanStatement && w.formal) { w.formal = { ...w.formal, statement: a.leanStatement, hash: sha256(a.leanStatement), aligned: true }; }
+      else if (w.formal) w.formal.aligned = true;
+      this.store.saveWorking(id, w); return;
+    }
+    if (r.state !== 'WAITING_FOR_HUMAN' || w.waiting?.kind !== 'approval') throw new Error('nothing is waiting for approval');
+    delete w.waiting; this.store.saveWorking(id, w);
+    if (a.type === 'approve') this.transition(id, 'READY_FOR_EXPORT', `approved by user${a.note ? `: ${a.note}` : ''}`);
+    else { this.transition(id, 'PARTIAL_RESULT', `rejected by user${a.note ? `: ${a.note}` : ''}`); await this.exportPartial(id); }
+  }
+
+  // ─── State handlers ──────────────────────────────────────────────────────────
+  private async step(id: string, state: ResearchState, signal: AbortSignal): Promise<ResearchState> {
+    switch (state) {
+      case 'CREATED': return 'PLANNING';
+      case 'PLANNING': return this.planning(id, signal);
+      case 'LITERATURE_RESEARCH': return this.literature(id, signal);
+      case 'WAITING_FOR_LITERATURE': return this.literatureImport(id, signal);
+      case 'FORMALIZING_PROBLEM': return this.formalizeProblem(id, signal);
+      case 'PARALLEL_PROVING': return this.parallelProving(id, signal);
+      case 'CANDIDATE_SELECTION': return this.selectCandidate(id);
+      case 'COUNTEREXAMPLE_SEARCH': return this.counterexampleSearch(id, signal);
+      case 'ADVERSARIAL_REVIEW': return this.adversarialReview(id, signal);
+      case 'PROOF_REPAIR': return this.repair(id, signal);
+      case 'FORMAL_VERIFICATION': return this.formalVerification(id, signal);
+      case 'MANUSCRIPT_GENERATION': return this.manuscript(id, signal);
+      case 'FINAL_REVIEW': return this.finalReview(id, signal);
+      case 'NOVELTY_AUDIT': return this.noveltyAudit(id, signal);
+      case 'READY_FOR_EXPORT': { await exportPackage(this, id, { partial: false }); return 'COMPLETED'; }
+      default: throw new Error(`no handler for state ${state}`);
+    }
+  }
+
+  private async planning(id: string, signal: AbortSignal): Promise<ResearchState> {
+    const r = this.research(id); const w = this.working(id);
+    const ctx = this.baseContext(id, 'Produce the research plan for the ORIGINAL RESEARCH STATEMENT.');
+    const { value } = await this.callModel(id, 'PLANNING', this.slot(id, 'planner'), SYSTEM.planner!, ctx, PlanOutput, signal);
+    w.plan = value;
+    const graph = new ProofGraph(this.store, id);
+    for (const d of value.definitions) graph.addEdge(w.mainNodeId, graph.addNode({ kind: 'DEFINITION', label: d.term, statement: d.meaning, status: 'SOURCE_BACKED', branchId: w.branchId, payload: { from: 'problem statement (planner reading)' } }), 'USES');
+    for (const a of value.assumptions) graph.addEdge(w.mainNodeId, graph.addNode({ kind: 'ASSUMPTION', label: 'Hypothesis', statement: a, status: 'SOURCE_BACKED', branchId: w.branchId, payload: { from: 'problem statement' } }), 'DEPENDS_ON');
+    w.nextActions = ['Literature research'];
+    this.store.saveWorking(id, w);
+    writeFileSync(join(r.workspace, 'problem', 'research-plan.json'), JSON.stringify(value, null, 2));
+    return 'LITERATURE_RESEARCH';
+  }
+
+  private async literature(id: string, signal: AbortSignal): Promise<ResearchState> {
+    const r = this.research(id); const w = this.working(id);
+    const queries = (w.plan?.searchQueries ?? [r.title]).slice(0, 4);
+    const key = this.idemKey(id, 'LITERATURE_DB', canonicalJson(queries));
+    let report = this.cachedOutput<Awaited<ReturnType<typeof searchAll>>>(key);
+    if (!report) {
+      report = await (this.opts.search ?? searchAll)(queries, { perSource: 5, signal });
+      this.recordToolRun(id, 'LITERATURE_DB', key, report);
+      for (const rec of report.records) this.store.addLiterature(id, rec, rec);
+    }
+    writeFileSync(join(r.workspace, 'literature', 'database-search.json'), JSON.stringify(report, null, 2));
+    this.event(id, 'literature.database', { queries, databases: report.databases, records: report.records.length });
+    // Muse (or another literature slot) runs on top of the database layer, never instead of it.
+    if (this.slotOrNull(id, 'literature') && !w.literatureWaived) return 'WAITING_FOR_LITERATURE';
+    return 'FORMALIZING_PROBLEM';
+  }
+
+  private async literatureImport(id: string, signal: AbortSignal): Promise<ResearchState> {
+    const w = this.working(id); const slot = this.slotOrNull(id, 'literature');
+    if (!slot || w.literatureWaived || w.skippedSlots[slot.slot]) return 'FORMALIZING_PROBLEM';
+    const ctx = this.baseContext(id, 'Find the most relevant existing literature: known proofs, equivalent or stronger theorems, known counterexamples, related open problems.');
+    for (const h of this.retriever.literatureForContext(this.research(id).title, id, 15)) ctx.add('literature', { text: `${h.title}\n${h.text}`, source: h.id, untrusted: true });
+    const LitReport = z.object({ records: z.array(LiteratureRecord.partial().extend({ title: z.string() })), summary: z.string().optional() });
+    const { value, result } = await this.callModel(id, 'LITERATURE_MUSE', slot, SYSTEM.literature!, ctx, LitReport, signal, { lenient: true });
+    let n = 0;
+    for (const rec of value.records) {
+      // Anything a model or Muse reports stays UNVERIFIED until its identifier resolves.
+      this.store.addLiterature(id, { paperId: rec.paperId ?? `muse:${sha256(rec.title).slice(0, 10)}`, title: rec.title, doi: rec.doi ?? null, arxivId: rec.arxivId ?? null, source: result.provenance === 'manual-handoff' ? 'muse-handoff' : slot.provider, verification: 'UNVERIFIED', accessStatus: rec.accessStatus ?? 'ABSTRACT_ONLY', abstract: rec.abstract ?? null }, rec);
+      n++;
+    }
+    this.event(id, 'literature.imported', { records: n, provenance: result.provenance });
+    return 'FORMALIZING_PROBLEM';
+  }
+
+  private async formalizeProblem(id: string, signal: AbortSignal): Promise<ResearchState> {
+    const cfg = this.config(id); const w = this.working(id);
+    const wantLean = cfg.mode === 'strict-formal' || !!w.plan?.needsLean;
+    if (!wantLean || w.formal?.aligned) return 'PARALLEL_PROVING';
+    const formalizer = this.slot(id, 'formalizer');
+    const StatementOnly = z.object({ leanStatement: z.string(), usesMathlib: z.boolean(), notes: z.string() });
+    const ctx = this.baseContext(id, `Write ONLY the Lean 4 theorem statement (no proof) for the ORIGINAL RESEARCH STATEMENT, starting with \`theorem ${THEOREM_NAME}\` and ending right before \`:=\`. It must be faithful: same quantifiers, domains and hypotheses.`);
+    const { value } = await this.callModel(id, 'FORMALIZE_STATEMENT', formalizer, SYSTEM.formalizer!, ctx, StatementOnly, signal);
+    const statement = value.leanStatement.replace(/\s*:=[\s\S]*$/, '').trim();
+    // Independent alignment check: a different slot, fresh session, sees only the two statements.
+    const aligner = this.slot(id, 'reviewer');
+    const actx = new ContextBuilder(this.config(id).budget.maxContextTokens)
+      .add('statement', this.research(id).statement)
+      .add('task', `Compare the natural-language statement above with this Lean 4 statement and decide whether they are mathematically equivalent:\n\n\`\`\`lean\n${statement}\n\`\`\``);
+    const { value: al } = await this.callModel(id, 'STATEMENT_ALIGNMENT', aligner, SYSTEM.aligner!, actx, AlignmentOutput, signal);
+    const aligned = al.aligned && al.strengthRelation === 'EQUIVALENT';
+    w.formal = { statement, hash: sha256(statement), aligned, usesMathlib: value.usesMathlib };
+    this.store.saveWorking(id, w);
+    writeFileSync(join(this.research(id).workspace, 'formalization', 'statement.json'), JSON.stringify({ statement, alignment: al, lockedAt: aligned ? nowIso() : null }, null, 2));
+    if (!aligned) {
+      throw new NodeBlocked('handoff', `Formal statement may not match the original (${al.strengthRelation}): ${al.differences.join('; ')}`, { remedy: 'Inspect the Lean statement in Verification Center, edit or confirm it (confirm-statement), then resume.' });
+    }
+    return 'PARALLEL_PROVING';
+  }
+
+  private async parallelProving(id: string, signal: AbortSignal): Promise<ResearchState> {
+    const w = this.working(id); const cfg = this.config(id);
+    // A resumed round (after a handoff/limit pause) keeps its number so finished solver calls replay from cache.
+    if (!w.roundOpen) { w.round += 1; w.candidatesThisRound = []; w.roundOpen = true; this.store.saveWorking(id, w); }
+    this.store.run('UPDATE research SET round = ? WHERE id = ?', w.round, id);
+    const solvers = this.slotsFor(id, 'solver').filter((s) => !w.skippedSlots[s.slot]).slice(0, cfg.budget.maxParallelSolvers);
+    if (!solvers.length) throw new NodeBlocked('blocked', 'No solver slot is available', { remedy: 'Configure at least one solver in Settings.' });
+    const ctxFor = () => {
+      // Independent first round: NO other model's candidates, reviews or confidence are included.
+      const ctx = this.baseContext(id, w.round === 1 ? 'Research the ORIGINAL RESEARCH STATEMENT independently. Try several routes and look for counterexamples first.' : `Round ${w.round}. Previous rounds did not produce an accepted proof. Use a genuinely different route from the failed ones listed.`);
+      this.addKnowledgeAndFailures(id, ctx);
+      return ctx;
+    };
+    const results = await Promise.allSettled(solvers.map((s) => this.callModel(id, 'PARALLEL_PROVING', s, SYSTEM.solver!, ctxFor(), CandidateOutput, signal)));
+    const blocked: NodeBlocked[] = [];
+    w.candidatesThisRound = [];
+    results.forEach((res, i) => {
+      const s = solvers[i]!;
+      if (res.status === 'fulfilled') w.candidatesThisRound.push(this.candidateFor(id, s, res.value.value, res.value.result));
+      else if (res.reason instanceof NodeBlocked) blocked.push(res.reason);
+      else throw res.reason;
+    });
+    this.store.saveWorking(id, w);
+    if (blocked.length) {
+      // Independence requires every configured solver; finished ones are cached and will not re-run.
+      throw new NodeBlocked(blocked.some((b) => b.kind === 'blocked') ? 'blocked' : 'handoff', blocked.map((b) => b.message).join(' | '), { handoffs: blocked.flatMap((b) => b.extra.handoffs ?? []), remedy: blocked.map((b) => b.extra.remedy).filter(Boolean).join(' ') || 'Import the handoff answers or skip the blocked slot, then resume.', resetsAt: blocked.find((b) => b.extra.resetsAt)?.extra.resetsAt });
+    }
+    w.roundOpen = false; this.store.saveWorking(id, w);
+    return 'CANDIDATE_SELECTION';
+  }
+
+  /** Re-use the stored candidate when a replayed node returns the identical artefact (no duplicates after resume). */
+  private candidateFor(id: string, slot: AgentSlot, c: z.infer<typeof CandidateOutput>, result: ExecuteResult): string {
+    const w = this.working(id);
+    const hit = this.store.get<Row>('SELECT id FROM candidates WHERE research_id = ? AND round = ? AND slot = ? AND artifact_hash = ?', id, w.round, slot.slot, sha256(canonicalJson(c)));
+    return hit ? String(hit.id) : this.saveCandidate(id, slot, c, result);
+  }
+
+  private selectCandidate(id: string): ResearchState {
+    const w = this.working(id);
+    const cands = w.candidatesThisRound.map((c) => this.store.get<Row>('SELECT * FROM candidates WHERE id = ?', c)!).map((row) => ({ row, c: JSON.parse(String(row.json)) as z.infer<typeof CandidateOutput> }));
+    for (const { c, row } of cands) for (const a of c.approachesTried.filter((x) => x.failed)) this.store.addFailure({ researchId: id, branchId: w.branchId, kind: 'approach', description: a.approach, reason: a.outcome, verificationStatus: 'MODEL_CLAIMED', related: [String(row.id)] });
+    const disproof = cands.find(({ c }) => c.verdictOnStatement === 'DISPROVED' && c.counterexample);
+    const score = (c: z.infer<typeof CandidateOutput>) => (c.verdictOnStatement === 'PROVED' ? 100 : c.verdictOnStatement === 'PARTIAL' ? 40 : 0) - 5 * c.unresolvedObligations.length - 3 * c.lemmas.filter((l) => l.status === 'unproved').length;
+    const ranked = cands.filter(({ c }) => c.verdictOnStatement === 'PROVED' || c.verdictOnStatement === 'PARTIAL').sort((a, b) => score(b.c) - score(a.c));
+    const pick = disproof ?? ranked[0];
+    if (!pick) {
+      w.stagnation += 1; this.store.saveWorking(id, w);
+      this.event(id, 'selection.none', { round: w.round, stagnation: w.stagnation });
+      if (w.round >= this.config(id).budget.maxRounds) return 'PARTIAL_RESULT';
+      return 'PARALLEL_PROVING';
+    }
+    w.selectedCandidate = String(pick.row.id);
+    this.store.run('UPDATE candidates SET status = ? WHERE id = ?', 'SELECTED', w.selectedCandidate);
+    this.store.saveWorking(id, w);
+    this.event(id, 'selection.picked', { candidate: w.selectedCandidate, verdict: pick.c.verdictOnStatement, others: cands.length - 1 });
+    return 'COUNTEREXAMPLE_SEARCH';
+  }
+
+  private async counterexampleSearch(id: string, signal: AbortSignal): Promise<ResearchState> {
+    const w = this.working(id);
+    const row = this.store.get<Row>('SELECT * FROM candidates WHERE id = ?', w.selectedCandidate)!;
+    const c = JSON.parse(String(row.json)) as z.infer<typeof CandidateOutput>;
+    const evidence: Array<{ purpose: string; ok: boolean; stdout: string; isolation: string; codeHash: string }> = [];
+    for (const comp of c.computationsRequested.slice(0, 6)) {
+      const key = this.idemKey(id, 'SYMPY', `${row.id}|${sha256(comp.sympy)}`);
+      let run = this.cachedOutput<Awaited<ReturnType<typeof runPython>>>(key);
+      if (!run) { this.bumpTool(id); run = await runPython(comp.sympy, { timeoutMs: 60_000, signal }); this.recordToolRun(id, 'SYMPY', key, run); }
+      evidence.push({ purpose: comp.purpose, ok: run.ok, stdout: run.stdout.slice(0, 4000), isolation: run.isolation, codeHash: run.codeHash });
+    }
+    writeFileSync(join(this.research(id).workspace, 'experiments', `${row.id}.json`), JSON.stringify(evidence, null, 2));
+    this.event(id, 'tools.evidence', { candidate: row.id, runs: evidence.map((e) => ({ purpose: e.purpose, ok: e.ok })) });
+    if (c.verdictOnStatement === 'DISPROVED') {
+      const confirmed = evidence.some((e) => e.ok && /COUNTEREXAMPLE_CONFIRMED/.test(e.stdout));
+      if (!confirmed) {
+        this.store.addFailure({ researchId: id, branchId: w.branchId, kind: 'counterexample', description: `claimed counterexample: ${c.counterexample}`, reason: 'sandboxed computation did not confirm it', verificationStatus: 'REFUTED' });
+        // Treat as no progress for this candidate; try the next one or a new round.
+        w.candidatesThisRound = w.candidatesThisRound.filter((x) => x !== row.id); this.store.saveWorking(id, w);
+        return 'CANDIDATE_SELECTION';
+      }
+      // A computed counterexample still goes through the adversarial reviewer (does it really violate the ORIGINAL statement?).
+    }
+    return 'ADVERSARIAL_REVIEW';
+  }
+
+  private async adversarialReview(id: string, signal: AbortSignal): Promise<ResearchState> {
+    const w = this.working(id); const cfg = this.config(id);
+    const row = this.store.get<Row>('SELECT * FROM candidates WHERE id = ?', w.selectedCandidate)!;
+    const c = JSON.parse(String(row.json)) as z.infer<typeof CandidateOutput>;
+    const evidencePath = join(this.research(id).workspace, 'experiments', `${row.id}.json`);
+    const ctx = this.baseContext(id, c.verdictOnStatement === 'DISPROVED'
+      ? 'Referee this claimed COUNTEREXAMPLE: does it satisfy every hypothesis of the ORIGINAL statement and violate its conclusion? Verdict PASS means the counterexample is valid.'
+      : 'Referee this candidate proof of the ORIGINAL statement. Find every error.');
+    ctx.add('dependencies', { text: `Candidate ${row.id} (artifact hash ${row.artifact_hash}):\n${JSON.stringify({ lemmas: c.lemmas, proofSteps: c.proofSteps, assumptions: c.assumptions, counterexample: c.counterexample, unresolvedObligations: c.unresolvedObligations, proofLatex: c.proofLatex }, null, 1)}`, source: String(row.id), untrusted: true });
+    if (existsSync(evidencePath)) ctx.add('dependencies', { text: `Sandboxed computation results (exact, but only evidence for the computed cases):\n${readFileSync(evidencePath, 'utf8').slice(0, 6000)}`, source: 'experiments' });
+    const { value, result } = await this.callModel(id, 'ADVERSARIAL_REVIEW', this.slot(id, 'reviewer'), SYSTEM.reviewer!, ctx, ReviewOutput, signal, { freshSession: true });
+    const verdict = enforceVerdict(value);
+    const reviewId = this.saveReview(id, 'adversarial', this.slot(id, 'reviewer'), result, 'candidate', String(row.id), String(row.artifact_hash), verdict, value);
+    const graph = new ProofGraph(this.store, id);
+
+    if (c.verdictOnStatement === 'DISPROVED') {
+      if (verdict === 'PASS') {
+        const ce = graph.addNode({ kind: 'COUNTEREXAMPLE', label: 'Counterexample', statement: c.counterexample ?? '', status: 'VERIFIED', branchId: w.branchId, payload: { candidate: row.id, review: reviewId, computation: 'COUNTEREXAMPLE_CONFIRMED' } });
+        graph.refute(w.mainNodeId, ce);
+        this.store.run('UPDATE branches SET status = ? WHERE id = ?', 'REFUTED', w.branchId);
+        return 'REFUTED';
+      }
+      this.store.addFailure({ researchId: id, branchId: w.branchId, kind: 'counterexample', description: `claimed counterexample: ${c.counterexample}`, reason: `referee: ${value.summary}`, verificationStatus: 'REFUTED' });
+      return 'PROOF_REPAIR';
+    }
+
+    if (verdict === 'PASS') {
+      for (const n of graph.nodes(w.branchId)) if (n.kind === 'LEMMA' || n.kind === 'PROOF_STEP' || n.kind === 'THEOREM') if (n.status !== 'VERIFIED' && n.status !== 'SUPERSEDED') graph.setStatus(n.id, 'VERIFYING', { reviewedBy: reviewId });
+      this.store.run('UPDATE candidates SET status = ? WHERE id = ?', 'REVIEW_PASSED', row.id);
+      const wantLean = cfg.mode === 'strict-formal' || (!!w.formal?.aligned);
+      return wantLean ? 'FORMAL_VERIFICATION' : 'MANUSCRIPT_GENERATION';
+    }
+    // REVISE / REJECT / INCONCLUSIVE → failure memory + dependency invalidation + targeted repair.
+    for (const issue of value.issues.filter((i) => i.severity !== 'MINOR')) {
+      this.store.addFailure({ researchId: id, branchId: w.branchId, kind: issue.category === 'counterexample' ? 'counterexample' : 'step', description: `${issue.location}: ${issue.description}`, reason: issue.evidence || issue.description, verificationStatus: 'MODEL_CLAIMED', retryConditions: issue.requiredRepair, related: [String(row.id), reviewId] });
+      const node = graph.nodes(w.branchId).find((n) => n.label === issue.location || JSON.parse(n.payload_json).localId === issue.location);
+      if (node) { graph.setStatus(node.id, 'ERROR', { issue: issue.id, review: reviewId }); graph.invalidateDependents(node.id); }
+    }
+    this.store.run('UPDATE candidates SET status = ? WHERE id = ?', `REVIEW_${verdict}`, row.id);
+    const sig = sha256(value.issues.filter((i) => i.severity !== 'MINOR').map((i) => `${i.location}|${i.category}`).sort().join(','));
+    if (sig === w.lastIssueSignature) w.stagnation += 1; else w.stagnation = Math.max(0, w.stagnation - 1);
+    w.lastIssueSignature = sig; this.store.saveWorking(id, w);
+    return 'PROOF_REPAIR';
+  }
+
+  private async repair(id: string, signal: AbortSignal): Promise<ResearchState> {
+    const w = this.working(id); const cfg = this.config(id);
+    w.repairAttempts += 1; this.store.saveWorking(id, w);
+    if (w.repairAttempts > cfg.budget.maxRepairAttempts) { this.event(id, 'repair.exhausted', { attempts: w.repairAttempts - 1 }); return 'PARTIAL_RESULT'; }
+    const row = this.store.get<Row>('SELECT * FROM candidates WHERE id = ?', w.selectedCandidate)!;
+    const open = this.store.all<Row>("SELECT * FROM issues WHERE research_id = ? AND status = 'OPEN' ORDER BY created_at DESC LIMIT 30", id);
+    const ctx = this.baseContext(id, [
+      `Repair candidate ${row.id}. Address each OPEN REVIEW ISSUE precisely (location, failure reason, required repair).`,
+      'Keep the correct parts. If an issue shows the statement is false, give the counterexample with a SymPy check printing COUNTEREXAMPLE_CONFIRMED.',
+      'If only a weaker statement can be proved, say so in knownLimitations; do not present it as a proof of the original.',
+    ].join('\n'));
+    ctx.add('dependencies', { text: `Current candidate:\n${String(row.json).slice(0, 30_000)}`, source: String(row.id), untrusted: true });
+    for (const i of open) ctx.add('issues', `[${i.id}] ${i.severity} ${i.category} at ${i.location}: ${i.description}\nEvidence: ${i.evidence}\nRequired repair: ${i.required_repair}`);
+    this.addKnowledgeAndFailures(id, ctx);
+    const repairer = this.slotOrNull(id, 'repairer') ?? this.slotsFor(id, 'solver')[0]!;
+    const { value, result } = await this.callModel(id, 'PROOF_REPAIR', repairer, SYSTEM.repairer!, ctx, CandidateOutput, signal);
+    const prev = JSON.parse(String(row.json)) as z.infer<typeof CandidateOutput>;
+    if (Retriever.similarity(prev.proofLatex, value.proofLatex) > 0.985) { w.stagnation += 1; this.event(id, 'stagnation.signal', { reason: 'repair produced a near-identical proof' }); }
+    const cid = this.saveCandidate(id, repairer, value, result, String(row.id));
+    for (const i of open) this.store.run("UPDATE issues SET status = 'ADDRESSED', resolved_by = ? WHERE id = ?", cid, i.id);
+    w.selectedCandidate = cid; this.store.saveWorking(id, w);
+    return value.computationsRequested.length || value.verdictOnStatement === 'DISPROVED' ? 'COUNTEREXAMPLE_SEARCH' : 'ADVERSARIAL_REVIEW';
+  }
+
+  private async formalVerification(id: string, signal: AbortSignal): Promise<ResearchState> {
+    const w = this.working(id); const cfg = this.config(id);
+    if (!w.formal?.aligned) {
+      if (cfg.mode === 'strict-formal') throw new NodeBlocked('handoff', 'Strict Formal Mode requires an aligned, locked Lean statement', { remedy: 'Confirm the formal statement in Verification Center.' });
+      return 'MANUSCRIPT_GENERATION';
+    }
+    w.formalAttempts += 1; this.store.saveWorking(id, w);
+    const row = this.store.get<Row>('SELECT * FROM candidates WHERE id = ?', w.selectedCandidate)!;
+    const ctx = this.baseContext(id, `Write a complete Lean 4 file proving EXACTLY this locked statement (copy it verbatim, then \`:=\` and the proof):\n\n\`\`\`lean\n${w.formal.statement}\n\`\`\`\n\nFollow the reviewed natural-language proof below where useful.`);
+    ctx.add('dependencies', { text: String(row.json).slice(0, 20_000), source: String(row.id), untrusted: true });
+    if (w.lastLeanErrors.length) ctx.add('issues', `Previous Lean attempt failed with:\n${w.lastLeanErrors.slice(-1)[0]!.slice(0, 6000)}`);
+    const { value } = await this.callModel(id, 'FORMAL_VERIFICATION', this.slot(id, 'formalizer'), SYSTEM.formalizer!, ctx, FormalizationOutput, signal, { salt: String(w.formalAttempts) });
+    this.bumpTool(id);
+    const projectDir = join(this.research(id).workspace, 'formalization', `attempt-${w.formalAttempts}`);
+    const report = await verifyLean(projectDir, value.leanProof, w.formal.statement, { trustedAxioms: cfg.trustedAxioms, allowMathlib: w.formal.usesMathlib, signal });
+    writeFileSync(join(projectDir, 'formal-verification.json'), JSON.stringify(report, null, 2));
+    this.event(id, 'lean.result', { attempt: w.formalAttempts, ok: report.ok, stage: report.stage, axioms: report.axioms, guard: report.guardIssues });
+    const graph = new ProofGraph(this.store, id);
+    if (report.ok) {
+      const vr = graph.addNode({ kind: 'VERIFICATION_RESULT', label: `Lean ${report.leanVersion.split(',')[0]}`, statement: w.formal.statement, status: 'VERIFIED', branchId: w.branchId, payload: { fileHash: report.fileHash, axioms: report.axioms, projectDir } });
+      graph.addEdge(w.mainNodeId, vr, 'VERIFIED_BY');
+      graph.setStatus(w.mainNodeId, 'VERIFIED', { lean: projectDir });
+      w.formal.verified = true; w.formal.report = { ...report, projectDir, source: value.leanProof };
+      w.verifiedLemmas += 1;
+      this.store.addKnowledge({ scope: 'project', researchId: id, kind: 'formal', title: this.research(id).title, content: w.formal.statement, status: 'VERIFIED', source: 'lean-kernel', provenance: { fileHash: report.fileHash, axioms: report.axioms, toolchain: report.toolchain } });
+      this.store.saveWorking(id, w);
+      return 'MANUSCRIPT_GENERATION';
+    }
+    const err = `${report.stage}: ${report.guardIssues.map((g) => g.rule).join(',')} ${report.compileOutput.slice(-3000)}`;
+    if (w.lastLeanErrors.slice(-2).some((e) => e.slice(0, 300) === err.slice(0, 300))) { w.stagnation += 1; this.event(id, 'stagnation.signal', { reason: 'same Lean error repeated' }); }
+    w.lastLeanErrors.push(err); this.store.saveWorking(id, w);
+    if (w.formalAttempts < 4) return 'FORMAL_VERIFICATION';
+    if (cfg.mode === 'strict-formal') return 'PARTIAL_RESULT';
+    return 'MANUSCRIPT_GENERATION'; // exploratory: proceed, manuscript is labelled UNFORMALIZED
+  }
+
+  private async manuscript(id: string, signal: AbortSignal): Promise<ResearchState> {
+    const w = this.working(id); const r = this.research(id);
+    const row = this.store.get<Row>('SELECT * FROM candidates WHERE id = ?', w.selectedCandidate)!;
+    const ctx = this.baseContext(id, 'Write the paper body for the reviewed result. State the verification status exactly as given. Do not add results that are not in the candidate.');
+    ctx.add('dependencies', { text: String(row.json).slice(0, 30_000), source: String(row.id), untrusted: true });
+    ctx.add('verified', `Formal verification: ${w.formal?.verified ? `PASSED (Lean, statement hash ${w.formal.hash.slice(0, 12)})` : 'NOT COMPLETED — the result is UNFORMALIZED'}`);
+    const prevFinal = this.store.all<Row>("SELECT i.* FROM issues i JOIN reviews v ON v.id = i.review_id WHERE i.research_id = ? AND v.kind = 'final' AND i.status = 'OPEN'", id);
+    for (const i of prevFinal) ctx.add('issues', `[${i.id}] ${i.severity} at ${i.location}: ${i.description} → ${i.required_repair}`);
+    if (w.novelty?.reclassification && w.novelty.reclassification !== 'NONE') ctx.add('issues', `Novelty audit found the main result is known. Reframe the paper as: ${w.novelty.reclassification}. Do not claim originality.`);
+    for (const h of this.retriever.literatureForContext(`${r.title} ${r.statement}`, id, 12)) ctx.add('literature', { text: `${h.title} [${h.status}] ${h.text.slice(0, 600)}`, source: h.id, untrusted: true });
+    const { value } = await this.callModel(id, 'MANUSCRIPT_GENERATION', this.slot(id, 'writer'), SYSTEM.writer!, ctx, ManuscriptOutput, signal, { salt: String(w.manuscript?.version ?? 0) });
+    const version = (w.manuscript?.version ?? 0) + 1;
+    const citations = await (this.opts.verifyCitations ?? verifyCitations)(value.bibtex, signal).catch((e) => [{ key: '*', status: 'ERROR' as const, detail: (e as Error).message }]);
+    const m = await writeManuscript(this, id, version, value, citations);
+    for (const i of prevFinal) this.store.run("UPDATE issues SET status = 'ADDRESSED', resolved_by = ? WHERE id = ?", `manuscript-v${version}`, i.id);
+    w.manuscript = { version, hash: m.hash, dir: m.dir, citationProblems: citations.filter((c) => c.status !== 'VERIFIED').length };
+    this.store.saveWorking(id, w);
+    this.event(id, 'manuscript.frozen', { version, hash: m.hash, pdf: m.pdf, citations: citations.map((c) => ({ key: c.key, status: c.status })) });
+    return 'FINAL_REVIEW';
+  }
+
+  private async finalReview(id: string, signal: AbortSignal): Promise<ResearchState> {
+    const w = this.working(id); const cfg = this.config(id); const r = this.research(id);
+    const m = w.manuscript!;
+    const tex = readFileSync(join(m.dir, 'paper.tex'), 'utf8');
+    if (sha256(tex) !== m.hash) throw new Error('frozen manuscript changed on disk — refusing to review a different artefact');
+    const slots = this.slotsFor(id, 'final-reviewer').slice(0, cfg.budget.maxParallelReviewers);
+    const results = await Promise.allSettled(slots.map((s) => {
+      // Isolated context: manuscript + statements only. No other reviewer's verdict, no authorship, no confidence.
+      const ctx = new ContextBuilder(cfg.budget.maxContextTokens)
+        .add('statement', r.statement)
+        .add('task', `Referee the frozen manuscript with SHA-256 ${m.hash}. Report every issue with its exact location.`)
+        .add('dependencies', { text: tex, source: `manuscript-v${m.version}`, untrusted: true });
+      if (w.formal) ctx.add('dependencies', { text: `Lean statement (${w.formal.verified ? 'kernel-checked' : 'NOT verified'}):\n${w.formal.statement}`, source: 'formal-statement' });
+      return this.callModel(id, 'FINAL_REVIEW', s, SYSTEM['final-reviewer']!, ctx, ReviewOutput, signal, { freshSession: true, salt: m.hash });
+    }));
+    const blocked: NodeBlocked[] = []; const verdicts: Array<{ slot: string; verdict: string; issues: z.infer<typeof ReviewOutput>['issues'] }> = [];
+    results.forEach((res, i) => {
+      const s = slots[i]!;
+      if (res.status === 'fulfilled') {
+        const v = enforceVerdict(res.value.value);
+        // Same manuscript hash for every review is enforced by recording the hash we sent.
+        const exists = this.store.get<Row>("SELECT id FROM reviews WHERE research_id = ? AND kind = 'final' AND slot = ? AND artifact_hash = ?", id, s.slot, m.hash);
+        if (!exists) this.saveReview(id, 'final', s, res.value.result, 'manuscript', `v${m.version}`, m.hash, v, res.value.value);
+        verdicts.push({ slot: s.slot, verdict: v, issues: res.value.value.issues });
+      } else if (res.reason instanceof NodeBlocked) blocked.push(res.reason);
+      else throw res.reason;
+    });
+    if (blocked.length) throw new NodeBlocked(blocked.some((b) => b.kind === 'blocked') ? 'blocked' : 'handoff', `Final review incomplete: ${blocked.map((b) => b.message).join(' | ')}`, { handoffs: blocked.flatMap((b) => b.extra.handoffs ?? []), remedy: 'A missing reviewer is never treated as PASS. Import the handoff answer(s) or restore the provider, then resume.' });
+    writeFileSync(join(r.workspace, 'reviews', `final-v${m.version}.json`), JSON.stringify({ manuscriptHash: m.hash, verdicts }, null, 2));
+    const allPass = verdicts.length === 3 && verdicts.every((v) => v.verdict === 'PASS');
+    const formalOk = cfg.mode !== 'strict-formal' || !!w.formal?.verified;
+    const citationsOk = m.citationProblems === 0;
+    this.event(id, 'final.decision', { allPass, formalOk, citationsOk, verdicts: verdicts.map((v) => `${v.slot}:${v.verdict}`), reviewers: verdicts.length });
+    if (allPass && formalOk && citationsOk) return 'NOVELTY_AUDIT';
+    if (verdicts.length < 3 && verdicts.every((v) => v.verdict === 'PASS') && formalOk && citationsOk) {
+      // Fewer than three reviewers (user skipped one): never a strict pass; continue but record it.
+      this.event(id, 'final.degraded', { reviewers: verdicts.length, note: 'strict triple-review condition NOT met' });
+      return 'NOVELTY_AUDIT';
+    }
+    const mathIssue = verdicts.some((v) => v.issues.some((i) => i.severity !== 'MINOR' && i.category !== 'exposition' && i.category !== 'unverifiable-citation'));
+    const repairs = this.store.get<{ n: number }>("SELECT count(*) AS n FROM reviews WHERE research_id = ? AND kind = 'final'", id)!.n;
+    if (repairs > 3 * cfg.budget.maxRepairAttempts) return 'PARTIAL_RESULT';
+    return mathIssue ? 'PROOF_REPAIR' : 'MANUSCRIPT_GENERATION';
+  }
+
+  private async noveltyAudit(id: string, signal: AbortSignal): Promise<ResearchState> {
+    const w = this.working(id); const r = this.research(id); const cfg = this.config(id);
+    const queries = [r.title, ...(w.plan?.searchQueries ?? []).slice(0, 2)];
+    const key = this.idemKey(id, 'NOVELTY_DB', canonicalJson(queries));
+    let report = this.cachedOutput<Awaited<ReturnType<typeof searchAll>>>(key);
+    if (!report) { report = await (this.opts.search ?? searchAll)(queries, { perSource: 6, signal }); this.recordToolRun(id, 'NOVELTY_DB', key, report); for (const rec of report.records) this.store.addLiterature(id, rec, rec); }
+    const tex = readFileSync(join(w.manuscript!.dir, 'paper.tex'), 'utf8');
+    const ctx = new ContextBuilder(cfg.budget.maxContextTokens)
+      .add('statement', r.statement)
+      .add('task', 'Audit the novelty of each main claim of this manuscript against the literature below and your knowledge.')
+      .add('dependencies', { text: tex.slice(0, 40_000), source: `manuscript-v${w.manuscript!.version}`, untrusted: true });
+    for (const rec of report.records.slice(0, 25)) ctx.add('literature', { text: `${rec.title} (${rec.doi ?? rec.arxivId ?? rec.paperId}; ${rec.publicationDate ?? 'n.d.'})\n${(rec.abstract ?? '').slice(0, 700)}`, source: rec.paperId, untrusted: true });
+    const slot = this.slotOrNull(id, 'novelty');
+    if (!slot || w.skippedSlots[slot.slot]) throw new NodeBlocked('handoff', 'No novelty auditor is configured', { remedy: 'Configure the novelty slot (Muse handoff by default).' });
+    const { value, result } = await this.callModel(id, 'NOVELTY_AUDIT', slot, SYSTEM.novelty!, ctx, NoveltyOutput, signal, { salt: w.manuscript!.hash });
+    const out = { ...value, databaseSearch: report.databases, provenance: result.provenance, reportedModel: result.reportedModel, manuscriptHash: w.manuscript!.hash, disclaimer: 'A novelty audit can only report what its searches covered; it cannot prove that no one has obtained the result before.' };
+    writeFileSync(join(r.workspace, 'novelty', 'novelty-report.json'), JSON.stringify(out, null, 2));
+    const known = value.theorems.some((t) => t.classification === 'KNOWN' || t.classification === 'IMPLIED_BY_KNOWN_RESULT');
+    w.novelty = { classes: value.theorems.map((t) => `${t.claimId}:${t.classification}`), reclassification: known ? (value.suggestedReclassification === 'NONE' ? 'REPLICATION_STUDY' : value.suggestedReclassification) : 'NONE' };
+    this.store.saveWorking(id, w);
+    if (known && !/originality claim withdrawn/i.test(tex) && w.novelty.reclassification !== 'NONE' && !tex.includes(w.novelty.reclassification.replace(/_/g, ' ').toLowerCase())) {
+      this.event(id, 'novelty.known', { reclassification: w.novelty.reclassification });
+      return 'MANUSCRIPT_GENERATION'; // paper changes → final review runs again on the new hash
+    }
+    if (cfg.requireHumanApproval) {
+      w.waiting = { kind: 'approval', detail: 'All configured checks finished. Review the package and approve or reject the export.' };
+      this.store.saveWorking(id, w);
+      return 'WAITING_FOR_HUMAN';
+    }
+    return 'READY_FOR_EXPORT';
+  }
+
+  // ─── Node execution ──────────────────────────────────────────────────────────
+  private async callModel<T>(id: string, node: string, slot: AgentSlot, system: string, ctx: ContextBuilder, schema: z.ZodType<T>, signal: AbortSignal, opts: { freshSession?: boolean; lenient?: boolean; salt?: string } = {}): Promise<{ value: T; result: ExecuteResult }> {
+    const cfg = this.config(id); const w = this.working(id);
+    const built = ctx.build();
+    w.contextTokensMax = Math.max(w.contextTokensMax, built.tokens);
+    const inputHash = sha256(`${system}\n${built.prompt}`);
+    const key = this.idemKey(id, `${node}:${slot.slot}`, `${inputHash}|${opts.salt ?? ''}|${w.round}`);
+    const cached = this.store.get<Row>("SELECT * FROM node_runs WHERE idem_key = ? AND status = 'SUCCEEDED'", key);
+    if (cached) { this.event(id, 'node.replayed', { node, slot: slot.slot, key }, node); const o = JSON.parse(String(cached.output_json)); return { value: o.value as T, result: o.result as ExecuteResult }; }
+
+    let provider;
+    try { provider = await this.registry.assertSlotAllowed(slot, cfg.runMode); }
+    catch (e) { throw new NodeBlocked('blocked', `${slot.slot}: ${(e as Error).message}`, { remedy: (e as ProviderError).extra?.remedy }); }
+    const runId = newId('run');
+    const existing = this.store.get<Row>('SELECT * FROM node_runs WHERE idem_key = ?', key);
+    if (!existing) this.store.insert('node_runs', { id: runId, research_id: id, node, idem_key: key, status: 'RUNNING', attempt: 0, slot: slot.slot, provider: slot.provider, model: slot.model ?? null, effort: slot.effort ?? null, input_hash: inputHash, started_at: nowIso() });
+    const rid = existing ? String(existing.id) : runId;
+    const jsonSchema = z.toJSONSchema(schema as z.ZodType, { target: 'draft-7' }) as Record<string, unknown>;
+    let prompt = built.prompt; let lastErr = '';
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      if (w.modelCalls >= cfg.budget.maxModelCalls) throw new BudgetStop('BUDGET_EXCEEDED', `model call budget (${cfg.budget.maxModelCalls}) reached`);
+      w.modelCalls += 1; this.store.saveWorking(id, w);
+      this.store.run('UPDATE node_runs SET attempt = ?, status = ? WHERE id = ?', attempt, 'RUNNING', rid);
+      this.event(id, 'node.started', { node, slot: slot.slot, provider: slot.provider, model: slot.model, effort: slot.effort, attempt, contextTokens: built.tokens, omitted: built.omitted.length }, node);
+      try {
+        const result = await provider.execute({ system, prompt, jsonSchema, model: slot.model, effort: slot.effort, timeoutMs: 45 * 60_000, signal, researchId: id, tag: `${node}-${slot.slot}`, onEvent: (e) => this.emit('agent', { researchId: id, node, slot: slot.slot, event: e }) });
+        this.store.recordUsage({ researchId: id, provider: slot.provider, model: result.reportedModel ?? slot.model, slot: slot.slot, tokens: result.tokens, costUsd: result.costUsd, limitStatus: result.usage?.state, billing: slot.billing });
+        w.costUsd += result.costUsd; this.store.saveWorking(id, w);
+        if (cfg.budget.maxApiCostUsd >= 0 && w.costUsd > cfg.budget.maxApiCostUsd && result.costUsd > 0) throw new BudgetStop('BUDGET_EXCEEDED', `API cost budget $${cfg.budget.maxApiCostUsd} exceeded`);
+        let raw: unknown = result.json;
+        if (raw === undefined) { try { raw = extractJson(result.text); } catch (e) { raw = undefined; lastErr = (e as Error).message; } }
+        const parsed = raw === undefined ? { ok: false as const, error: lastErr } : parseWith(schema, raw);
+        if (!parsed.ok) {
+          lastErr = parsed.error;
+          this.event(id, 'node.invalid_output', { node, slot: slot.slot, attempt, error: lastErr }, node);
+          if (opts.lenient && raw && typeof raw === 'object') { /* fallthrough to retry */ }
+          prompt = `${built.prompt}\n\n## FORMAT CORRECTION\nYour previous answer did not match the required JSON schema (${lastErr}). Answer again with one valid JSON object only.`;
+          continue;
+        }
+        this.store.run('UPDATE node_runs SET status = ?, output_json = ?, finished_at = ?, tokens = ?, cost_usd = ?, session_id = ?, model = ?, duration_ms = ? WHERE id = ?', 'SUCCEEDED', JSON.stringify({ value: parsed.value, result: { ...result, text: result.text.slice(0, 2000) } }), nowIso(), result.tokens, result.costUsd, result.sessionId ?? null, result.reportedModel ?? slot.model ?? null, result.durationMs, rid);
+        this.event(id, 'node.succeeded', { node, slot: slot.slot, reportedModel: result.reportedModel, tokens: result.tokens, durationMs: result.durationMs, provenance: result.provenance, sessionId: result.sessionId }, node);
+        return { value: parsed.value, result };
+      } catch (e) {
+        if (e instanceof BudgetStop) throw e;
+        const pe = e instanceof ProviderError ? e : new ProviderError('UNKNOWN', (e as Error).message);
+        this.store.run('UPDATE node_runs SET status = ?, error_class = ?, error = ?, finished_at = ? WHERE id = ?', 'FAILED', pe.kind, pe.message.slice(0, 2000), nowIso(), rid);
+        this.event(id, 'node.failed', { node, slot: slot.slot, kind: pe.kind, error: pe.message.slice(0, 800), resetsAt: pe.extra.resetsAt, attempt }, node);
+        if (pe.kind === 'CANCELLED') throw e;
+        if (pe.kind === 'HANDOFF_PENDING') {
+          const hp = provider as ManualHandoffProvider;
+          const paths = hp.paths({ system, prompt, researchId: id, tag: `${node}-${slot.slot}` });
+          throw new NodeBlocked('handoff', `${slot.slot}: waiting for manual handoff (${slot.provider})`, { handoffs: [{ slot: slot.slot, provider: slot.provider, handoffId: paths.id, promptPath: paths.prompt }], remedy: 'Run the prepared prompt in the official client and import the answer.' });
+        }
+        if (pe.kind === 'USAGE_LIMIT' || pe.kind === 'AUTH' || pe.kind === 'POLICY' || pe.kind === 'NOT_INSTALLED' || pe.kind === 'CONFIG') {
+          throw new NodeBlocked('blocked', `${slot.slot} (${slot.provider}) ${pe.kind}: ${pe.message.slice(0, 400)}`, { remedy: pe.extra.remedy ?? (pe.kind === 'USAGE_LIMIT' ? `Wait until the plan resets${pe.extra.resetsAt ? ` (${pe.extra.resetsAt})` : ''} and resume. Paid API fallback is disabled.` : undefined), resetsAt: pe.extra.resetsAt });
+        }
+        if (!pe.retryable || attempt === 3) throw e;
+        await new Promise((res) => setTimeout(res, 2000 * attempt));
+      }
+    }
+    throw new Error(`${node}/${slot.slot}: model output never matched the schema: ${lastErr}`);
+  }
+
+  // ─── Helpers ─────────────────────────────────────────────────────────────────
+  transition(id: string, to: ResearchState, note?: string, resumeState?: ResearchState): void {
+    const r = this.research(id);
+    if (r.state === to) return;
+    if (!canTransition(r.state, to, r.resume_state)) throw new Error(`illegal transition ${r.state} → ${to}`);
+    const keepResume = to === 'PAUSED' || to === 'WAITING_FOR_HUMAN' ? (resumeState ?? r.state) : null;
+    this.store.run('UPDATE research SET state = ?, resume_state = ?, status_note = ?, updated_at = ? WHERE id = ?', to, keepResume, note ?? null, nowIso(), id);
+    this.event(id, 'state.transition', { from: r.state, to, note, resumeState: keepResume });
+  }
+
+  event(id: string, type: string, payload: unknown, node?: string): void {
+    const seq = this.store.appendEvent(id, type, payload, node);
+    this.emit('event', { researchId: id, seq, type, payload, node, ts: nowIso() });
+  }
+
+  private checkBudget(id: string): void {
+    const cfg = this.config(id); const w = this.working(id);
+    if (w.round > cfg.budget.maxRounds) throw new BudgetStop('BUDGET_EXCEEDED', `maximum research rounds (${cfg.budget.maxRounds}) reached`);
+    if (Date.now() - Date.parse(w.startedAt) > cfg.budget.maxRuntimeMinutes * 60_000) throw new BudgetStop('BUDGET_EXCEEDED', `maximum runtime (${cfg.budget.maxRuntimeMinutes} min) reached`);
+    if (w.toolExecutions > cfg.budget.maxToolExecutions) throw new BudgetStop('BUDGET_EXCEEDED', 'maximum tool executions reached');
+    if (w.stagnation >= cfg.budget.stagnationThreshold) throw new BudgetStop('STAGNATED', `no substantive progress for ${w.stagnation} consecutive signals`);
+  }
+  private bumpTool(id: string): void { const w = this.working(id); w.toolExecutions += 1; this.store.saveWorking(id, w); }
+
+  slotsFor(id: string, role: AgentSlot['role']): AgentSlot[] { return this.config(id).slots.filter((s) => s.role === role); }
+  slotOrNull(id: string, slotOrRole: string): AgentSlot | null { const s = this.config(id).slots; return s.find((x) => x.slot === slotOrRole) ?? s.find((x) => x.role === slotOrRole) ?? null; }
+  slot(id: string, slotOrRole: string): AgentSlot { const s = this.slotOrNull(id, slotOrRole); if (!s) throw new NodeBlocked('blocked', `no ${slotOrRole} slot configured`, { remedy: 'Configure it in Settings → Models.' }); return s; }
+
+  private idemKey(id: string, node: string, input: string): string { return sha256(`${id}|${node}|${input}`); }
+  private cachedOutput<T>(key: string): T | undefined { const r = this.store.get<Row>("SELECT output_json FROM node_runs WHERE idem_key = ? AND status = 'SUCCEEDED'", key); return r ? (JSON.parse(String(r.output_json)) as T) : undefined; }
+  private recordToolRun(id: string, node: string, key: string, output: unknown): void {
+    this.store.run('INSERT OR REPLACE INTO node_runs (id, research_id, node, idem_key, status, attempt, output_json, started_at, finished_at) VALUES (?,?,?,?,?,?,?,?,?)', newId('tool'), id, node, key, 'SUCCEEDED', 1, JSON.stringify(output), nowIso(), nowIso());
+    this.event(id, 'tool.run', { node }, node);
+  }
+
+  private baseContext(id: string, task: string): ContextBuilder {
+    const r = this.research(id); const w = this.working(id); const cfg = this.config(id);
+    const b = new ContextBuilder(cfg.budget.maxContextTokens).add('statement', `${r.statement}\n(statement SHA-256: ${r.statement_hash})`).add('task', task);
+    if (w.plan) b.add('assumptions', `Quantifiers: ${w.plan.quantifiers.join('; ') || '—'}\nDefinitions: ${w.plan.definitions.map((d) => `${d.term}: ${d.meaning}`).join('; ') || '—'}\nHypotheses: ${w.plan.assumptions.join('; ') || '—'}\nAmbiguities flagged by the planner (resolve conservatively, do not change the statement): ${w.plan.ambiguities.join('; ') || 'none'}`);
+    if (w.formal?.aligned) b.add('assumptions', `Locked Lean statement: ${w.formal.statement}`);
+    return b;
+  }
+  private addKnowledgeAndFailures(id: string, ctx: ContextBuilder): void {
+    const r = this.research(id);
+    for (const k of this.retriever.knowledge(r.statement, { researchId: id, limit: 8 })) ctx.add('verified', { text: `[${k.status}] ${k.title}: ${k.text}`, source: k.id });
+    for (const f of this.retriever.allFailures(id, 20)) ctx.add('failures', { text: f.text, source: f.id, untrusted: true });
+    for (const h of this.retriever.literatureForContext(`${r.title} ${r.statement}`, id, 8)) ctx.add('literature', { text: `${h.title} [${h.status}]\n${h.text.slice(0, 800)}`, source: h.id, untrusted: true });
+  }
+
+  private saveCandidate(id: string, slot: AgentSlot, c: z.infer<typeof CandidateOutput>, result: ExecuteResult, parent?: string): string {
+    const w = this.working(id); const r = this.research(id);
+    const cid = newId('cand');
+    const artifactHash = sha256(canonicalJson(c));
+    this.store.insert('candidates', { id: cid, research_id: id, branch_id: w.branchId, round: w.round, slot: slot.slot, provider: slot.provider, model: slot.model ?? null, model_version: result.reportedModel ?? null, effort: slot.effort ?? null, statement_hash: r.statement_hash, artifact_hash: artifactHash, parent_candidate: parent ?? null, json: JSON.stringify(c), status: 'CANDIDATE', created_at: nowIso() });
+    writeFileSync(join(r.workspace, 'proofs', `${cid}.json`), JSON.stringify({ candidateId: cid, researchId: id, slot: slot.slot, provider: slot.provider, model: slot.model, reportedModel: result.reportedModel, effort: slot.effort, provenance: result.provenance, statementHash: r.statement_hash, artifactHash, parent: parent ?? null, ...c }, null, 2));
+    const graph = new ProofGraph(this.store, id);
+    const local = new Map<string, string>();
+    for (const l of c.lemmas) local.set(l.id, graph.addNode({ kind: 'LEMMA', label: l.id, statement: l.statement, status: l.status === 'cited' ? 'SOURCE_BACKED' : 'UNPROVED', branchId: w.branchId, payload: { candidate: cid, localId: l.id, proof: l.proof } }));
+    for (const s of c.proofSteps) local.set(s.id, graph.addNode({ kind: 'PROOF_STEP', label: s.id, statement: s.claim, status: s.status === 'cited' ? 'SOURCE_BACKED' : 'UNPROVED', branchId: w.branchId, payload: { candidate: cid, localId: s.id, justification: s.justification } }));
+    for (const s of c.proofSteps) for (const d of s.dependsOn) { const a = local.get(s.id), b = local.get(d); if (a && b) { try { graph.addEdge(a, b, 'DEPENDS_ON'); } catch (e) { this.event(id, 'proof.circular', { candidate: cid, step: s.id, dep: d, error: (e as Error).message }); } } }
+    for (const [, nid] of local) { try { graph.addEdge(w.mainNodeId, nid, 'DERIVED_FROM'); } catch { /* ignore */ } }
+    if (graph.node(w.mainNodeId)?.status === 'NOT_STARTED') graph.setStatus(w.mainNodeId, 'UNPROVED');
+    this.store.addKnowledge({ scope: 'project', researchId: id, kind: 'candidate-claim', title: `Candidate ${cid} (${slot.slot})`, content: `${c.verdictOnStatement}: ${c.proofLatex.slice(0, 2000)}`, status: 'MODEL_CLAIMED', source: slot.provider, provenance: { candidate: cid, model: result.reportedModel } });
+    this.event(id, 'candidate.saved', { candidate: cid, slot: slot.slot, verdict: c.verdictOnStatement, lemmas: c.lemmas.length, steps: c.proofSteps.length, artifactHash });
+    return cid;
+  }
+
+  private saveReview(id: string, kind: 'adversarial' | 'final', slot: AgentSlot, result: ExecuteResult, artifactType: string, artifactId: string, artifactHash: string, verdict: string, value: z.infer<typeof ReviewOutput>): string {
+    const rid = newId('rev'); const ts = nowIso();
+    this.store.tx(() => {
+      this.store.insert('reviews', { id: rid, research_id: id, kind, slot: slot.slot, provider: slot.provider, model: result.reportedModel ?? slot.model ?? null, artifact_type: artifactType, artifact_id: artifactId, artifact_hash: artifactHash, verdict, json: JSON.stringify({ ...value, verdict, modelVerdict: value.verdict, provenance: result.provenance, sessionId: result.sessionId }), created_at: ts });
+      for (const i of value.issues) this.store.insert('issues', { id: newId('iss'), review_id: rid, research_id: id, severity: i.severity, category: i.category, location: i.location, description: i.description, evidence: i.evidence, required_repair: i.requiredRepair, status: 'OPEN', created_at: ts });
+    });
+    writeFileSync(join(this.research(id).workspace, 'reviews', `${rid}.json`), JSON.stringify({ ...value, reviewId: rid, kind, reviewer: slot.slot, provider: slot.provider, reviewerModel: result.reportedModel ?? slot.model, artifactType, artifactId, artifactHash, verdict, modelVerdict: value.verdict, provenance: result.provenance }, null, 2), { flag: 'wx' });
+    this.event(id, 'review.saved', { review: rid, kind, slot: slot.slot, verdict, critical: value.issues.filter((i) => i.severity === 'CRITICAL').length, major: value.issues.filter((i) => i.severity === 'MAJOR').length, artifactHash });
+    return rid;
+  }
+
+  async exportPartial(id: string, reason?: string): Promise<void> {
+    try { await exportPackage(this, id, { partial: true, reason }); } catch (e) { this.event(id, 'export.failed', { error: (e as Error).message }); }
+  }
+  static readonly FINAL_OK = FINAL_STATES_OK;
+}
+
+/** A PASS with any open CRITICAL/MAJOR issue is downgraded: unresolved correctness issues never pass. */
+export function enforceVerdict(r: z.infer<typeof ReviewOutput>): z.infer<typeof ReviewOutput>['verdict'] {
+  if (r.verdict === 'PASS' && r.issues.some((i) => i.severity === 'CRITICAL' || i.severity === 'MAJOR')) return 'REVISE';
+  return r.verdict;
+}

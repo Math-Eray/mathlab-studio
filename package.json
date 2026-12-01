@@ -1,7 +1,7 @@
 {
-  "name": "cezar-monorepo",
+  "name": "mathlab-studio-monorepo",
   "private": true,
-  "description": "Workspace root for cezar. Publishes nothing itself — see packages/*.",
+  "description": "MathLab Studio — autonomous mathematical research harness (fork of cezar).",
   "license": "MIT",
   "type": "module",
   "engines": {
@@ -11,7 +11,8 @@
     "packages/contract",
     "packages/api-client",
     "packages/cezar",
-    "packages/web"
+    "packages/web",
+    "packages/mathlab"
   ],
   "scripts": {
     "build": "npm run build:server && npm run build:web && npm run check:pack",
@@ -41,7 +42,9 @@
     "typecheck:server": "npm run typecheck -w @open-mercato/cezar",
     "typecheck:web": "npm run typecheck -w @open-mercato/cezar-web",
     "typecheck:contract": "npm run typecheck -w @open-mercato/cezar-contract",
-    "typecheck:release": "tsc -p scripts/tsconfig.release.json"
+    "typecheck:release": "tsc -p scripts/tsconfig.release.json",
+    "test:mathlab": "npm test -w @mathlab/engine",
+    "mathlab": "npm run cli -w @mathlab/engine --"
   },
   "devDependencies": {
     "@ai-sdk/openai": "^4.0.91",
