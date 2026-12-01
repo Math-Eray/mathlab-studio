@@ -90,3 +90,15 @@ describe('Antigravity provider policy gate', () => {
     expect((await p.discover_capabilities()).automation_policy.allowed).toBe(false);
   });
 });
+
+describe('user-chosen models per study', () => {
+  it('changes slots only when not running and records the change', async () => {
+    const { setup, defaultRouter, mockSlots } = await import('./testkit.ts');
+    const { engine, store } = setup(defaultRouter);
+    const id = engine.create({ title: 't', statement: 's' }, { slots: mockSlots() });
+    const next = mockSlots().map((s) => (s.slot === 'solver:gpt' ? { ...s, effort: 'high' } : s));
+    engine.updateSlots(id, next);
+    expect(engine.config(id).slots.find((s) => s.slot === 'solver:gpt')?.effort).toBe('high');
+    expect(store.all("SELECT * FROM events WHERE research_id = ? AND type = 'config.slots_changed'", id).length).toBe(1);
+  });
+});

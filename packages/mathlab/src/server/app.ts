@@ -20,6 +20,7 @@ import { RESEARCH_STATES } from '../types.ts';
 import { listSkills } from '../skills.ts';
 import { pollEmailHandoffs } from '../email/watcher.ts';
 import { MuseEmailProvider } from '../providers/muse-email.ts';
+import { githubStatus, listRemoteProjects, localReadiness, openResultsPR } from '../github/github.ts';
 
 const LOOPBACK = /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/;
 const CreateBody = z.object({
@@ -71,6 +72,22 @@ export function createApp(engine: ResearchEngine, opts: { staticDir?: string } =
     saveSettings(s); engine.registry.updateSettings(s); healthCache.clear();
     return c.json({ acknowledgedAt: s.antigravityPolicyAcknowledgedAt ?? null });
   });
+  const ghOrg = () => (loadSettings() as any).github?.org ?? 'Math-Eray';
+  api.get('/github/status', async (c) => c.json({ org: ghOrg(), prRepo: (loadSettings() as any).github?.prRepo ?? '001', ...(await githubStatus(ghOrg())) }));
+  api.get('/github/projects', async (c) => { try { return c.json(await listRemoteProjects(ghOrg(), { fresh: c.req.query('fresh') === '1', skipRepos: ['mathlab-studio'] })); } catch (e) { return c.json({ error: (e as Error).message }, 502); } });
+  api.post('/research/:id/github-pr', async (c) => {
+    const id = c.req.param('id'); const r = engine.research(id);
+    const body = (await c.req.json().catch(() => ({}))) as { repo?: string };
+    const repo = body.repo ?? (loadSettings() as any).github?.prRepo ?? '001';
+    const exportsDir = join(r.workspace, 'exports');
+    const latest = existsSync(exportsDir) ? readdirSync(exportsDir).sort().pop() : undefined;
+    if (!latest) return c.json({ error: '还没有成果包：先点「导出」。 / Export the research first.' }, 400);
+    const pg = progress(id);
+    const slug = r.title.toLowerCase().replace(/\[[^\]]*\]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || id;
+    const prBody = [`Research package from MathLab Studio (study \`${id}\`).`, '', `- State: ${r.state}`, `- Lean kernel check: ${pg.leanVerified ? 'passed' : 'not passed'}`, `- Publication readiness: ${pg.readiness.en}`, ...pg.readiness.reasons.map((x) => `  - ${x.ok ? '[x]' : '[ ]'} ${x.en}`), '', 'Files are under `results/mathlab-' + slug + '/` (manifest.json lists hashes; reproduce.sh re-checks the Lean proof).'].join('\n');
+    try { const pr = await openResultsPR({ org: ghOrg(), repo, exportDir: join(exportsDir, latest), slug, title: r.title.replace(/\[[^\]]*\]\s*/g, ''), body: prBody }); engine.event(id, 'github.pr_opened', { url: pr.url, repo: `${ghOrg()}/${repo}` }); return c.json(pr); }
+    catch (e) { return c.json({ error: (e as Error).message }, 502); }
+  });
   api.post('/muse-email/check', async (c) => { const p = engine.registry.get('muse-email'); return c.json(p instanceof MuseEmailProvider ? await p.health_check() : { ok: false }); });
   api.post('/muse-email/poll', async (c) => c.json(await pollEmailHandoffs(engine)));
   api.post('/providers/:id/auth', async (c) => c.json(await engine.registry.get(c.req.param('id')).authenticate()));
@@ -102,6 +119,10 @@ export function createApp(engine: ResearchEngine, opts: { staticDir?: string } =
       finalRounds: tr.filter((t) => t.to === 'FINAL_REVIEW').length,
       leanVerified: !!w.formal?.verified,
       waiting: w.waiting ? { kind: w.waiting.kind, detail: w.waiting.detail, resetsAt: w.waiting.resetsAt, handoffs: (w.waiting.handoffs ?? []).length } : null,
+      readiness: (() => {
+        const finals = w.manuscript ? engine.store.all<{ verdict: string }>("SELECT verdict FROM reviews WHERE research_id = ? AND kind = 'final' AND artifact_hash = ?", id, w.manuscript.hash) : [];
+        return localReadiness({ state: engine.research(id).state, leanVerified: !!w.formal?.verified, strictTriple: finals.length === 3 && finals.every((f) => f.verdict === 'PASS'), finals: finals.length, novelty: w.novelty?.classes ?? null, reclassification: w.novelty?.reclassification ?? null, citationProblems: w.manuscript ? w.manuscript.citationProblems : null, mode: engine.config(id).mode });
+      })(),
     };
   };
   api.get('/research', (c) => c.json(engine.store.all('SELECT id, title, statement, state, resume_state, round, status_note, created_at, updated_at, config_json FROM research ORDER BY updated_at DESC').map((r: any) => ({ ...r, mode: JSON.parse(r.config_json).mode, config_json: undefined, running: engine.isRunning(r.id), progress: progress(r.id) }))));
@@ -133,6 +154,7 @@ export function createApp(engine: ResearchEngine, opts: { staticDir?: string } =
   api.post('/research/:id/pause', (c) => { engine.pause(c.req.param('id')); return c.json({ paused: true }); });
   api.post('/research/:id/cancel', async (c) => { await engine.cancel(c.req.param('id')); return c.json({ cancelled: true }); });
   api.post('/research/:id/actions', async (c) => { try { await engine.humanAction(c.req.param('id'), await c.req.json()); return c.json({ ok: true }); } catch (e) { return err(c, e); } });
+  api.put('/research/:id/slots', async (c) => { try { engine.updateSlots(c.req.param('id'), ((await c.req.json()) as { slots: unknown }).slots); return c.json({ ok: true }); } catch (e) { return err(c, e); } });
   api.post('/research/:id/export', async (c) => { const id = c.req.param('id'); const r = engine.research(id); try { const out = await exportPackage(engine, id, { partial: r.state !== 'COMPLETED' && r.state !== 'READY_FOR_EXPORT', reason: 'manual export' }); return c.json(out); } catch (e) { return err(c, e); } });
 
   // ─── Events (JSON + SSE) ────────────────────────────────────────────────────

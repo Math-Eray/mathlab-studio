@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import { Lock, Play } from 'lucide-react';
 import { api, useResource } from '../api';
 import { Badge, Button, Panel, Tex, cn } from '../ui';
+import { RosterEditor } from '../components/RosterEditor';
+import { L } from '../progress';
 import { go } from '../App';
 import { t, stateLabel } from '../i18n';
 
@@ -50,6 +52,9 @@ export function NewResearch() {
               </button>
             ))}
           </Panel>
+          <Panel title={L('谁来做、用多大推理', 'Who does what, at which reasoning level')} sub={L('默认值来自设置，可以只改这一项研究', 'Defaults from Settings; change for this study only')}>
+            <RosterEditor slots={slots} onChange={setSlots} />
+          </Panel>
           {error && <div className="rounded-[8px] border border-bad/40 px-3 py-2 text-[12px] text-bad">{error}</div>}
           <div className="flex gap-2">
             <Button variant="primary" disabled={!title || !statement || busy} onClick={() => submit(true)}><Play size={13} /> {t('Create and start')}</Button>
@@ -68,16 +73,6 @@ export function NewResearch() {
             {Object.entries(budget).map(([k, v]) => (
               <label key={k} className="flex flex-col gap-1"><span className="text-[11px] text-ink-3">{t(k.replace(/([A-Z])/g, ' $1').toLowerCase())}</span>
                 <input type="number" min={1} className={cn(field, 'mono h-[30px] py-1')} value={v} onChange={(e) => setBudget({ ...budget, [k]: Number(e.target.value) })} /></label>
-            ))}
-          </Panel>
-          <Panel title={t('Agent roster')} sub={t('from Settings')} bodyClass="divide-y divide-line">
-            {slots.map((s, i) => (
-              <div key={s.slot} className="flex items-center gap-2 px-3 py-1.5">
-                <span className="mono w-[118px] shrink-0 text-[11px] text-ink-2">{s.slot}</span>
-                <input className={cn(field, 'mono h-[26px] py-0.5 text-[11px]')} value={s.provider} onChange={(e) => setSlots(slots.map((x, j) => (j === i ? { ...x, provider: e.target.value } : x)))} />
-                <input className={cn(field, 'mono h-[26px] w-[130px] py-0.5 text-[11px]')} value={s.model ?? ''} placeholder={t('model')} onChange={(e) => setSlots(slots.map((x, j) => (j === i ? { ...x, model: e.target.value || undefined } : x)))} />
-                <Badge className="w-[78px] justify-center">{t(s.billing)}</Badge>
-              </div>
             ))}
           </Panel>
         </div>

@@ -8,6 +8,8 @@ import { t, stateLabel } from '../i18n';
 import { Journey } from '../components/Journey';
 import { Team } from '../components/Team';
 import { computeProgress, L, STAGES } from '../progress';
+import { ReadinessBadge, ReadinessDetail } from '../components/Readiness';
+import { RosterEditor, type Slot } from '../components/RosterEditor';
 
 const TABS = ['progress', 'proof', 'reviews', 'verification', 'paper', 'literature', 'agents', 'workflow', 'memory', 'events'] as const;
 type Tab = (typeof TABS)[number];
@@ -113,10 +115,8 @@ function ProgressView({ id, r, p, events, reload, act, busy }: { id: string; r: 
           </section>
 
           <aside className="flex flex-col gap-6">
-            <section className="rounded-[14px] border border-line bg-panel p-5">
-              <h3 className="display text-[15px] font-semibold text-ink">{L('模型团队', 'Model team')}</h3>
-              <div className="mt-3"><Team compact /></div>
-            </section>
+            {r.progress?.readiness && <PublishPanel id={id} r={r} />}
+            <StudyTeam id={id} r={r} reload={reload} />
             <section className="rounded-[14px] border border-line bg-panel p-5">
               <h3 className="display text-[15px] font-semibold text-ink">{L('关键数字', 'Key numbers')}</h3>
               <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-3 text-[12px]">
@@ -194,5 +194,63 @@ function WaitingBar({ id, r, onDone }: { id: string; r: any; onDone: () => void 
         </div>
       </div>
     </div>
+  );
+}
+
+function PublishPanel({ id, r }: { id: string; r: any }) {
+  const { data: gh } = useResource<any>('/github/status', 0);
+  const [state, setState] = useState<{ busy?: boolean; url?: string; err?: string }>({});
+  const target = gh ? `${gh.org}/${gh.prRepo}` : 'Math-Eray/001';
+  const open = async () => {
+    if (!confirm(L(`把这项研究的成果包放到 ${target} 的一个新分支，并开一个 PR？\n不会直接改 main，合不合并由你在 GitHub 上决定。`, `Put this study's package on a new branch of ${target} and open a PR? main is not changed.`))) return;
+    setState({ busy: true });
+    try { const res = await api<{ url: string }>(`/research/${id}/github-pr`, { json: {} }); setState({ url: res.url }); }
+    catch (e) { setState({ err: (e as Error).message }); }
+  };
+  return (
+    <section className="rounded-[14px] border border-line bg-panel p-5">
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="display text-[15px] font-semibold text-ink">{L('能不能发表', 'Publishable?')}</h3>
+        <ReadinessBadge r={r.progress.readiness} />
+      </div>
+      <div className="mt-3"><ReadinessDetail r={r.progress.readiness} compact /></div>
+      <div className="mt-4 border-t border-line pt-3">
+        {state.url ? <a href={state.url} target="_blank" rel="noreferrer noopener" className="text-[12.5px] font-medium text-accent hover:underline">{L('PR 已创建，去 GitHub 查看', 'PR opened — view on GitHub')}</a>
+          : <Button variant="outline" size="sm" disabled={state.busy || gh?.ok === false} onClick={open}>{state.busy ? L('正在提交…', 'Opening…') : L(`提交到 ${target}（开 PR）`, `Open a PR on ${target}`)}</Button>}
+        {state.err && <p className="mt-2 text-[12px] text-bad">{state.err}</p>}
+        {gh?.ok === false && <p className="mt-2 text-[12px] text-ink-3">{L('GitHub 未连接：', 'GitHub not connected: ')}{gh.detail}</p>}
+      </div>
+    </section>
+  );
+}
+
+function StudyTeam({ id, r, reload }: { id: string; r: any; reload: () => void }) {
+  const [edit, setEdit] = useState(false);
+  const [slots, setSlots] = useState<Slot[]>(r.config.slots);
+  const [err, setErr] = useState<string>();
+  if (edit) return (
+    <section className="rounded-[14px] border border-accent bg-panel">
+      <div className="flex items-center justify-between px-4 pt-4"><h3 className="display text-[15px] font-semibold text-ink">{L('这项研究用哪些模型', 'Models for this study')}</h3></div>
+      <RosterEditor slots={slots} onChange={setSlots} />
+      <div className="flex gap-2 px-4 pb-4">
+        <Button size="sm" variant="primary" onClick={async () => { setErr(undefined); try { await api(`/research/${id}/slots`, { method: 'PUT', json: { slots } }); setEdit(false); reload(); } catch (e) { setErr((e as Error).message); } }}>{L('保存', 'Save')}</Button>
+        <Button size="sm" onClick={() => { setSlots(r.config.slots); setEdit(false); }}>{L('取消', 'Cancel')}</Button>
+      </div>
+      {err && <p className="px-4 pb-3 text-[12px] text-bad">{err}</p>}
+    </section>
+  );
+  return (
+    <section className="rounded-[14px] border border-line bg-panel p-5">
+      <div className="flex items-baseline justify-between">
+        <h3 className="display text-[15px] font-semibold text-ink">{L('模型团队', 'Model team')}</h3>
+        <button disabled={r.running} title={r.running ? L('先暂停才能更换', 'Pause first') : undefined} onClick={() => { setSlots(r.config.slots); setEdit(true); }} className="text-[12px] text-accent hover:underline disabled:text-ink-3 disabled:no-underline">{L('更换模型', 'Change models')}</button>
+      </div>
+      <ul className="mt-3 flex flex-col gap-1.5 text-[12px]">
+        {(r.config.slots as Slot[]).filter((s) => ['solver', 'reviewer', 'final-reviewer', 'literature'].includes(s.role)).map((s) => (
+          <li key={s.slot} className="flex justify-between gap-2"><span className="text-ink-3">{s.slot}</span><span className="mono truncate text-[11px] text-ink-2">{s.model ?? s.provider}{s.effort ? ` (${s.effort})` : ''}</span></li>
+        ))}
+      </ul>
+      <div className="mt-3 border-t border-line pt-3"><Team compact /></div>
+    </section>
   );
 }

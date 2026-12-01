@@ -175,3 +175,27 @@ describe('manuscript gate (regression: real run 2026-12-01)', () => {
     expect(manuscriptProblems('We give an elementary induction proof.')).toEqual(expect.arrayContaining(['no theorem/proposition environment in the body', 'no proof environment in the body']));
   });
 });
+
+describe('GitHub projects and publication readiness', async () => {
+  const { parseReadme, localReadiness } = await import('../src/github/github.ts');
+  const md = [
+    '| 项目 / Project | 猜想 / Conjecture | 状态 / Status |', '|---|---|---|',
+    '| [X1](#x1) | a = b | ✅ 已证明 |', '| [X2](#x2) | c = d | 🟨 部分结果；正方向开放 |',
+    '', '<a id="x1"></a>', '## Project X1', '| 内容 | 状态 |', '|---|---|', '| main theorem (Lean) | ✅ |', '| 论文 — [PDF](results/x1/paper.pdf) | ✅ |', '', '---',
+    '<a id="x2"></a>', '## Project X2', '| 内容 | 状态 |', '|---|---|', '| lemma (Lean) | ✅ |', '| lemma 2 (Lean) | ✅ |', '| check n ≤ 10^6 | 🔢 |', '| 正方向（仍有一个 `sorry`） | ⬜ |', '| 论文 [PDF](p.pdf)；已投稿 JIS（2026-11-29） | ✅ |', '',
+  ].join('\n');
+  it('parses projects, counts statuses and detects papers, sorry and submission', () => {
+    const [a, b] = parseReadme(md, 'Org', 'repo', ['X1.lean']);
+    expect(a).toMatchObject({ id: 'X1', counts: { done: 2, computed: 0, partial: 0, open: 0 }, hasSorry: false, papers: ['results/x1/paper.pdf'] });
+    expect(a!.readiness.level).toBe('ready');
+    expect(b).toMatchObject({ id: 'X2', counts: { done: 3, computed: 1, open: 1 }, hasSorry: true, submitted: 'JIS' });
+    expect(b!.readiness.level).toBe('submitted');
+  });
+  it('local readiness never says "ready" without all gates, and flags known results', () => {
+    const base = { state: 'COMPLETED', leanVerified: true, strictTriple: true, finals: 3, novelty: ['T1:POSSIBLY_NOVEL'], citationProblems: 0, mode: 'strict-formal' };
+    expect(localReadiness(base).level).toBe('ready');
+    expect(localReadiness({ ...base, strictTriple: false }).level).toBe('partial');
+    expect(localReadiness({ ...base, novelty: ['T1:KNOWN'] }).level).toBe('educational');
+    expect(localReadiness({ ...base, state: 'PARTIAL_RESULT', leanVerified: false, strictTriple: false }).level).toBe('not-ready');
+  });
+});

@@ -2,6 +2,8 @@ import { useState } from 'react';
 import { KeyRound, Mail, RefreshCw, ShieldAlert, Terminal } from 'lucide-react';
 import { api, useResource } from '../api';
 import { Badge, Button, Dot, Panel, Code, cn } from '../ui';
+import { RosterEditor, type Slot } from '../components/RosterEditor';
+import { L } from '../progress';
 import { t, stateLabel, getLang } from '../i18n';
 
 export function Settings() {
@@ -73,11 +75,7 @@ export function Settings() {
         </div>
 
         <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
-          <Panel title={t('Default agent roster')} sub={t('per-research copies are editable at creation')}>
-            <table className="w-full text-[11.5px]"><tbody>
-              {(settings?.defaultSlots ?? []).map((s: any) => <tr key={s.slot} className="border-b border-line last:border-0"><td className="mono py-1.5 pl-3 text-ink-2">{s.slot}</td><td className="mono">{s.provider}</td><td className="mono text-ink-2">{s.model ?? '—'}</td><td className="mono text-ink-3">{s.effort ?? ''}</td><td className="pr-3 text-right"><Badge>{s.billing}</Badge></td></tr>)}
-            </tbody></table>
-          </Panel>
+          <DefaultRoster settings={settings} onSaved={reloadSettings} />
           <Panel title={t('Tool permissions')} sub={t('the orchestrator invokes tools; models can only request them')}>
             <table className="w-full text-[11.5px]"><tbody>
               {(tools ?? []).map((tl) => <tr key={tl.name} className="border-b border-line last:border-0 align-top"><td className="mono py-2 pl-3">{tl.name}</td><td className="py-2 text-ink-3">{tl.description}</td><td className="py-2 pr-3 text-right"><div className="flex flex-col items-end gap-1">{tl.permissions.map((p: string) => <Badge key={p}>{p}</Badge>)}<Badge tone={tl.network ? 'warn' : 'ok'}>{tl.network ? t('network') : t('no network')}</Badge></div></td></tr>)}
@@ -136,6 +134,18 @@ function MuseEmailPanel({ settings, onChange }: { settings: any; onChange: () =>
         <Button size="sm" onClick={() => api('/muse-email/poll', { method: 'POST' }).then((r: any) => setMsg(t('Checked inbox: {n} reply(ies) imported', { n: r.filter((x: any) => x.imported).length })))}>{t('Check inbox now')}</Button>
       </div>
       {msg && <div className="text-[11.5px] text-ink-3">{msg}</div>}
+    </Panel>
+  );
+}
+
+function DefaultRoster({ settings, onSaved }: { settings: any; onSaved: () => void }) {
+  const [slots, setSlots] = useState<Slot[] | null>(null);
+  const [msg, setMsg] = useState<string>();
+  const cur: Slot[] = slots ?? settings?.defaultSlots ?? [];
+  return (
+    <Panel title={L('默认分工与推理程度', 'Default roles and reasoning level')} sub={L('新建研究时会用这里的设置', 'Used for new studies')} actions={<Button size="sm" variant="primary" disabled={!slots} onClick={async () => { await api('/settings', { method: 'PUT', json: { defaultSlots: cur } }); setSlots(null); setMsg(L('已保存', 'Saved')); onSaved(); }}>{L('保存', 'Save')}</Button>}>
+      <RosterEditor slots={cur} onChange={setSlots} />
+      {msg && <p className="px-4 pb-3 text-[12px] text-ok">{msg}</p>}
     </Panel>
   );
 }

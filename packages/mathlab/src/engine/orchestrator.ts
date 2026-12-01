@@ -111,6 +111,14 @@ export class ResearchEngine extends EventEmitter {
     return { ...w, modelCalls: c.modelCalls ?? 0, toolExecutions: c.toolExecutions ?? 0, costUsd: c.costUsd ?? 0, contextTokensMax: c.contextTokensMax ?? 0 };
   }
   runningIds(): string[] { return [...this.running.keys()]; }
+  /** The user changes which model/effort fills each role. Only while not running; logged; never automatic. */
+  updateSlots(id: string, slots: unknown): void {
+    if (this.isRunning(id)) throw new Error('pause the research before changing its models');
+    const cfg = ResearchConfig.parse({ ...this.config(id), slots });
+    const before = this.config(id).slots.map((s) => `${s.slot}=${s.provider}/${s.model ?? ''}/${s.effort ?? ''}`);
+    this.store.run('UPDATE research SET config_json = ?, updated_at = ? WHERE id = ?', JSON.stringify(cfg), nowIso(), id);
+    this.event(id, 'config.slots_changed', { by: 'user', before, after: cfg.slots.map((s) => `${s.slot}=${s.provider}/${s.model ?? ''}/${s.effort ?? ''}`) });
+  }
   isRunning(id: string): boolean { return this.running.has(id) || this.store.leaseHolder(id) !== null; }
 
   /** Run until a terminal, waiting or paused state. Safe to call after a crash: finished nodes are replayed from cache. */
