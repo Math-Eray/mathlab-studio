@@ -57,6 +57,7 @@ Last updated: 2026-11-30 (America/Toronto).
 | Skills (20 defaults, user install) | DONE | guidance only; no permissions |
 | Local API + SSE | DONE | loopback guards verified |
 | Desktop UI | DONE | all spec §20 views; screenshots taken during development |
+| One-step start from source | DONE (tested on Linux; Finder double-click not tested here) | `Start MathLab.command` (double-click) / `npm run mathlab:start` → `packages/mathlab/scripts/start.sh`: Node ≥20 check (adds Homebrew/nvm paths that Finder omits), `npm ci` only if the lockfile changed, UI build only if sources are newer, opens the UI when the server answers, reuses a running instance. |
 | macOS app + dmg | DONE | native Swift/Cocoa shell (Dock icon, menu, ⌘Q stops engine, SIGTERM-safe), opens the UI in the user's Edge; embedded Node + bundle; app icon; installed to /Applications; ad-hoc signed, not notarized |
 | Tauri shell | BLOCKED | needs a Rust toolchain on the build machine |
 | Windows x64 build | TODO | code is cross-platform (no native modules); installer and Credential Manager not done; untested on Windows |

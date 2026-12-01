@@ -47,6 +47,7 @@
     "test:mathlab": "npm test -w @mathlab/engine",
     "mathlab": "npm run cli -w @mathlab/engine --",
     "mathlab:eval": "npm run eval -w @mathlab/engine --",
+    "mathlab:start": "sh packages/mathlab/scripts/start.sh",
     "build:mathlab-web": "npm run build -w @mathlab/web"
   },
   "devDependencies": {

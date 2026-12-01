@@ -14,7 +14,8 @@
    pauses running research at the current step and stops the engine; resume it next time.
    Menu: open in Edge, open data folder (`~/.mathlab/`), view engine log (`~/.mathlab/logs/server.log`).
 
-From source: `npm ci && npm run build:mathlab-web && npm run mathlab -- serve`.
+From source, one step: double-click **Start MathLab.command** in the repository folder (Finder), or run `npm run mathlab:start`. It installs dependencies and builds the UI only when needed, starts the loopback server on `127.0.0.1:4747` (`MATHLAB_PORT` to change), and opens the UI (Edge if installed); if MathLab is already running it just opens the UI. Ctrl-C or closing the window pauses running research.
+Manual equivalent: `npm ci && npm run build:mathlab-web && npm run mathlab -- serve`.
 
 ## Run research
 1. **New research** → title + statement (LaTeX preview). The statement is frozen and hashed.
