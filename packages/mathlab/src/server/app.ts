@@ -91,7 +91,20 @@ export function createApp(engine: ResearchEngine, opts: { staticDir?: string } =
   });
 
   // ─── Research lifecycle ─────────────────────────────────────────────────────
-  api.get('/research', (c) => c.json(engine.store.all('SELECT id, title, state, round, status_note, created_at, updated_at, config_json FROM research ORDER BY updated_at DESC').map((r: any) => ({ ...r, mode: JSON.parse(r.config_json).mode, config_json: undefined, running: engine.isRunning(r.id) }))));
+  /** Compact progress facts for the route map: states visited, loop counts, what is waiting. */
+  const progress = (id: string) => {
+    const tr = engine.store.all<{ payload_json: string }>("SELECT payload_json FROM events WHERE research_id = ? AND type = 'state.transition' ORDER BY seq", id).map((e) => JSON.parse(e.payload_json) as { from: string; to: string });
+    const w = engine.working(id);
+    return {
+      visited: [...new Set(tr.flatMap((t) => [t.from, t.to]))],
+      lastActive: [...tr].reverse().map((t) => t.to).find((s) => !['PAUSED', 'WAITING_FOR_HUMAN', 'COMPLETED', 'PARTIAL_RESULT', 'STAGNATED', 'REFUTED', 'FAILED', 'BUDGET_EXCEEDED'].includes(s)) ?? null,
+      repairs: tr.filter((t) => t.to === 'PROOF_REPAIR').length,
+      finalRounds: tr.filter((t) => t.to === 'FINAL_REVIEW').length,
+      leanVerified: !!w.formal?.verified,
+      waiting: w.waiting ? { kind: w.waiting.kind, detail: w.waiting.detail, resetsAt: w.waiting.resetsAt, handoffs: (w.waiting.handoffs ?? []).length } : null,
+    };
+  };
+  api.get('/research', (c) => c.json(engine.store.all('SELECT id, title, statement, state, resume_state, round, status_note, created_at, updated_at, config_json FROM research ORDER BY updated_at DESC').map((r: any) => ({ ...r, mode: JSON.parse(r.config_json).mode, config_json: undefined, running: engine.isRunning(r.id), progress: progress(r.id) }))));
   api.post('/research', async (c) => {
     const parsed = CreateBody.safeParse(await c.req.json());
     if (!parsed.success) return c.json({ error: parsed.error.issues }, 400);
@@ -108,7 +121,7 @@ export function createApp(engine: ResearchEngine, opts: { staticDir?: string } =
       const r = engine.research(id);
       const count = (sql: string) => (engine.store.get<{ n: number }>(sql, id)?.n ?? 0);
       return c.json({
-        ...r, config: engine.config(id), working: engine.working(id), running: engine.isRunning(id),
+        ...r, config: engine.config(id), working: engine.working(id), running: engine.isRunning(id), progress: progress(id),
         counts: { candidates: count('SELECT count(*) AS n FROM candidates WHERE research_id = ?'), reviews: count('SELECT count(*) AS n FROM reviews WHERE research_id = ?'), openIssues: count("SELECT count(*) AS n FROM issues WHERE research_id = ? AND status = 'OPEN'"), failures: count('SELECT count(*) AS n FROM failures WHERE research_id = ?'), literature: count('SELECT count(*) AS n FROM literature WHERE research_id = ?'), events: count('SELECT count(*) AS n FROM events WHERE research_id = ?') },
         usage: engine.store.all('SELECT provider, model, slot, billing, count(*) AS calls, sum(tokens) AS tokens, sum(cost_usd) AS cost FROM usage WHERE research_id = ? GROUP BY provider, model, slot, billing', id),
       });

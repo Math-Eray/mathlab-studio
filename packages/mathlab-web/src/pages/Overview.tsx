@@ -1,88 +1,104 @@
-import { ArrowRight, CircleCheck, Plus, ShieldAlert } from 'lucide-react';
-import { useResource, toneOf, fmtTime } from '../api';
-import { Badge, Button, Dot, Panel, Stat, Empty } from '../ui';
+import { useState } from 'react';
+import { Plus, X, PenLine, Route, Hand } from 'lucide-react';
+import { fmtTime } from '../api';
+import { Button, Tex, cn } from '../ui';
+import { MiniRoute } from '../components/Journey';
+import { Team } from '../components/Team';
+import { computeProgress, L, STAGES } from '../progress';
 import { go } from '../App';
-import { t, stateLabel } from '../i18n';
 
-const TERMINAL = new Set(['COMPLETED', 'PARTIAL_RESULT', 'STAGNATED', 'REFUTED', 'FAILED', 'BUDGET_EXCEEDED']);
+const toneText = { run: 'text-accent', wait: 'text-warn', ok: 'text-ok', bad: 'text-bad', idle: 'text-ink-3' } as const;
 
 export function Overview({ list }: { list: any[] }) {
-  const { data: providers } = useResource<any[]>('/providers', 0);
-  const active = list.filter((r) => !TERMINAL.has(r.state));
-  const done = list.filter((r) => r.state === 'COMPLETED');
-  const waiting = list.filter((r) => r.state === 'WAITING_FOR_HUMAN' || r.state === 'PAUSED');
-  const recent = list[0]?.id;
-  const { data: events } = useResource<any[]>(recent ? `/research/${recent}/events?after=0&limit=2000` : null, 5000);
+  const [guide, setGuide] = useState(() => localStorage.getItem('guide-dismissed') !== '1');
+  const needsYou = list.filter((r) => { const p = computeProgress(r); return p.tone === 'wait' && (p.action === 'resume' || p.action === 'handoff' || p.action === 'approve' || p.action === 'statement'); });
 
   return (
     <div className="h-full overflow-y-auto">
-      <div className="mx-auto flex max-w-[1240px] flex-col gap-4 p-6">
-        <header className="flex items-end justify-between">
-          <div>
-            <h1 className="text-[20px] font-semibold tracking-tight">{t('Overview')}</h1>
-            <p className="mt-0.5 text-[12.5px] text-ink-3">{t('Every result below is labelled by how it was established — kernel-checked, AI-reviewed, or unverified.')}</p>
-          </div>
-          <Button variant="primary" onClick={() => go('new')}><Plus size={14} /> {t('New research')}</Button>
-        </header>
+      <div className="mx-auto grid max-w-[1180px] grid-cols-1 gap-8 px-8 py-8 xl:grid-cols-[minmax(0,1fr)_300px]">
+        <main className="min-w-0">
+          <header className="flex items-end justify-between gap-4">
+            <div>
+              <h1 className="display text-[30px] font-semibold leading-tight text-ink">{L('研究台', 'Research desk')}</h1>
+              <p className="mt-1 text-[13.5px] text-ink-2">{list.length ? L(`${list.length} 项研究${needsYou.length ? `，其中 ${needsYou.length} 项在等你` : ''}`, `${list.length} studies${needsYou.length ? `, ${needsYou.length} waiting for you` : ''}`) : L('写下一个命题，剩下的交给模型团队。', 'Write a statement; the model team does the rest.')}</p>
+            </div>
+            <Button variant="primary" className="h-[36px] px-4 text-[13.5px]" onClick={() => go('new')}><Plus size={15} /> {L('新建研究', 'New research')}</Button>
+          </header>
 
-        <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
-          <Stat label={t('Active research')} value={active.length} hint={t('{n} running now', { n: list.filter((r) => r.running).length })} tone={active.length ? 'run' : undefined} />
-          <Stat label={t('Needs you')} value={waiting.length} hint={t('paused or waiting')} tone={waiting.length ? 'warn' : undefined} />
-          <Stat label={t('Completed')} value={done.length} hint={t('passed every configured gate')} tone={done.length ? 'ok' : undefined} />
-          <Stat label={t('Refuted')} value={list.filter((r) => r.state === 'REFUTED').length} hint={t('verified counterexample')} />
-          <Stat label={t('Partial / stagnated')} value={list.filter((r) => ['PARTIAL_RESULT', 'STAGNATED', 'BUDGET_EXCEEDED'].includes(r.state)).length} hint={t('partial packages exported')} />
-        </div>
-
-        <div className="grid grid-cols-1 gap-3 xl:grid-cols-[minmax(0,1.6fr)_minmax(340px,1fr)]">
-          <Panel title={t('Research projects')} sub={t('{n} total', { n: list.length })}>
-            {list.length ? (
-              <table className="w-full text-[12px]">
-                <thead><tr className="border-b border-line text-left text-[11px] text-ink-3"><th className="py-2 pl-3 font-medium">{t('Title')}</th><th className="px-3 font-medium">{t('State')}</th><th className="px-3 font-medium">{t('Mode')}</th><th className="px-2 font-medium whitespace-nowrap">{t('Round')}</th><th className="pr-3 text-right font-medium whitespace-nowrap">{t('Updated')}</th></tr></thead>
-                <tbody>
-                  {list.map((r) => (
-                    <tr key={r.id} onClick={() => go(`r/${r.id}`)} className="cursor-pointer border-b border-line last:border-0 hover:bg-panel-2">
-                      <td className="max-w-0 w-full truncate py-2 pl-3 text-ink">{r.title}</td>
-                      <td className="px-3"><span className="flex items-center gap-1.5 whitespace-nowrap"><Dot tone={toneOf(r.state)} live={r.running} /><span className="text-[11.5px] text-ink-2">{stateLabel(r.state)}</span></span></td>
-                      <td className="px-3"><Badge tone={r.mode === 'strict-formal' ? 'accent' : 'plain'}>{r.mode === 'strict-formal' ? t('Strict formal') : t('Exploratory')}</Badge></td>
-                      <td className="mono px-2 text-ink-2">{r.round}</td>
-                      <td className="mono pr-3 text-right text-[11px] whitespace-nowrap text-ink-3">{fmtTime(r.updated_at)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            ) : <Empty title={t('No research yet')}>{t('Start with a precise statement. MathLab freezes it, hashes it and never lets a model change it.')}</Empty>}
-          </Panel>
-
-          <div className="flex flex-col gap-3">
-            <Panel title={t('Model availability')} sub={t('live health checks')} actions={<Button size="sm" onClick={() => go('settings')}>{t('Manage')} <ArrowRight size={12} /></Button>}>
-              <ul className="divide-y divide-line">
-                {(providers ?? []).map((p) => (
-                  <li key={p.id} className="flex items-center gap-2.5 px-3 py-2">
-                    <Dot tone={p.health?.ok ? 'ok' : p.capabilities?.automation_policy?.allowed === false ? 'bad' : 'idle'} />
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5 text-[12px]"><span className="mono">{p.id}</span><Badge className="h-[17px] text-[10px]">{p.capabilities?.billing ?? '—'}</Badge></div>
-                      <div className="truncate text-[11px] text-ink-3">{p.health?.detail}</div>
-                    </div>
-                    {p.capabilities?.automation_policy?.allowed === false && <ShieldAlert size={13} className="text-bad" aria-label={t('automation not allowed by vendor policy')} />}
+          {guide && (
+            <section className="rise relative mt-6 rounded-[14px] border border-line bg-panel p-5">
+              <button aria-label={L('关闭引导', 'Dismiss')} onClick={() => { localStorage.setItem('guide-dismissed', '1'); setGuide(false); }} className="absolute right-3 top-3 rounded-[6px] p-1 text-ink-3 hover:bg-panel-2 hover:text-ink"><X size={15} /></button>
+              <h2 className="display text-[17px] font-semibold text-ink">{L('三步用起来', 'Three steps')}</h2>
+              <ol className="mt-4 grid gap-4 md:grid-cols-3">
+                {[
+                  { icon: <PenLine size={18} />, t: L('写下命题', 'Write the statement'), d: L('点「新建研究」，用中文或英文加 LaTeX 写清要证明的结论。它会被冻结，模型改不了。', 'Click New research and state the claim precisely. It is frozen.') },
+                  { icon: <Route size={18} />, t: L('按开始，看路线图', 'Start and watch the route'), d: L('研究会依次走过 8 个阶段。路线图上蓝色是正在做的，绿色是做完的。', 'The study moves through 8 stages; blue is current, green is done.') },
+                  { icon: <Hand size={18} />, t: L('黄色时轮到你', 'Amber means it needs you'), d: L('额度用完、需要确认或批准时会变黄，并告诉你点哪个按钮。', 'When amber, it tells you exactly what to press.') },
+                ].map((s, i) => (
+                  <li key={i} className="flex gap-3">
+                    <span className="grid size-[34px] shrink-0 place-items-center rounded-full bg-accent-soft text-accent">{s.icon}</span>
+                    <div><div className="text-[13.5px] font-semibold text-ink">{i + 1}. {s.t}</div><p className="mt-0.5 text-[12.5px] leading-relaxed text-ink-2">{s.d}</p></div>
                   </li>
                 ))}
-                {!providers && <li className="px-3 py-3 text-[11.5px] text-ink-3">{t('Checking providers…')}</li>}
+              </ol>
+              <button onClick={() => go('guide')} className="mt-4 text-[12.5px] font-medium text-accent hover:underline">{L('看完整说明：8 个阶段分别做什么', 'Full guide: what each stage does')}</button>
+            </section>
+          )}
+
+          <section className="mt-7">
+            {list.length === 0 ? (
+              <div className="rounded-[14px] border border-dashed border-line-strong bg-panel/60 px-6 py-12 text-center">
+                <p className="display text-[18px] text-ink">{L('还没有研究', 'No research yet')}</p>
+                <p className="mx-auto mt-1 max-w-[420px] text-[13px] text-ink-2">{L('从一个你确定表述无误的小命题开始，比如「前 n 个奇数之和等于 n²」，先熟悉整个流程。', 'Start with a small, precisely stated claim to learn the flow.')}</p>
+                <Button variant="primary" className="mt-4" onClick={() => go('new')}><Plus size={14} /> {L('新建研究', 'New research')}</Button>
+              </div>
+            ) : (
+              <ul className="flex flex-col gap-3">
+                {list.map((r) => {
+                  const p = computeProgress(r);
+                  const stage = STAGES[p.currentIndex]!;
+                  return (
+                    <li key={r.id}>
+                      <button onClick={() => go(`r/${r.id}`)} className="group w-full rounded-[14px] border bg-panel p-5 text-left transition-[border-color,box-shadow] hover:border-line-strong hover:shadow-[0_2px_10px_-4px_rgba(27,36,51,0.12)] focus-visible:outline-2 focus-visible:outline-accent" style={{ borderColor: p.tone === 'wait' ? 'color-mix(in oklab, var(--warn) 45%, var(--line))' : 'var(--line)' }}>
+                        <div className="flex items-start justify-between gap-4">
+                          <div className="min-w-0">
+                            <div className="truncate text-[15px] font-semibold text-ink">{r.title}</div>
+                            {r.statement && <div className="mt-0.5 line-clamp-1 text-[12.5px] text-ink-3"><Tex>{r.statement}</Tex></div>}
+                          </div>
+                          <span className="shrink-0 text-[12px] text-ink-3">{fmtTime(r.updated_at)}</span>
+                        </div>
+                        <div className="mt-4"><MiniRoute p={p} /></div>
+                        <div className="mt-3 flex items-baseline justify-between gap-3">
+                          <p className={cn('text-[13px] font-medium', toneText[p.tone])}>{p.headline}</p>
+                          <span className="shrink-0 text-[12px] text-ink-3">{L(`第 ${p.currentIndex + 1}/8 步：${stage.zh}`, `Step ${p.currentIndex + 1}/8: ${stage.en}`)}</span>
+                        </div>
+                      </button>
+                    </li>
+                  );
+                })}
               </ul>
-            </Panel>
-            <Panel title={t('Recent activity')} sub={list[0]?.title} bodyClass="max-h-[260px] overflow-y-auto">
-              <ul className="px-3 py-1.5">
-                {(events ?? []).slice(-14).reverse().map((e) => (
-                  <li key={e.seq} className="flex items-baseline gap-2 py-[3px] text-[11.5px]">
-                    <span className="mono w-[54px] shrink-0 text-[10.5px] text-ink-3">{e.ts.slice(11, 19)}</span>
-                    <span className="mono text-ink-2">{e.type}</span>
-                    {e.type === 'state.transition' && <span className="mono truncate text-[10.5px] text-ink-3">{stateLabel(e.payload.from)} → <span className="text-accent">{stateLabel(e.payload.to)}</span></span>}
-                  </li>
-                ))}
-                {!events?.length && <li className="py-3 text-[11.5px] text-ink-3"><CircleCheck size={12} className="mr-1 inline" />{t('Quiet.')}</li>}
-              </ul>
-            </Panel>
-          </div>
-        </div>
+            )}
+          </section>
+        </main>
+
+        <aside className="flex flex-col gap-5 xl:pt-[76px]">
+          <section className="rounded-[14px] border border-line bg-panel p-5">
+            <div className="flex items-baseline justify-between">
+              <h2 className="display text-[16px] font-semibold text-ink">{L('模型团队', 'Model team')}</h2>
+              <button onClick={() => go('settings')} className="text-[12px] text-accent hover:underline">{L('设置', 'Settings')}</button>
+            </div>
+            <div className="mt-4"><Team /></div>
+          </section>
+          <section className="rounded-[14px] border border-line bg-panel p-5 text-[12.5px] leading-relaxed text-ink-2">
+            <h2 className="display text-[15px] font-semibold text-ink">{L('结果怎么读', 'Reading results')}</h2>
+            <dl className="mt-3 flex flex-col gap-2">
+              <div><dt className="font-semibold text-ok">{L('内核已验证', 'Kernel-checked')}</dt><dd>{L('Lean 机器检查通过，最可靠。', 'Passed the Lean kernel; strongest evidence.')}</dd></div>
+              <div><dt className="font-semibold text-accent">{L('AI 审稿通过', 'AI-reviewed')}</dt><dd>{L('三个模型都认可，但不等于正式证明。', 'All reviewers agreed; not a formal proof.')}</dd></div>
+              <div><dt className="font-semibold text-warn">{L('部分成果', 'Partial')}</dt><dd>{L('没过全部关卡，成果包写明了缺什么。', 'Not every gate passed; the package lists gaps.')}</dd></div>
+              <div><dt className="font-semibold text-bad">{L('已证伪', 'Refuted')}</dt><dd>{L('找到并核实了反例。', 'A verified counterexample.')}</dd></div>
+            </dl>
+          </section>
+        </aside>
       </div>
     </div>
   );

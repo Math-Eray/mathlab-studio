@@ -1,13 +1,18 @@
 import { useEffect, useState } from 'react';
-import { Ban, Download, Hand, Pause, Play, RotateCcw, Upload, CheckCheck, X, Clock } from 'lucide-react';
-import { api, useResource, useResearchStream, toneOf, fmtNum } from '../api';
-import { Badge, Button, Dot, Tabs, Tex, Code, cn } from '../ui';
+import { Ban, Download, Hand, Pause, Play, RotateCcw, Upload, CheckCheck, X, Clock, ArrowLeft } from 'lucide-react';
+import { api, useResource, useResearchStream, fmtNum, fmtTime } from '../api';
+import { Badge, Button, Tabs, Tex, Code, cn } from '../ui';
 import { go } from '../App';
 import { WorkflowView, AgentsView, ProofView, ReviewsView, VerificationView, LiteratureView, MemoryView, PaperView, EventsView } from './views';
 import { t, stateLabel } from '../i18n';
+import { Journey } from '../components/Journey';
+import { Team } from '../components/Team';
+import { computeProgress, L, STAGES } from '../progress';
 
-const TABS = ['workflow', 'agents', 'proof', 'reviews', 'verification', 'literature', 'memory', 'paper', 'events'] as const;
+const TABS = ['progress', 'proof', 'reviews', 'verification', 'paper', 'literature', 'agents', 'workflow', 'memory', 'events'] as const;
 type Tab = (typeof TABS)[number];
+const TAB_LABEL: Record<Tab, [string, string]> = { progress: ['进度', 'Progress'], proof: ['证明结构', 'Proof'], reviews: ['审稿', 'Reviews'], verification: ['验证', 'Verification'], paper: ['论文', 'Paper'], literature: ['文献', 'Literature'], agents: ['模型调用', 'Model calls'], workflow: ['详细流程图', 'Detailed flow'], memory: ['记忆', 'Memory'], events: ['日志', 'Log'] };
+const toneText = { run: 'text-accent', wait: 'text-warn', ok: 'text-ok', bad: 'text-bad', idle: 'text-ink-2' } as const;
 
 export function Research({ id, tab }: { id: string; tab: string }) {
   const { data: r, reload } = useResource<any>(`/research/${id}`, 2500);
@@ -16,51 +21,42 @@ export function Research({ id, tab }: { id: string; tab: string }) {
   const [err, setErr] = useState<string>();
   const last = stream.events.at(-1)?.seq;
   useEffect(() => { reload(); }, [last, reload]);
-  if (!r) return <div className="p-6 text-ink-3">{t('Loading…')}</div>;
+  if (!r) return <div className="p-8 text-ink-3">{t('Loading…')}</div>;
   const act = async (path: string, json?: unknown) => { setBusy(true); setErr(undefined); try { await api(`/research/${id}/${path}`, json !== undefined ? { json } : { method: 'POST' }); reload(); } catch (e) { setErr((e as Error).message); } finally { setBusy(false); } };
   const terminal = ['COMPLETED', 'PARTIAL_RESULT', 'STAGNATED', 'REFUTED', 'FAILED', 'BUDGET_EXCEEDED'].includes(r.state);
   const parked = r.state === 'PAUSED' || r.state === 'WAITING_FOR_HUMAN';
-  const cur = (TABS as readonly string[]).includes(tab) ? (tab as Tab) : 'workflow';
+  const cur = (TABS as readonly string[]).includes(tab) ? (tab as Tab) : 'progress';
   const w = r.working ?? {};
-  const tokens = (r.usage ?? []).reduce((s: number, u: any) => s + (u.tokens ?? 0), 0);
+  const p = computeProgress({ ...r, mode: r.config?.mode });
 
   return (
     <div className="flex h-full flex-col">
       <header className="shrink-0 border-b border-line bg-panel">
-        <div className="flex items-start gap-4 px-5 pt-3.5">
+        <div className="flex items-center gap-4 px-7 pt-4">
+          <button aria-label={L('返回研究台', 'Back')} onClick={() => go('')} className="rounded-[8px] p-1.5 text-ink-3 hover:bg-panel-2 hover:text-ink"><ArrowLeft size={16} /></button>
           <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-2">
-              <Dot tone={toneOf(r.state)} live={r.running} />
-              <span className="text-[12px] font-medium text-ink-2">{stateLabel(r.state)}</span>
-              {r.resume_state && parked && <span className="text-[11px] text-ink-3">{t('at')} {stateLabel(r.resume_state)}</span>}
-              <Badge tone={r.config.mode === 'strict-formal' ? 'accent' : 'plain'}>{r.config.mode === 'strict-formal' ? t('Strict formal') : t('Exploratory')}</Badge>
-              <Badge>{t(r.config.runMode)}</Badge>
-              <span className="mono text-[10.5px] text-ink-3">{id}</span>
+            <h1 className="display truncate text-[21px] font-semibold leading-tight text-ink">{r.title}</h1>
+            <div className="mt-0.5 flex items-center gap-2 text-[12px] text-ink-3">
+              <span>{r.config.mode === 'strict-formal' ? L('严格模式：必须通过 Lean 验证', 'Strict: Lean required') : L('探索模式：允许未形式化的草稿', 'Exploratory')}</span>
+              <span aria-hidden>/</span><span>{L(`创建于 ${fmtTime(r.created_at)}`, `created ${fmtTime(r.created_at)}`)}</span>
             </div>
-            <h1 className="mt-1 truncate text-[16px] font-semibold tracking-tight">{r.title}</h1>
           </div>
-          <div className="flex shrink-0 items-center gap-1.5 pt-1">
-            {!r.running && !terminal && !parked && <Button variant="primary" disabled={busy} onClick={() => act('run')}><Play size={13} /> {t('Start')}</Button>}
-            {!r.running && parked && <Button variant="primary" disabled={busy || (w.waiting?.kind === 'approval')} onClick={() => act('resume')}><RotateCcw size={13} /> {t('Resume')}</Button>}
-            {r.running && <Button variant="outline" disabled={busy} onClick={() => act('pause')}><Pause size={13} /> {t('Pause')}</Button>}
-            {!terminal && <Button variant="danger" disabled={busy} onClick={() => confirm(t('Cancel this research? A partial package will be exported.')) && act('cancel')}><Ban size={13} /> {t('Cancel')}</Button>}
-            <Button variant="outline" disabled={busy} onClick={() => act('export')}><Download size={13} /> {t('Export')}</Button>
-          </div>
-        </div>
-        <div className="mx-5 mt-2 grid grid-cols-[minmax(0,1fr)_auto] items-start gap-6">
-          <div className="max-h-[64px] overflow-hidden rounded-[8px] border border-line bg-panel-2 px-3 py-1.5 text-[13px]"><Tex>{r.statement}</Tex></div>
-          <div className="mono grid grid-cols-5 gap-5 text-[10.5px] text-ink-3">
-            {[['round', w.round], ['model calls', w.modelCalls], ['tokens', fmtNum(tokens)], ['open issues', r.counts.openIssues], ['stagnation', `${w.stagnation ?? 0}/${r.config.budget.stagnationThreshold}`]].map(([k, v]) => (
-              <div key={k as string} className="flex flex-col"><span>{t(k as string)}</span><span className="text-[15px] text-ink">{v ?? 0}</span></div>
-            ))}
+          <div className="flex shrink-0 items-center gap-2">
+            {!r.running && !terminal && !parked && <Button variant="primary" className="h-[34px] px-4" disabled={busy} onClick={() => act('run')}><Play size={14} /> {t('Start')}</Button>}
+            {!r.running && parked && w.waiting?.kind !== 'approval' && <Button variant="primary" className="h-[34px] px-4" disabled={busy} onClick={() => act('resume')}><RotateCcw size={14} /> {t('Resume')}</Button>}
+            {r.running && <Button variant="outline" className="h-[34px]" disabled={busy} onClick={() => act('pause')}><Pause size={14} /> {t('Pause')}</Button>}
+            <Button variant="outline" className="h-[34px]" disabled={busy} onClick={() => act('export')}><Download size={14} /> {t('Export')}</Button>
+            {!terminal && <Button variant="ghost" className="h-[34px] text-ink-3" disabled={busy} onClick={() => confirm(t('Cancel this research? A partial package will be exported.')) && act('cancel')}><Ban size={14} /> {t('Cancel')}</Button>}
           </div>
         </div>
-        {r.status_note && <div className={cn('mx-5 mt-2 text-[11.5px]', parked ? 'text-warn' : 'text-ink-3')}>{t(r.status_note)}</div>}
-        {err && <div className="mx-5 mt-1 text-[11.5px] text-bad">{err}</div>}
-        <Tabs className="mt-1 px-3" value={cur} onChange={(v) => go(`r/${id}/${v}`)} tabs={TABS.map((x) => ({ id: x, label: t(x), count: x === 'reviews' ? r.counts.reviews : x === 'literature' ? r.counts.literature : x === 'events' ? r.counts.events : undefined }))} />
+        {err && <div className="mx-7 mt-2 text-[12px] text-bad">{err}</div>}
+        <Tabs className="mt-2 px-5" value={cur} onChange={(v) => go(`r/${id}/${v}`)} tabs={TABS.map((x) => ({ id: x, label: L(TAB_LABEL[x][0], TAB_LABEL[x][1]), count: x === 'reviews' ? r.counts.reviews : x === 'literature' ? r.counts.literature : undefined }))} />
       </header>
-      {parked && w.waiting && <WaitingBar id={id} r={r} onDone={reload} />}
+      {cur !== 'progress' && parked && w.waiting && (
+        <button onClick={() => go(`r/${id}/progress`)} className="shrink-0 border-b border-line px-7 py-2 text-left text-[12.5px] font-medium text-warn" style={{ background: 'color-mix(in oklab, var(--warn) 7%, var(--panel))' }}>{p.headline}{L('，去进度页处理', ' — open Progress to act')}</button>
+      )}
       <div className="min-h-0 flex-1 overflow-hidden">
+        {cur === 'progress' && <ProgressView id={id} r={r} p={p} events={stream.events} reload={reload} act={act} busy={busy} />}
         {cur === 'workflow' && <WorkflowView id={id} r={r} events={stream.events} />}
         {cur === 'agents' && <AgentsView id={id} r={r} agent={stream.agent} />}
         {cur === 'proof' && <ProofView id={id} selected={w.selectedCandidate} />}
@@ -70,6 +66,89 @@ export function Research({ id, tab }: { id: string; tab: string }) {
         {cur === 'memory' && <MemoryView id={id} />}
         {cur === 'paper' && <PaperView id={id} r={r} />}
         {cur === 'events' && <EventsView events={stream.events} connected={stream.connected} />}
+      </div>
+    </div>
+  );
+}
+
+function ProgressView({ id, r, p, events, reload, act, busy }: { id: string; r: any; p: ReturnType<typeof computeProgress>; events: any[]; reload: () => void; act: (path: string, json?: unknown) => Promise<void>; busy: boolean }) {
+  const w = r.working ?? {};
+  const parked = r.state === 'PAUSED' || r.state === 'WAITING_FOR_HUMAN';
+  const tokens = (r.usage ?? []).reduce((s: number, u: any) => s + (u.tokens ?? 0), 0);
+  const transitions = events.filter((e) => e.type === 'state.transition').slice(-8).reverse();
+  const toneBg = p.tone === 'wait' ? 'color-mix(in oklab, var(--warn) 9%, var(--panel))' : p.tone === 'bad' ? 'color-mix(in oklab, var(--bad) 8%, var(--panel))' : p.tone === 'ok' ? 'color-mix(in oklab, var(--ok) 8%, var(--panel))' : 'var(--panel)';
+  return (
+    <div className="h-full overflow-y-auto">
+      <div className="mx-auto flex max-w-[1180px] flex-col gap-6 px-8 py-7">
+        <section className="rounded-[14px] border border-line bg-panel px-5 py-4">
+          <div className="text-[12px] font-medium text-ink-3">{L('要证明的命题（已冻结）', 'Statement (frozen)')}</div>
+          <div className="display mt-1 text-[16.5px] leading-relaxed text-ink"><Tex>{r.statement}</Tex></div>
+        </section>
+
+        <section>
+          <div className="mb-3 flex items-baseline justify-between">
+            <h2 className="display text-[18px] font-semibold text-ink">{L('研究路线', 'Route')}</h2>
+            <span className="text-[12.5px] text-ink-3">{L(`第 ${p.currentIndex + 1} / 8 步`, `Step ${p.currentIndex + 1} of 8`)}{p.loops.length ? L(`，${p.loops[0]}`, `, ${p.loops[0]}`) : ''}</span>
+          </div>
+          <Journey p={p} />
+        </section>
+
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
+          <section className="self-start rounded-[14px] border p-5" style={{ background: toneBg, borderColor: p.tone === 'wait' ? 'color-mix(in oklab, var(--warn) 40%, var(--line))' : 'var(--line)' }}>
+            <div className="flex items-start gap-3">
+              <span className={cn('mt-0.5', toneText[p.tone])}>{p.tone === 'wait' ? (w.waiting?.kind === 'approval' ? <CheckCheck size={20} /> : w.waiting?.kind === 'handoff' ? <Hand size={20} /> : <Clock size={20} />) : p.tone === 'ok' ? <CheckCheck size={20} /> : p.tone === 'bad' ? <X size={20} /> : <span className={cn('mt-1.5 block size-[10px] rounded-full bg-accent', r.running && 'pulse')} />}</span>
+              <div className="min-w-0 flex-1">
+                <div className="text-[12px] font-medium text-ink-3">{L('现在', 'Now')}</div>
+                <p className={cn('text-[17px] font-semibold leading-snug', toneText[p.tone])}>{p.headline}</p>
+                {p.detail && <p className="mt-1.5 text-[13.5px] leading-relaxed text-ink-2">{p.detail}</p>}
+                <div className="mt-4 flex flex-wrap gap-2">
+                  {p.action === 'start' && <Button variant="primary" className="h-[34px] px-4" disabled={busy} onClick={() => act('run')}><Play size={14} /> {t('Start')}</Button>}
+                  {p.action === 'resume' && !r.running && <Button variant="primary" className="h-[34px] px-4" disabled={busy} onClick={() => act('resume')}><RotateCcw size={14} /> {t('Resume')}</Button>}
+                  {p.action === 'statement' && <Button variant="outline" className="h-[34px]" onClick={() => go(`r/${id}/verification`)}>{L('去验证页确认 Lean 命题', 'Review the Lean statement')}</Button>}
+                  {(r.state === 'PARTIAL_RESULT' || r.state === 'COMPLETED' || r.state === 'REFUTED' || r.state === 'STAGNATED') && <Button variant="outline" className="h-[34px]" onClick={() => go(`r/${id}/reviews`)}>{L('看审稿结果', 'See reviews')}</Button>}
+                </div>
+              </div>
+            </div>
+            {parked && w.waiting && (w.waiting.kind === 'approval' || (w.waiting.handoffs ?? []).length > 0) && <div className="mt-4 border-t border-line pt-4"><WaitingBar id={id} r={r} onDone={reload} /></div>}
+          </section>
+
+          <aside className="flex flex-col gap-6">
+            <section className="rounded-[14px] border border-line bg-panel p-5">
+              <h3 className="display text-[15px] font-semibold text-ink">{L('模型团队', 'Model team')}</h3>
+              <div className="mt-3"><Team compact /></div>
+            </section>
+            <section className="rounded-[14px] border border-line bg-panel p-5">
+              <h3 className="display text-[15px] font-semibold text-ink">{L('关键数字', 'Key numbers')}</h3>
+              <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-3 text-[12px]">
+                {[[L('求证轮次', 'Rounds'), w.round ?? 0], [L('修复次数', 'Repairs'), r.progress?.repairs ?? 0], [L('待解决问题', 'Open issues'), r.counts.openIssues], [L('模型调用', 'Model calls'), w.modelCalls ?? 0], [L('token 用量', 'Tokens'), fmtNum(tokens)], [L('停滞计数', 'Stagnation'), `${w.stagnation ?? 0} / ${r.config.budget.stagnationThreshold}`]].map(([k, v]) => (
+                  <div key={String(k)}><dt className="text-ink-3">{k}</dt><dd className="display text-[18px] font-semibold text-ink">{v}</dd></div>
+                ))}
+              </dl>
+            </section>
+          </aside>
+        </div>
+
+        <section className="rounded-[14px] border border-line bg-panel p-5">
+          <div className="flex items-baseline justify-between">
+            <h3 className="display text-[15px] font-semibold text-ink">{L('最近经过的步骤', 'Recent steps')}</h3>
+            <button onClick={() => go(`r/${id}/workflow`)} className="text-[12px] text-accent hover:underline">{L('看详细流程图', 'Detailed flow')}</button>
+          </div>
+          <ol className="mt-3 flex flex-col">
+            {transitions.map((e) => {
+              const back = ['PROOF_REPAIR'].includes(e.payload.to) || (e.payload.from === 'FINAL_REVIEW' && e.payload.to === 'MANUSCRIPT_GENERATION');
+              return (
+                <li key={e.seq} className="flex items-baseline gap-3 border-b border-line py-2 text-[13px] last:border-0">
+                  <span className="w-[46px] shrink-0 text-[12px] text-ink-3">{new Date(e.ts).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}</span>
+                  <span className="text-ink-2">{stateLabel(e.payload.from)}</span>
+                  <span className={back ? 'text-warn' : 'text-ink-3'}>{back ? '↩' : '→'}</span>
+                  <span className={cn('font-medium', back ? 'text-warn' : 'text-ink')}>{stateLabel(e.payload.to)}</span>
+                  {e.payload.note && <span className="truncate text-[12px] text-ink-3">{t(e.payload.note)}</span>}
+                </li>
+              );
+            })}
+            {!transitions.length && <li className="py-2 text-[13px] text-ink-3">{L('还没有开始。', 'Not started yet.')}</li>}
+          </ol>
+        </section>
       </div>
     </div>
   );

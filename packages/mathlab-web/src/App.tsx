@@ -1,12 +1,15 @@
 import { useEffect, useState } from 'react';
-import { FlaskConical, LayoutGrid, Plus, Settings as Cog, Sun, Moon, Sigma } from 'lucide-react';
-import { useResource, toneOf } from './api';
-import { cn, Dot } from './ui';
+import { BookOpen, LayoutGrid, Plus, Settings as Cog, Sun, Moon } from 'lucide-react';
+import { useResource } from './api';
+import { cn } from './ui';
 import { Overview } from './pages/Overview';
 import { NewResearch } from './pages/NewResearch';
 import { Research } from './pages/Research';
 import { Settings } from './pages/Settings';
-import { t, stateLabel, getLang, setLang, type Lang } from './i18n';
+import { Guide } from './pages/Guide';
+import { MiniRoute } from './components/Journey';
+import { computeProgress, L } from './progress';
+import { t, getLang, setLang, type Lang } from './i18n';
 
 function useHash(): string[] {
   const [h, setH] = useState(() => location.hash.replace(/^#\/?/, ''));
@@ -15,57 +18,63 @@ function useHash(): string[] {
 }
 export const go = (path: string) => { location.hash = `#/${path}`; };
 
+function Mark() {
+  return (
+    <svg width="26" height="26" viewBox="0 0 1024 1024" aria-hidden>
+      <rect x="40" y="40" width="944" height="944" rx="220" fill="var(--accent)" />
+      <path d="M352 318 H676 M352 318 L540 512 L352 706 H676" fill="none" stroke="var(--accent-ink)" strokeWidth="80" strokeLinecap="round" strokeLinejoin="round" />
+      <circle cx="704" cy="704" r="44" fill="var(--ok)" />
+    </svg>
+  );
+}
+
 export function App() {
   const route = useHash();
-  const [dark, setDark] = useState(() => localStorage.getItem('theme') !== 'light');
+  const [dark, setDark] = useState(() => localStorage.getItem('theme-v2') === 'dark');
   const [lang, setLangState] = useState<Lang>(getLang());
+  useEffect(() => { document.documentElement.classList.toggle('dark', dark); localStorage.setItem('theme-v2', dark ? 'dark' : 'light'); }, [dark]);
   useEffect(() => { setLang(lang); }, [lang]);
-  useEffect(() => { document.documentElement.classList.toggle('dark', dark); localStorage.setItem('theme', dark ? 'dark' : 'light'); }, [dark]);
   const { data: list } = useResource<any[]>('/research', 4000);
   const page = route[0] ?? '';
 
   return (
     <div key={lang} className="flex h-full">
-      <aside className="flex w-[232px] shrink-0 flex-col border-r border-line bg-panel">
-        <div className="flex h-[46px] items-center gap-2 border-b border-line px-3.5">
-          <div className="grid size-[22px] place-items-center rounded-[6px] bg-accent text-accent-ink"><Sigma size={13} strokeWidth={2.6} /></div>
-          <div className="leading-tight">
-            <div className="text-[12.5px] font-semibold tracking-tight">{t('MathLab Studio')}</div>
-            <div className="mono text-[9.5px] text-ink-3">mathlab-research-v1</div>
-          </div>
+      <aside className="flex w-[248px] shrink-0 flex-col border-r border-line bg-panel">
+        <div className="flex h-[58px] items-center gap-2.5 px-4">
+          <Mark />
+          <div className="display text-[16px] font-semibold tracking-tight text-ink">MathLab Studio</div>
         </div>
-        <nav className="flex flex-col gap-0.5 p-2">
-          <NavItem icon={<LayoutGrid size={14} />} label={t('Overview')} active={page === ''} onClick={() => go('')} />
-          <NavItem icon={<Plus size={14} />} label={t('New research')} active={page === 'new'} onClick={() => go('new')} />
-          <NavItem icon={<Cog size={14} />} label={t('Settings')} active={page === 'settings'} onClick={() => go('settings')} />
+        <nav className="flex flex-col gap-0.5 px-2.5">
+          <NavItem icon={<LayoutGrid size={15} />} label={L('研究台', 'Research desk')} active={page === ''} onClick={() => go('')} />
+          <NavItem icon={<Plus size={15} />} label={L('新建研究', 'New research')} active={page === 'new'} onClick={() => go('new')} />
+          <NavItem icon={<BookOpen size={15} />} label={L('怎么用', 'How it works')} active={page === 'guide'} onClick={() => go('guide')} />
+          <NavItem icon={<Cog size={15} />} label={L('设置', 'Settings')} active={page === 'settings'} onClick={() => go('settings')} />
         </nav>
-        <div className="mt-2 flex items-center justify-between px-3.5 pb-1.5 text-[10.5px] font-medium tracking-[0.06em] text-ink-3 uppercase">
-          <span>{t('Projects')}</span><span className="mono">{list?.length ?? 0}</span>
+        <div className="mt-5 px-4 pb-2 text-[12px] font-medium text-ink-3">{L('我的研究', 'My studies')}</div>
+        <div className="min-h-0 flex-1 overflow-y-auto px-2.5 pb-3">
+          {(list ?? []).map((r) => {
+            const p = computeProgress(r);
+            return (
+              <button key={r.id} onClick={() => go(`r/${r.id}`)} className={cn('mb-1 w-full rounded-[10px] px-3 py-2.5 text-left transition-colors hover:bg-panel-2', route[1] === r.id && 'bg-accent-soft hover:bg-accent-soft')}>
+                <span className="line-clamp-2 text-[12.5px] font-medium leading-snug text-ink">{r.title}</span>
+                <span className="mt-2 block"><MiniRoute p={p} /></span>
+              </button>
+            );
+          })}
+          {list && !list.length && <div className="px-3 py-2 text-[12px] text-ink-3">{L('还没有研究。', 'No studies yet.')}</div>}
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
-          {(list ?? []).map((r) => (
-            <button key={r.id} onClick={() => go(`r/${r.id}`)}
-              className={cn('group flex w-full items-start gap-2 rounded-[6px] px-2 py-1.5 text-left transition-colors hover:bg-panel-2', route[1] === r.id && 'bg-panel-2')}>
-              <span className="mt-[5px]"><Dot tone={toneOf(r.state)} live={r.running} /></span>
-              <span className="min-w-0">
-                <span className="line-clamp-2 text-[12px] leading-snug text-ink">{r.title}</span>
-                <span className="block text-[10px] text-ink-3">{stateLabel(r.state)} · r{r.round}</span>
-              </span>
-            </button>
-          ))}
-          {list && !list.length && <div className="px-2 py-3 text-[11.5px] text-ink-3">{t('No research yet.')}</div>}
-        </div>
-        <div className="flex items-center gap-1 border-t border-line px-3 py-2">
-          <span className="mr-auto flex items-center gap-1.5 text-[10.5px] text-ink-3"><FlaskConical size={12} /> {t('local-first · loopback')}</span>
-          <button aria-label={t('Language')} onClick={() => { const n = lang === 'zh' ? 'en' : 'zh'; setLang(n); setLangState(n); }} className="mono rounded-[5px] px-1.5 py-0.5 text-[10.5px] text-ink-3 hover:bg-panel-2 hover:text-ink">{lang === 'zh' ? 'EN' : '中文'}</button>
-          <button aria-label={t('Toggle theme')} onClick={() => setDark(!dark)} className="rounded-[5px] p-1 text-ink-3 hover:bg-panel-2 hover:text-ink">{dark ? <Sun size={13} /> : <Moon size={13} />}</button>
+        <div className="flex items-center gap-1 border-t border-line px-3 py-2.5">
+          <span className="mr-auto text-[11.5px] text-ink-3">{L('只在本机运行', 'Runs on this Mac only')}</span>
+          <button aria-label={t('Language')} onClick={() => setLangState(lang === 'zh' ? 'en' : 'zh')} className="rounded-[6px] px-2 py-1 text-[11.5px] text-ink-2 hover:bg-panel-2 hover:text-ink">{lang === 'zh' ? 'English' : '中文'}</button>
+          <button aria-label={t('Toggle theme')} onClick={() => setDark(!dark)} className="rounded-[6px] p-1.5 text-ink-2 hover:bg-panel-2 hover:text-ink">{dark ? <Sun size={14} /> : <Moon size={14} />}</button>
         </div>
       </aside>
       <main className="min-w-0 flex-1 overflow-hidden">
         {page === '' && <Overview list={list ?? []} />}
         {page === 'new' && <NewResearch />}
+        {page === 'guide' && <Guide />}
         {page === 'settings' && <Settings />}
-        {page === 'r' && route[1] && <Research key={route[1]} id={route[1]} tab={route[2] ?? 'workflow'} />}
+        {page === 'r' && route[1] && <Research key={route[1]} id={route[1]} tab={route[2] ?? 'progress'} />}
       </main>
     </div>
   );
@@ -73,7 +82,7 @@ export function App() {
 
 function NavItem({ icon, label, active, onClick }: { icon: React.ReactNode; label: string; active: boolean; onClick: () => void }) {
   return (
-    <button onClick={onClick} className={cn('flex h-[30px] items-center gap-2 rounded-[6px] px-2 text-[12.5px] transition-colors', active ? 'bg-panel-2 text-ink' : 'text-ink-2 hover:bg-panel-2 hover:text-ink')}>
+    <button onClick={onClick} className={cn('flex h-[34px] items-center gap-2.5 rounded-[8px] px-2.5 text-[13.5px] transition-colors', active ? 'bg-accent-soft font-medium text-accent' : 'text-ink-2 hover:bg-panel-2 hover:text-ink')}>
       <span className={active ? 'text-accent' : 'text-ink-3'}>{icon}</span>{label}
     </button>
   );
