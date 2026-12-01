@@ -15,7 +15,7 @@ export const PY_DEPS = ['sympy==1.14.0', 'mpmath==1.3.0', 'z3-solver==5.4.1.0'];
 export interface PythonRun { ok: boolean; stdout: string; stderr: string; code: number | null; timedOut: boolean; isolation: Isolation; durationMs: number; codeHash: string; deps: string[] }
 
 export async function uvBinary(): Promise<string> {
-  const b = await resolveBinary(['uv'], [join(homedir(), '.local/bin/uv'), '/opt/homebrew/bin/uv']);
+  const b = await resolveBinary(['uv'], [process.env.MATHLAB_UV_BIN ?? '', join(homedir(), '.local/bin/uv'), join(homedir(), '.cargo/bin/uv'), '/opt/homebrew/bin/uv', '/usr/local/bin/uv']);
   if (!b) throw new Error('uv not found — install from https://docs.astral.sh/uv/ to enable the SymPy tool');
   return b;
 }

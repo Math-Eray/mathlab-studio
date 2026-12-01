@@ -2,12 +2,18 @@
 # Double-click in Finder: install MathLab Studio from this folder, rebuild the app, check the connections.
 set -eu
 cd "$(cd "$(dirname "$0")" && pwd)"
-for d in /opt/homebrew/bin /usr/local/bin "$HOME/.local/bin" "$HOME/.elan/bin"; do [ -d "$d" ] && PATH="$d:$PATH"; done
+for d in /opt/homebrew/bin /usr/local/bin "$HOME/.local/bin" "$HOME/.cargo/bin" "$HOME/.elan/bin"; do [ -d "$d" ] && PATH="$d:$PATH"; done
 if ! command -v node >/dev/null 2>&1 && [ -s "$HOME/.nvm/nvm.sh" ]; then . "$HOME/.nvm/nvm.sh" >/dev/null 2>&1 || true; fi
 export PATH
 step() { printf '\n\033[1m== %s ==\033[0m\n' "$1"; }
 command -v node >/dev/null 2>&1 || { echo "Node.js 20+ is required: brew install node"; exit 1; }
 [ "$(node -p 'process.versions.node.split(".")[0]')" -ge 20 ] || { echo "Node.js 20+ is required."; exit 1; }
+
+# uv runs the sandboxed SymPy tool (counterexample checks); the tests and real research need it.
+if ! command -v uv >/dev/null 2>&1; then
+  if command -v brew >/dev/null 2>&1; then step "0/5 Install uv (SymPy tool) with Homebrew"; brew install uv
+  else echo "uv is required for the SymPy tool. Install it (https://docs.astral.sh/uv/ or: brew install uv), then double-click this file again."; exit 1; fi
+fi
 
 step "1/5 Install dependencies"
 npm ci --no-audit --no-fund

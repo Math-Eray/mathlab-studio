@@ -10,7 +10,7 @@ PORT="${MATHLAB_PORT:-4747}"
 URL="http://127.0.0.1:$PORT"
 
 # Finder starts .command files with a minimal PATH: pick up Homebrew and nvm installations of Node.
-for d in /opt/homebrew/bin /usr/local/bin "$HOME/.local/bin" "$HOME/.elan/bin"; do [ -d "$d" ] && PATH="$d:$PATH"; done
+for d in /opt/homebrew/bin /usr/local/bin "$HOME/.local/bin" "$HOME/.cargo/bin" "$HOME/.elan/bin"; do [ -d "$d" ] && PATH="$d:$PATH"; done
 if ! command -v node >/dev/null 2>&1 && [ -s "$HOME/.nvm/nvm.sh" ]; then . "$HOME/.nvm/nvm.sh" >/dev/null 2>&1 || true; fi
 export PATH
 command -v node >/dev/null 2>&1 || { echo "Node.js 20+ is required (https://nodejs.org or: brew install node)."; exit 1; }
