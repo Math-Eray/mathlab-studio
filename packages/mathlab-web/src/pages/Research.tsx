@@ -38,7 +38,7 @@ export function Research({ id, tab }: { id: string; tab: string }) {
         <div className="flex items-center gap-4 px-7 pt-4">
           <button aria-label={L('返回研究台', 'Back')} onClick={() => go('')} className="rounded-[8px] p-1.5 text-ink-3 hover:bg-panel-2 hover:text-ink"><ArrowLeft size={16} /></button>
           <div className="min-w-0 flex-1">
-            <h1 className="display truncate text-[21px] font-semibold leading-tight text-ink">{r.title}</h1>
+            <h1 className="display truncate text-[21px] font-semibold leading-tight text-ink"><Tex>{r.title}</Tex></h1>
             <div className="mt-0.5 flex items-center gap-2 text-[12px] text-ink-3">
               <span>{r.config.mode === 'strict-formal' ? L('严格模式：必须通过 Lean 验证', 'Strict: Lean required') : L('探索模式：允许未形式化的草稿', 'Exploratory')}</span>
               <span aria-hidden>/</span><span>{L(`创建于 ${fmtTime(r.created_at)}`, `created ${fmtTime(r.created_at)}`)}</span>

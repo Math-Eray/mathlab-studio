@@ -15,7 +15,7 @@ const STYLE: Record<Readiness['level'], { color: string; zh: string; en: string 
 
 export function ReadinessBadge({ r }: { r: Readiness }) {
   const s = STYLE[r.level];
-  return <span className="inline-flex h-[24px] items-center rounded-full px-2.5 text-[12px] font-semibold" style={{ color: s.color, background: `color-mix(in oklab, ${s.color} 12%, transparent)` }}>{L(s.zh, s.en)}</span>;
+  return <span className="inline-flex h-[24px] shrink-0 items-center whitespace-nowrap rounded-full px-2.5 text-[12px] font-semibold" style={{ color: s.color, background: `color-mix(in oklab, ${s.color} 12%, transparent)` }}>{L(s.zh, s.en)}</span>;
 }
 
 export function ReadinessDetail({ r, compact }: { r: Readiness; compact?: boolean }) {

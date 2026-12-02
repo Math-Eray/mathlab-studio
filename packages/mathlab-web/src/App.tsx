@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { BookOpen, LayoutGrid, Plus, Settings as Cog, Sun, Moon, Library, BarChart3, FlaskConical, BookMarked, GitBranch } from 'lucide-react';
 import { useResource } from './api';
-import { cn } from './ui';
+import { cn, Tex } from './ui';
 import { Overview } from './pages/Overview';
 import { NewResearch } from './pages/NewResearch';
 import { Research } from './pages/Research';
@@ -63,7 +63,7 @@ export function App() {
             const p = computeProgress(r);
             return (
               <button key={r.id} onClick={() => go(`r/${r.id}`)} className={cn('mb-1 w-full rounded-[10px] px-3 py-2.5 text-left transition-colors hover:bg-panel-2', route[1] === r.id && 'bg-accent-soft hover:bg-accent-soft')}>
-                <span className="line-clamp-2 text-[12.5px] font-medium leading-snug text-ink">{r.title}</span>
+                <span className="line-clamp-2 text-[12.5px] font-medium leading-snug text-ink"><Tex>{r.title}</Tex></span>
                 <span className="mt-2 block"><MiniRoute p={p} /></span>
               </button>
             );
