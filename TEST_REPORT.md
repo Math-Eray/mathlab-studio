@@ -83,3 +83,19 @@ New tests:
   linked by `repairs`; exhausted repairs leave the statement OPEN; confirmed counterexample → REFUTED with a
   COMPUTATIONAL counterexample node; v1 migration lossless (node/edge counts, every v1 id present, GIVEN hypotheses,
   idempotence guard); the API serves the graph.
+
+## Phase 2b — scheduler, branches, rollback, 2026-12-01 (branch `mathlab-2.0/phase-2`)
+
+| Check | Result |
+|---|---|
+| `npm run test:mathlab` | 137 passed, 1 skipped |
+| `npm run typecheck`, `npm run build` | pass |
+| Mock eval `full`, config C, `--search-policy v1-linear` vs `best-first`, parallel+triple and escalate+final:claude | identical (8/10 passed; 115 and 80 calls); scheduler never fired: 0 of 15 adversarial reviews failed on this suite |
+
+New tests: `scheduler.test.ts` (7) — action enumeration (plan routes excluded), all score terms logged, diversity and
+repeat-risk terms, policy choice, exhausted branches excluded; branch expansion and per-branch budgets enforced;
+engine: on a two-solver run with a failing first review, `v1-linear` repairs and `best-first` reviews the other
+candidate on a new branch (one call fewer, decision logged, both establish the statement in the graph); without an
+alternative `best-first` repairs like v1; a branch budget of 1 stops the research (`scheduler.exhausted`); rollback via
+the API restores the decision snapshot and is ledgered; rollback refused while running. `hypergraph.test.ts` (+2):
+revision re-verifies only dependents; rollback reproduces the snapshot hash and can be undone.

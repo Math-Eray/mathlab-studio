@@ -48,6 +48,10 @@ export const Budget = z.object({
   stagnationThreshold: z.number().int().positive().default(5),
   /** Escalating solver strategy: repairs of one solver's candidate before switching to the next solver. */
   escalateAfterRepairs: z.number().int().positive().default(3),
+  /** Branch expansion budget (Phase 2b): research branches that may exist at once, main branch included. */
+  maxBranches: z.number().int().positive().default(4),
+  /** Repairs/reviews charged to one branch before it is exhausted (kernel-enforced, Phase 2b). */
+  maxActionsPerBranch: z.number().int().positive().default(12),
   paidApiFallback: z.literal(false).default(false), // fallback to paid API is never automatic
 });
 export type Budget = z.infer<typeof Budget>;
@@ -73,6 +77,12 @@ export const ResearchConfig = z.object({
    * (at least one; no majority vote; a missing reviewer is never a pass). Recorded in the manifest.
    */
   finalReviewers: z.array(z.string()).min(1).optional(),
+  /**
+   * Search policy (Phase 2b). `v1-linear`: the original behaviour (a route that fails review is repaired).
+   * `best-first`: the scheduler scores the available actions on the research hypergraph (repair the failed route, or
+   * review an unreviewed alternative route) and takes the best; every decision and its score terms are logged.
+   */
+  searchPolicy: z.enum(['v1-linear', 'best-first']).default('v1-linear'),
   /**
    * Evaluation-only ablation switches. Honoured ONLY when the process runs the evaluation harness
    * (MATHLAB_EVAL=1); a normal research ignores them, so they cannot be used to skip a gate.

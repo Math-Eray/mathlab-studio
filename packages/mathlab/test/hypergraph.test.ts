@@ -159,3 +159,33 @@ describe('cross-research reuse', () => {
     expect(() => h.reuse(open, { signature: sig })).toThrow(/only established/);
   });
 });
+
+describe('local repair and rollback', () => {
+  it('revising one premise re-verifies only its dependents; unrelated established results are untouched', () => {
+    const { g } = fresh();
+    const T = S(g, 'T', 'Theorem'), U = S(g, 'U', 'Theorem'), L = S(g, 'L', 'Lemma', { direct: { level: 'REVIEWED' } }), M = S(g, 'M', 'Lemma', { direct: { level: 'REVIEWED' } });
+    g.addRoute({ target: T, premises: [L], label: 'T⇐L', step: { level: 'REVIEWED' } });
+    g.addRoute({ target: U, premises: [M], label: 'U⇐M', step: { level: 'REVIEWED' } });
+    expect(g.dependents(L)).toEqual([T]);
+    const before = g.node(U)!;
+    const { changed } = g.revise(L, 'L′');
+    expect(changed).toEqual([T]);
+    expect(g.node(U)).toEqual(before);
+  });
+  it('rollback restores the exact snapshot (content hash) and can itself be undone', () => {
+    const { g } = fresh();
+    const T = S(g, 'T', 'Theorem'), A = S(g, 'A');
+    const r = g.addRoute({ target: T, premises: [A], label: 'T⇐A', step: { level: 'REVIEWED' } });
+    const s1 = g.snapshot('before repair');
+    g.failRoute(r, 'bad'); g.revise(A, 'A′');
+    const s2 = g.snapshot('after repair');
+    expect(s2.hash).not.toBe(s1.hash);
+    expect(g.rollback(s1.id).restoredHash).toBe(s1.hash);
+    expect(g.route(r)!.status).toBe('OPEN');
+    expect(g.node(A)!.status).toBe('OPEN');
+    g.setDirectEvidence(A, 'REVIEWED');
+    expect(g.isEstablished(T)).toBe(true); // the restored graph is live, not a copy
+    expect(g.rollback(s2.id).restoredHash).toBe(s2.hash);
+    expect(() => new ResearchHypergraph(fresh('res_other').store, 'res_other').rollback(s1.id)).toThrow(/unknown snapshot/);
+  });
+});

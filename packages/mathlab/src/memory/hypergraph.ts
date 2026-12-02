@@ -313,5 +313,33 @@ export class ResearchHypergraph {
     this.store.insert('hg_snapshots', { id, research_id: this.researchId, label: label ?? null, hash, json, created_at: nowIso() });
     return { id, hash };
   }
+  /**
+   * Roll the graph back to a snapshot of this research (local undo after a bad repair or a wrong decomposition). The
+   * snapshot itself and later snapshots are kept, so a rollback can be rolled back too.
+   */
+  rollback(snapshotId: string): { restoredHash: string } {
+    const snap = this.store.get<{ json: string; hash: string; research_id: string }>('SELECT json, hash, research_id FROM hg_snapshots WHERE id = ?', snapshotId);
+    if (!snap || snap.research_id !== this.researchId) throw new HypergraphError(`unknown snapshot ${snapshotId} for this research`);
+    const data = JSON.parse(snap.json) as { nodes: Row[]; routes: Array<Row & { premises: string[] }>; edges: Row[] };
+    const ts = nowIso();
+    this.store.tx(() => {
+      this.store.run('DELETE FROM hg_route_premises WHERE route_id IN (SELECT id FROM hg_routes WHERE research_id = ?)', this.researchId);
+      for (const t of ['hg_routes', 'hg_edges', 'hg_nodes']) this.store.run(`DELETE FROM ${t} WHERE research_id = ?`, this.researchId);
+      for (const n of data.nodes) this.store.insert('hg_nodes', { ...n, created_at: ts, updated_at: ts });
+      for (const { premises, ...r } of data.routes) { this.store.insert('hg_routes', { ...r, created_at: ts, updated_at: ts }); for (const p of premises) this.store.run('INSERT INTO hg_route_premises (route_id, premise_id) VALUES (?,?)', r.id, p); }
+      for (const e of data.edges) this.store.insert('hg_edges', { ...e, research_id: this.researchId, created_at: ts });
+    });
+    const restoredHash = sha256(JSON.stringify(this.export()));
+    if (restoredHash !== snap.hash) throw new HypergraphError('rollback did not reproduce the snapshot');
+    return { restoredHash };
+  }
+
+  /** Everything whose establishment depends on `id` (what a change to `id` requires re-verifying). */
+  dependents(id: string): string[] {
+    const out = new Set<string>(); const stack = [id];
+    while (stack.length) { const cur = stack.pop()!; for (const r of this.routesUsing(cur)) if (!out.has(r.target)) { out.add(r.target); stack.push(r.target); } }
+    return [...out];
+  }
+
   snapshots(): Array<{ id: string; label: string | null; hash: string; created_at: string }> { return this.store.all('SELECT id, label, hash, created_at FROM hg_snapshots WHERE research_id = ? ORDER BY created_at, rowid', this.researchId); }
 }

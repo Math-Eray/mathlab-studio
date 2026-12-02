@@ -35,10 +35,10 @@ export function parseArgs(argv: string[], defaults: { solverStrategy?: 'parallel
     const a = argv[i]!;
     if (!a.startsWith('--')) throw new Error(`unexpected argument ${a}`);
     const [k, inline] = a.slice(2).split('=', 2) as [string, string | undefined];
-    const takesValue = ['config', 'suite', 'max-calls', 'max-tokens', 'max-minutes', 'slot', 'lean-attempts', 'solvers', 'solver-strategy', 'final-reviewers', 'max-calls-per-problem', 'out', 'compare'].includes(k);
+    const takesValue = ['config', 'suite', 'max-calls', 'max-tokens', 'max-minutes', 'slot', 'lean-attempts', 'solvers', 'solver-strategy', 'final-reviewers', 'search-policy', 'max-calls-per-problem', 'out', 'compare'].includes(k);
     if (takesValue) { const v = inline ?? argv[++i]; if (v === undefined) throw new Error(`--${k} needs a value`); flags.set(k, v); } else flags.set(k, true);
   }
-  const known = new Set(['config', 'suite', 'mock', 'real', 'max-calls', 'max-tokens', 'max-minutes', 'yes', 'slot', 'lean-attempts', 'solvers', 'solver-strategy', 'final-reviewers', 'no-literature', 'no-adversarial-review', 'max-calls-per-problem', 'out', 'compare']);
+  const known = new Set(['config', 'suite', 'mock', 'real', 'max-calls', 'max-tokens', 'max-minutes', 'yes', 'slot', 'lean-attempts', 'solvers', 'solver-strategy', 'final-reviewers', 'search-policy', 'no-literature', 'no-adversarial-review', 'max-calls-per-problem', 'out', 'compare']);
   for (const k of flags.keys()) if (!known.has(k)) throw new Error(`unknown option --${k}`);
   const num = (k: string, d?: number): number | undefined => { const v = flags.get(k); if (v === undefined) return d; const n = Number(v); if (!Number.isFinite(n) || n <= 0) throw new Error(`--${k} must be a positive number`); return n; };
   const config = String(flags.get('config') ?? 'A').toUpperCase() as EvalConfigName;
@@ -54,6 +54,7 @@ export function parseArgs(argv: string[], defaults: { solverStrategy?: 'parallel
       leanAttempts: num('lean-attempts', 3)!, solvers: num('solvers', 99)!, maxCallsPerProblem: num('max-calls-per-problem', 40)!,
       solverStrategy: (() => { const v = String(flags.get('solver-strategy') ?? defaults.solverStrategy ?? 'escalate'); if (v !== 'escalate' && v !== 'parallel') throw new Error('--solver-strategy must be escalate or parallel'); return v; })(),
       finalReviewers: (() => { const v = flags.get('final-reviewers'); if (v === undefined) return defaults.finalReviewers; return v === 'triple' ? undefined : String(v).split(',').map((x) => x.trim()).filter(Boolean); })(),
+      searchPolicy: (() => { const v = String(flags.get('search-policy') ?? 'v1-linear'); if (v !== 'v1-linear' && v !== 'best-first') throw new Error('--search-policy must be v1-linear or best-first'); return v; })(),
       ablations: { literature: !flags.has('no-literature'), adversarialReview: !flags.has('no-adversarial-review') },
       // A relative --out is relative to where the user ran `npm run` (INIT_CWD), not the package directory.
       outDir: flags.has('out') ? resolve(process.env.INIT_CWD ?? process.cwd(), String(flags.get('out'))) : join(mathlabHome(), 'eval'),
