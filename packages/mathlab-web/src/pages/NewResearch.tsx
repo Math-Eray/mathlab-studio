@@ -18,12 +18,15 @@ export function NewResearch() {
   const [budget, setBudget] = useState({ maxRounds: 20, maxModelCalls: 200, maxParallelSolvers: 2, stagnationThreshold: 5, maxRepairAttempts: 8 });
   const [slots, setSlots] = useState<any[]>([]);
   const [busy, setBusy] = useState(false);
+  const { data: modes } = useResource<any[]>('/modes');
+  const [researchMode, setResearchMode] = useState<string>();
+  const chooseMode = (m: any) => { if (researchMode === m.id) { setResearchMode(undefined); return; } setResearchMode(m.id); if (m.config.mode) setMode(m.config.mode); if (m.config.budget) setBudget((b) => ({ ...b, ...m.config.budget })); };
   const [error, setError] = useState<string>();
   useEffect(() => { if (settings) { setSlots(settings.defaultSlots); setRunMode(settings.runMode); } }, [settings]);
 
   const submit = async (autoStart: boolean) => {
     setBusy(true); setError(undefined);
-    try { const { id } = await api<{ id: string }>('/research', { json: { title, statement, mode, runMode, budget, slots, autoStart } }); go(`r/${id}`); }
+    try { const { id } = await api<{ id: string }>('/research', { json: { title, statement, mode, runMode, budget, slots, autoStart, researchMode } }); go(`r/${id}`); }
     catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   };
 
@@ -35,6 +38,16 @@ export function NewResearch() {
             <h1 className="text-[20px] font-semibold tracking-tight">{t('New research')}</h1>
             <p className="mt-0.5 text-[12.5px] text-ink-3">{t('The statement is frozen and hashed at creation. Models may restate it, never replace it.')}</p>
           </header>
+          <Panel title={L('研究模式', 'Research mode')} sub={L('可选。每种模式都是同一个研究内核的一组设置，下面的表单会相应更新。', 'Optional. Each mode is a preset of the same research kernel; the form below updates accordingly.')} bodyClass="flex flex-col gap-2 p-3">
+            <div className="grid grid-cols-1 gap-2 md:grid-cols-3">
+              {(modes ?? []).filter((m) => m.available).map((m) => (
+                <button key={m.id} type="button" onClick={() => chooseMode(m)} aria-pressed={researchMode === m.id} className={cn('rounded-[8px] border p-2.5 text-left transition-colors', researchMode === m.id ? 'border-accent bg-accent-soft' : 'border-line hover:bg-panel-2')}>
+                  <div className="text-[12.5px] font-medium">{L(m.zh, m.en)}</div><div className="mt-0.5 text-[11.5px] text-ink-3">{L(m.descriptionZh, m.descriptionEn)}</div>
+                </button>
+              ))}
+            </div>
+            {(modes ?? []).some((m) => !m.available) && <details className="text-[11.5px] text-ink-3"><summary className="cursor-pointer">{L('尚未实现的模式', 'Modes not implemented yet')}</summary>{(modes ?? []).filter((m) => !m.available).map((m) => <div key={m.id} className="mt-0.5">{L(m.zh, m.en)} — {m.reason}</div>)}</details>}
+          </Panel>
           <Panel title={t('Problem')} bodyClass="flex flex-col gap-3 p-3">
             <label className="flex flex-col gap-1"><span className="text-[11.5px] text-ink-3">{t('Title')}</span><input className={field} value={title} onChange={(e) => setTitle(e.target.value)} placeholder={t('e.g. Sum of the first n odd numbers')} /></label>
             <label className="flex flex-col gap-1"><span className="text-[11.5px] text-ink-3">{t('Statement (natural language and LaTeX)')}</span>

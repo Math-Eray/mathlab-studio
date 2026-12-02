@@ -21,6 +21,10 @@ npm run mathlab -- providers        # what is installed, signed in, allowed
 npm run mathlab -- serve            # UI + API on http://127.0.0.1:4747
 npm run mathlab:start              # one step: install/build if needed, serve, open the UI (or double-click "Start MathLab.command")
 npm run mathlab:eval -- --config C --suite smoke   # evaluation harness (mock models by default)
+npm run mathlab:eval -- --config T                 # verifier trust suite (no model calls)
+sh packages/mathlab/scripts/arena.sh dev 40 --yes  # real-model baseline matrix with paired reports
+npm run mathlab -- strategy list                   # research strategy versions and releases
+sh packages/mathlab/scripts/demo.sh                # workspace demo with mock-labelled data (separate home, port 4748)
 npm run mathlab -- lean setup-mathlib              # pinned Mathlib v4.36.0 for the Lean checker
 sh packages/mathlab/scripts/package-macos.sh   # release/MathLab Studio.app + .dmg
 npm run test:mathlab

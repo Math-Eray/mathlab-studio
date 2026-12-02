@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { BookOpen, LayoutGrid, Plus, Settings as Cog, Sun, Moon } from 'lucide-react';
+import { BookOpen, LayoutGrid, Plus, Settings as Cog, Sun, Moon, Library, BarChart3, FlaskConical } from 'lucide-react';
 import { useResource } from './api';
 import { cn } from './ui';
 import { Overview } from './pages/Overview';
@@ -7,6 +7,7 @@ import { NewResearch } from './pages/NewResearch';
 import { Research } from './pages/Research';
 import { Settings } from './pages/Settings';
 import { Guide } from './pages/Guide';
+import { KnowledgePage, ArenaPage, StrategyPage } from './pages/Workspace';
 import { MiniRoute } from './components/Journey';
 import { computeProgress, L } from './progress';
 import { t, getLang, setLang, type Lang } from './i18n';
@@ -47,6 +48,9 @@ export function App() {
         <nav className="flex flex-col gap-0.5 px-2.5">
           <NavItem icon={<LayoutGrid size={15} />} label={L('研究台', 'Research desk')} active={page === ''} onClick={() => go('')} />
           <NavItem icon={<Plus size={15} />} label={L('新建研究', 'New research')} active={page === 'new'} onClick={() => go('new')} />
+          <NavItem icon={<Library size={15} />} label={L('知识库', 'Knowledge bank')} active={page === 'knowledge'} onClick={() => go('knowledge')} />
+          <NavItem icon={<BarChart3 size={15} />} label={L('基准测试', 'Benchmark arena')} active={page === 'arena'} onClick={() => go('arena')} />
+          <NavItem icon={<FlaskConical size={15} />} label={L('策略实验室', 'Strategy lab')} active={page === 'strategies'} onClick={() => go('strategies')} />
           <NavItem icon={<BookOpen size={15} />} label={L('怎么用', 'How it works')} active={page === 'guide'} onClick={() => go('guide')} />
           <NavItem icon={<Cog size={15} />} label={L('设置', 'Settings')} active={page === 'settings'} onClick={() => go('settings')} />
         </nav>
@@ -74,6 +78,9 @@ export function App() {
         {page === 'new' && <NewResearch />}
         {page === 'guide' && <Guide />}
         {page === 'settings' && <Settings />}
+        {page === 'knowledge' && <KnowledgePage />}
+        {page === 'arena' && <ArenaPage />}
+        {page === 'strategies' && <StrategyPage />}
         {page === 'r' && route[1] && <Research key={route[1]} id={route[1]} tab={route[2] ?? 'progress'} />}
       </main>
     </div>

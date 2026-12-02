@@ -4,6 +4,7 @@ import { api, useResource, useResearchStream, fmtNum, fmtTime } from '../api';
 import { Badge, Button, Tabs, Tex, Code, cn } from '../ui';
 import { go } from '../App';
 import { WorkflowView, AgentsView, ProofView, ReviewsView, VerificationView, LiteratureView, MemoryView, PaperView, EventsView } from './views';
+import { HypergraphView, EvidenceView, ObservatoryView } from './views2';
 import { t, stateLabel } from '../i18n';
 import { Journey } from '../components/Journey';
 import { Team } from '../components/Team';
@@ -11,9 +12,9 @@ import { computeProgress, L, STAGES } from '../progress';
 import { ReadinessBadge, ReadinessDetail } from '../components/Readiness';
 import { RosterEditor, type Slot } from '../components/RosterEditor';
 
-const TABS = ['progress', 'proof', 'reviews', 'verification', 'paper', 'literature', 'agents', 'workflow', 'memory', 'events'] as const;
+const TABS = ['progress', 'hypergraph', 'proof', 'reviews', 'verification', 'evidence', 'paper', 'literature', 'observatory', 'agents', 'workflow', 'memory', 'events'] as const;
 type Tab = (typeof TABS)[number];
-const TAB_LABEL: Record<Tab, [string, string]> = { progress: ['进度', 'Progress'], proof: ['证明结构', 'Proof'], reviews: ['审稿', 'Reviews'], verification: ['验证', 'Verification'], paper: ['论文', 'Paper'], literature: ['文献', 'Literature'], agents: ['模型调用', 'Model calls'], workflow: ['详细流程图', 'Detailed flow'], memory: ['记忆', 'Memory'], events: ['日志', 'Log'] };
+const TAB_LABEL: Record<Tab, [string, string]> = { progress: ['进度', 'Progress'], hypergraph: ['研究超图', 'Hypergraph'], evidence: ['证据账本', 'Evidence'], observatory: ['行动观测', 'Observatory'], proof: ['证明结构', 'Proof'], reviews: ['审稿', 'Reviews'], verification: ['验证', 'Verification'], paper: ['论文', 'Paper'], literature: ['文献', 'Literature'], agents: ['模型调用', 'Model calls'], workflow: ['详细流程图', 'Detailed flow'], memory: ['记忆', 'Memory'], events: ['日志', 'Log'] };
 const toneText = { run: 'text-accent', wait: 'text-warn', ok: 'text-ok', bad: 'text-bad', idle: 'text-ink-2' } as const;
 
 export function Research({ id, tab }: { id: string; tab: string }) {
@@ -61,6 +62,9 @@ export function Research({ id, tab }: { id: string; tab: string }) {
         {cur === 'progress' && <ProgressView id={id} r={r} p={p} events={stream.events} reload={reload} act={act} busy={busy} />}
         {cur === 'workflow' && <WorkflowView id={id} r={r} events={stream.events} />}
         {cur === 'agents' && <AgentsView id={id} r={r} agent={stream.agent} />}
+        {cur === 'hypergraph' && <HypergraphView id={id} parked={['PAUSED', 'WAITING_FOR_HUMAN', 'COMPLETED', 'PARTIAL_RESULT', 'STAGNATED', 'REFUTED', 'FAILED', 'BUDGET_EXCEEDED'].includes(r.state)} />}
+        {cur === 'evidence' && <EvidenceView id={id} />}
+        {cur === 'observatory' && <ObservatoryView id={id} agent={stream.agent} />}
         {cur === 'proof' && <ProofView id={id} selected={w.selectedCandidate} />}
         {cur === 'reviews' && <ReviewsView id={id} r={r} />}
         {cur === 'verification' && <VerificationView id={id} r={r} />}

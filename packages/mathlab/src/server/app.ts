@@ -13,6 +13,9 @@ import type { ResearchEngine } from '../engine/orchestrator.ts';
 import { WORKFLOW_NODES } from '../engine/states.ts';
 import { ProofGraph } from '../memory/proof-graph.ts';
 import { buildLedger, evidenceLabels, verifyLedger } from '../export/evidence.ts';
+import { listRuns, getRun, pairedRuns } from './arena-api.ts';
+import { RESEARCH_MODES, applyMode } from '../modes.ts';
+import { loadRegistry, saveRegistry, approve, rollback, StrategyError } from '../evolution/release.ts';
 import { KnowledgeBanks, BANK_KINDS, type BankKind } from '../memory/knowledge-banks.ts';
 import { defaultSlots, loadSettings, policyFrom, saveSettings, type MathlabSettings } from '../providers/registry.ts';
 import { writeSecret, hasSecret } from '../util/system.ts';
@@ -31,6 +34,8 @@ const CreateBody = z.object({
   runMode: z.enum(['subscription', 'hybrid', 'api']).optional(), budget: z.record(z.string(), z.unknown()).optional(),
   slots: z.array(z.record(z.string(), z.unknown())).optional(), autoStart: z.boolean().optional(),
   solverStrategy: z.enum(['parallel', 'escalate']).optional(), finalReviewers: z.array(z.string()).min(1).optional(),
+  /** Phase 6: research mode preset (see GET /modes). */
+  researchMode: z.string().optional(),
 });
 
 export function createApp(engine: ResearchEngine, opts: { staticDir?: string } = {}): Hono {
@@ -49,6 +54,7 @@ export function createApp(engine: ResearchEngine, opts: { staticDir?: string } =
   const api = new Hono();
   const err = (c: Context, e: unknown, code = 400) => c.json({ error: (e as Error).message }, code as 400);
 
+  api.get('/modes', (c) => c.json(RESEARCH_MODES));
   api.get('/health', (c) => c.json({ ok: true, service: 'mathlab-research-v1', states: RESEARCH_STATES }));
   api.get('/workflow', (c) => c.json(WORKFLOW_NODES));
   api.get('/tools', (c) => c.json(describeTools()));
@@ -136,7 +142,8 @@ export function createApp(engine: ResearchEngine, opts: { staticDir?: string } =
     if (!parsed.success) return c.json({ error: parsed.error.issues }, 400);
     const b = parsed.data; const settings = loadSettings();
     try {
-      const id = engine.create({ title: b.title, statement: b.statement, inputKind: (b.inputKind as never) ?? 'natural' }, { mode: b.mode ?? 'exploratory', runMode: b.runMode ?? settings.runMode, slots: (b.slots as never) ?? settings.defaultSlots, budget: (b.budget as never) ?? {}, ...policyFrom(b, settings) });
+      const preset = applyMode(b.researchMode, { mode: b.mode, budget: b.budget, solverStrategy: b.solverStrategy });
+      const id = engine.create({ title: b.title, statement: b.statement, inputKind: (b.inputKind as never) ?? 'natural' }, { ...policyFrom(b, settings), ...preset, mode: (preset.mode as never) ?? 'exploratory', runMode: b.runMode ?? settings.runMode, slots: (b.slots as never) ?? settings.defaultSlots, budget: (preset.budget as never) ?? {} });
       if (b.autoStart) void engine.run(id).catch(() => undefined);
       return c.json({ id }, 201);
     } catch (e) { return err(c, e); }
@@ -188,6 +195,21 @@ export function createApp(engine: ResearchEngine, opts: { staticDir?: string } =
   api.post('/research/:id/hypergraph/rollback', async (c) => {
     try { const { snapshotId } = (await c.req.json()) as { snapshotId: string }; return c.json(engine.rollbackGraph(c.req.param('id'), String(snapshotId))); } catch (e) { return err(c, e, 409); }
   });
+  // ─── Phase 6: action ledger and decisions (Agent Observatory) ─────────────────
+  api.get('/research/:id/actions', (c) => {
+    const parse = (x: unknown) => { if (x == null) return null; try { return JSON.parse(String(x)); } catch { return x; } };
+    return c.json(engine.actions.list(c.req.param('id')).map((a) => ({ ...a, executor: parse(a.executor_json), tool_versions: parse(a.tool_versions_json), resources: parse(a.resources_json), input: parse(a.input_json), output_json: undefined, executor_json: undefined, tool_versions_json: undefined, resources_json: undefined, input_json: undefined, output_preview: a.output_json ? String(a.output_json).slice(0, 1500) : null })));
+  });
+  api.get('/research/:id/decisions', (c) => c.json(engine.store.all<any>("SELECT seq, ts, type, node, payload_json FROM events WHERE research_id = ? AND (type LIKE 'scheduler.%' OR type = 'routing.decision' OR type LIKE 'firewall.%' OR type LIKE 'lemma.%' OR type = 'formal.alignment' OR type = 'context.built' OR type = 'hypergraph.rollback') ORDER BY seq", c.req.param('id')).map((e) => ({ seq: e.seq, ts: e.ts, type: e.type, node: e.node, payload: JSON.parse(e.payload_json) }))));
+
+  // ─── Phase 6: benchmark arena and strategy lab ────────────────────────────────
+  api.get('/arena/runs', (c) => c.json(listRuns()));
+  api.get('/arena/runs/:runId', (c) => { const r = getRun(c.req.param('runId')); return r ? c.json(r) : c.json({ error: 'unknown run' }, 404); });
+  api.get('/arena/paired', (c) => { const r = pairedRuns(c.req.query('a') ?? '', c.req.query('b') ?? ''); return r ? c.json(r) : c.json({ error: 'both runs must be evaluation runs' }, 400); });
+  api.get('/strategies', (c) => c.json(loadRegistry()));
+  api.post('/strategies/approve', async (c) => { try { const b = (await c.req.json()) as { id: string; by: string }; const reg = approve(loadRegistry(), String(b.id), String(b.by ?? '')); saveRegistry(reg); return c.json(reg); } catch (e) { return err(c, e, e instanceof StrategyError ? 409 : 400); } });
+  api.post('/strategies/rollback', async (c) => { try { const b = (await c.req.json()) as { by: string }; const reg = rollback(loadRegistry(), String(b.by ?? 'user')); saveRegistry(reg); return c.json(reg); } catch (e) { return err(c, e, 409); } });
+
   // ─── Knowledge banks (Phase 3b) ───────────────────────────────────────────────
   api.get('/knowledge/banks/:kind', (c) => {
     const kind = c.req.param('kind'); if (!(BANK_KINDS as readonly string[]).includes(kind)) return c.json({ error: `kind must be one of ${BANK_KINDS.join(', ')}` }, 400);
