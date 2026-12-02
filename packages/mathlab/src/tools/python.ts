@@ -12,7 +12,29 @@ import { sha256 } from '../util/core.ts';
 
 export const PY_DEPS = ['sympy==1.14.0', 'mpmath==1.3.0', 'z3-solver==5.4.1.0'];
 
-export interface PythonRun { ok: boolean; stdout: string; stderr: string; code: number | null; timedOut: boolean; isolation: Isolation; durationMs: number; codeHash: string; deps: string[] }
+/** What actually ran (SECURITY_AUDIT S-1): runner, uv version, interpreter, and installed math package versions. */
+export interface PythonVersions { runner: 'uv' | 'python3' | 'none'; uv: string | null; python: string | null; executable: string | null; packages: Record<string, string | null> }
+export interface PythonRun { ok: boolean; stdout: string; stderr: string; code: number | null; timedOut: boolean; isolation: Isolation; durationMs: number; codeHash: string; deps: string[]; versions: PythonVersions }
+
+const VERSION_PROBE = 'import sys, json\nout = {"python": sys.version.split()[0], "executable": sys.executable, "packages": {}}\nfor m in ("sympy", "mpmath", "z3"):\n    try:\n        mod = __import__(m)\n        v = getattr(mod, "__version__", None)\n        if v is None and m == "z3":\n            v = mod.get_version_string()\n        out["packages"][m] = str(v)\n    except Exception:\n        out["packages"][m] = None\nprint(json.dumps(out))\n';
+const versionCache = new Map<string, PythonVersions>();
+
+/** Probe once per (runner, binary, cache): interpreter and package versions, so every run records what it used. */
+export async function pythonVersions(runner: 'uv' | 'python3', bin: string, cache: string): Promise<PythonVersions> {
+  const key = `${runner}\0${bin}\0${cache}`;
+  const hit = versionCache.get(key); if (hit) return hit;
+  const { runProcess } = await import('../util/system.ts');
+  const env = { ...process.env, UV_CACHE_DIR: cache, PYTHONDONTWRITEBYTECODE: '1' };
+  const uvVer = runner === 'uv' ? (await runProcess(bin, ['--version'], { timeoutMs: 15_000, env }).catch(() => null))?.stdout.trim() || null : null;
+  const args = runner === 'uv' ? ['run', '--offline', '--no-project', '--python', '3.12', ...PY_DEPS.flatMap((d) => ['--with', d]), 'python', '-I', '-c', VERSION_PROBE] : ['-I', '-c', VERSION_PROBE];
+  const r = await runProcess(bin, args, { timeoutMs: 30_000, env }).catch(() => null);
+  let parsed: { python?: string; executable?: string; packages?: Record<string, string | null> } = {};
+  try { parsed = JSON.parse((r?.stdout ?? '').trim().split('\n').pop() ?? '{}'); } catch { parsed = {}; }
+  const v: PythonVersions = { runner, uv: uvVer, python: parsed.python ?? null, executable: runner === 'uv' ? null : bin, packages: parsed.packages ?? {} };
+  versionCache.set(key, v);
+  return v;
+}
+const NO_PYTHON: PythonVersions = { runner: 'none', uv: null, python: null, executable: null, packages: {} };
 
 export async function uvBinary(): Promise<string> {
   const b = await resolveBinary(['uv'], [process.env.MATHLAB_UV_BIN ?? '', join(homedir(), '.local/bin/uv'), join(homedir(), '.cargo/bin/uv'), '/opt/homebrew/bin/uv', '/usr/local/bin/uv']);
@@ -52,6 +74,7 @@ export async function provisionPython(): Promise<string> {
   const r = await runProcess(uv, ['run', '--no-project', '--python', '3.12', ...PY_DEPS.flatMap((d) => ['--with', d]), 'python', '-I', '-c', 'import sympy,mpmath,z3;print(sympy.__version__)'], { timeoutMs: 600_000 });
   if (r.code !== 0) throw new Error(`python provisioning failed: ${r.stderr.slice(-500)}`);
   uvOfflineReady.clear();
+  versionCache.clear();
   return r.stdout.trim();
 }
 
@@ -74,8 +97,10 @@ export async function runPython(code: string, opts: { timeoutMs?: number; signal
       durationMs: 0,
       codeHash,
       deps: [],
+      versions: NO_PYTHON,
     };
   }
+  const versions = await pythonVersions(useUv ? 'uv' : 'python3', useUv ? uv! : py!, cache);
   const dir = mkdtempSync(join(ensureDir(join(mathlabHome(), 'sandbox', 'py')), 'job-'));
   try {
     writeFileSync(join(dir, 'job.py'), code);
@@ -91,6 +116,6 @@ export async function runPython(code: string, opts: { timeoutMs?: number; signal
     if (!useUv && !ok && /ModuleNotFoundError/.test(stderr)) {
       stderr = `${stderr}\n(uv/SymPy offline cache is not provisioned; run provisionPython() to enable pinned sympy/mpmath/z3)`;
     }
-    return { ok, stdout: r.stdout.slice(0, 200_000), stderr, code: r.code, timedOut: r.timedOut, isolation: r.isolation, durationMs: r.durationMs, codeHash, deps: useUv ? PY_DEPS : [] };
+    return { ok, stdout: r.stdout.slice(0, 200_000), stderr, code: r.code, timedOut: r.timedOut, isolation: r.isolation, durationMs: r.durationMs, codeHash, deps: useUv ? PY_DEPS : [], versions };
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }

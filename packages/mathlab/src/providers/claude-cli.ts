@@ -9,7 +9,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
-import { discoverClaudeModels } from '../../../cezar/src/core/claude-model-catalog.ts';
+import { discoverClaudeModels } from './cli-discovery.ts';
 import { BaseProvider, ProviderError, detectUsageLimit, type ExecuteRequest, type ExecuteResult, type HealthReport, type ModelInfo, type ProviderCapabilities } from './types.ts';
 import { commonBinDirs, ensureDir, mathlabHome, resolveBinary, runProcess } from '../util/system.ts';
 
@@ -40,11 +40,7 @@ export class ClaudeCliProvider extends BaseProvider {
   async discover_models(): Promise<ModelInfo[]> {
     if (this.modelCache) return this.modelCache;
     const cwd = ensureDir(join(mathlabHome(), 'sandbox', 'claude-probe'));
-    const list = await discoverClaudeModels({ cwd } as never).catch(() => []);
-    const models: ModelInfo[] = (list as Array<{ id?: string; value?: string; label?: string; reasoningEfforts?: Array<{ id?: string } | string> }>).map((m) => ({
-      id: String(m.id ?? m.value), displayName: m.label, source: 'live-discovery',
-      efforts: (m.reasoningEfforts ?? []).map((e) => (typeof e === 'string' ? e : String(e.id))),
-    }));
+    const models: ModelInfo[] = await discoverClaudeModels(await this.binary(), { cwd }).catch(() => []);
     // Explicit target ids are not always in the alias list; keep them selectable and let the CLI validate.
     for (const id of ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5']) if (!models.some((m) => m.id === id)) models.push({ id, efforts: ['low', 'medium', 'high', 'xhigh', 'max'], source: 'configured' });
     this.modelCache = models;

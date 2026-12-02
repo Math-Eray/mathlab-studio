@@ -64,9 +64,14 @@ External packages pulled in by that closure: `@open-mercato/cezar-contract` (MIT
 ## 4. Replacement log (filled in Phase 1a)
 | Capability | Replaced by | Written from | Date |
 |---|---|---|---|
-| Claude model discovery | — | — | TODO |
-| Codex model discovery | — | — | TODO |
-| Restricted CODEX_HOME | — | — | TODO |
+| Claude model discovery | `packages/mathlab/src/providers/cli-discovery.ts` (`discoverClaudeModels`, `parseClaudeListModels`) | the `list_models` control request answered by Claude Code 2.1.334 (`claude -p --input-format stream-json`), recorded in `test/fixtures/claude-list-models.jsonl` | 2026-12-01 |
+| Codex model discovery | same file (`discoverCodexModels`, `parseCodexModelList`) | `codex app-server` JSON-RPC (`initialize` → `initialized` → `model/list`, `nextCursor` paging) of codex-cli 0.172.0, recorded in `test/fixtures/codex-model-list.json` | 2026-12-01 |
+| Restricted CODEX_HOME | `packages/mathlab/src/providers/codex-home.ts` | MathLab's isolation requirement (no user AGENTS.md/skills/plugins/MCP/tools) and `codex features list` output under the generated config | 2026-12-01 |
+| cezar runner smoke script | removed; `scripts/smoke-discovery.ts` | — | 2026-12-01 |
+
+Result: the import closure of `src/cli.ts`, `src/server/app.ts` and `eval/run.ts` contains no file under
+`packages/cezar` or `packages/contract` (test `independence.test.ts`; CI job `mathlab-independence.yml` deletes both
+packages and runs the type-check and the full MathLab suite).
 
 Rule: replacements are written from the CLIs' public behaviour and MathLab's own requirements, not by copying or
 renaming cezar source (Directive §1).

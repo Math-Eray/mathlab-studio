@@ -12,10 +12,10 @@ module takes over.
 | v1 capability (module) | v1 status | v2 owner module | Change | Phase |
 |---|---|---|---|---|
 | Linear state machine (`engine/states.ts`, `orchestrator.ts`) | DONE, live run | Research Kernel: Action Runtime + Policy Engine | states become action preconditions; linear flow becomes the default *policy* so v1 behaviour is reproducible as a baseline | 1–2 |
-| Idempotency cache, `node_runs`, `leases`, `checkpoints` (`memory/db.ts`) | DONE, crash recovery verified live | Event Store + Action leases | add ActionRecord table and append-only event hash chain; keep node_runs as the cache | 1 |
+| Idempotency cache, `node_runs`, `leases`, `checkpoints` (`memory/db.ts`) | DONE, crash recovery verified live | Event Store + Action leases | add ActionRecord table and append-only event hash chain; keep node_runs as the cache | 1 — DONE (`engine/actions.ts`) |
 | `branches`, `candidates` tables | DONE | Branch Manager | branches become hypergraph `ResearchBranch` nodes | 2 |
 | Proof graph (`memory/proof-graph.ts`, `proof_nodes/edges`) | DONE (display + invalidation) | Hypergraph Manager | migrate to AND/OR hypergraph with versions; data migration + tests | 2 |
-| Budgets, stagnation (`orchestrator`), eval `BudgetGuard` | DONE | Budget Allocator | one kernel-level budget service for all resources | 1 |
+| Budgets, stagnation (`orchestrator`), eval `BudgetGuard` | DONE | Budget Allocator | one kernel-level budget service for all resources | 1 → 2 (limits already enforced in the kernel; allocation per branch needs the Phase 2 scheduler) |
 | Provider interface (`providers/types.ts`, registry) | DONE | Model Gateway | keep interface; add capability registry/health/usage APIs | 1 |
 | Claude CLI provider | DONE, live | Model Gateway | replace `cezar/claude-model-catalog` import with own discovery | **1** |
 | Codex CLI provider | DONE (restricted home not live-tested) | Model Gateway | replace `cezar/codex-restricted-home` + `codex-model-catalog` with own implementations from the public CLI behaviour | **1** |
@@ -23,7 +23,7 @@ module takes over.
 | Solver strategy escalate / final-review policy | DONE (tests) | Policy Engine (routing) | becomes a routing policy among others | 3 |
 | Context manager (`context/manager.ts`) | DONE | Context Engine | dependency-aware retrieval, symbol tracking, compaction integrity check | 3 |
 | Memory / retrieval (`memory/retrieval.ts`, knowledge, failures) | DONE (lexical vectors) | Knowledge System | theorem/lemma banks with signatures, failure memory typed, promotion gates kept | 3 |
-| Sandbox (`tools/sandbox.ts`), SymPy/Z3 (`tools/python.ts`) | DONE (macOS Seatbelt); python3 fallback added by ef0a4bd | Tool Runtime | record interpreter + package versions in every result (audit finding S-1) | 1 |
+| Sandbox (`tools/sandbox.ts`), SymPy/Z3 (`tools/python.ts`) | DONE (macOS Seatbelt); python3 fallback added by ef0a4bd | Tool Runtime | record interpreter + package versions in every result (audit finding S-1) | 1 — DONE |
 | Lean verifier, guard, Mathlib, diagnostics, automation | DONE (core live; Mathlib/automation tests only) | Tool Runtime + Verification layer 5 | add proof-state extraction / LSP; certificates | 4 |
 | Mechanical manuscript checks, review rules | DONE (tests) | Verification Coordinator + Evidence Ledger | box/appendix become ledger views | 4 |
 | Statement lock + alignment review | DONE (hash lock, AI alignment review) | Semantic Firewall | add assumption ledger, double formalisation, reverse translation | 4 |

@@ -22,3 +22,29 @@
 ## Phase 0 changes
 - `eval/run.ts`: relative `--out` now resolves against the directory where `npm run` was invoked (`INIT_CWD`), not the
   package directory (bug found while saving the baseline). Covered by the existing eval tests + manual check.
+
+## Phase 1 — 2026-12-01 (branch `mathlab-2.0/phase-1`)
+
+| Check | Environment | Result |
+|---|---|---|
+| `npm run test:mathlab` | Linux container, Node 22, uv + SymPy, codex-cli 0.172.0 and Claude Code 2.1.334 installed (not signed in), no Lean | 111 passed, 1 skipped (real-Mathlib) |
+| same with `MATHLAB_UV_BIN=` (no uv) | | 111 passed, 1 skipped |
+| `vitest --root packages/mathlab` + `tsc` with `packages/cezar` and `packages/contract` **deleted** | | 111 passed, 1 skipped; tsc pass |
+| `npx tsc -p packages/mathlab/tsconfig.json`, `npx tsc --noEmit -p packages/mathlab-web/tsconfig.json`, `npm run build:mathlab-web` | | pass |
+| Live discovery (`npm run smoke -w packages/mathlab`) | no model call | claude: 5 models (default, opus, fable, sonnet, haiku); codex: 11 models |
+| Mock eval, suite `full`, the four Phase 0 configs | same flags as `eval/baselines/v1.0-mock` | identical: A 8/12 · 15 calls; B 8/10 · 17 calls; C escalate+final:claude 8/10 · 80 calls; C parallel+triple 8/10 · 115 calls |
+
+New tests:
+- `independence.test.ts`: Claude/Codex discovery parsers against recorded CLI output; hidden-model skipping and
+  paging de-dup; restricted home (config, auth symlink only to a regular file, env keeps PATH/HOME/CODEX_HOME/LANG
+  only); live: `codex features list` shows the required features off; live discovery for both CLIs; import closure
+  has no cezar path.
+- `actions.test.ts`: one ActionRecord per model call attempt (incl. a schema failure) and per tool call; closed
+  actions immutable/undeletable; forged row detected by `verify`; usage limit recorded as BLOCKED; **replay**: a fresh
+  engine fed only the recorded outputs reaches the same state with the same action sequence and output hashes.
+- `engine.test.ts` D-011: a reworded objection in the second adversarial review stays REVISE (fails on the old code,
+  where it became PASS).
+- `eval.test.ts`: `--final-reviewers` with an unknown slot is refused (S-7).
+
+Not verified here: the restricted home with a signed-in Codex account and a real `codex exec` call (needs the user's
+Mac); real-model baselines (D-002).

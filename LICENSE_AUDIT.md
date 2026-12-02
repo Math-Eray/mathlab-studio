@@ -6,7 +6,7 @@ Builds on `LICENSE_REVIEW.md` (v1). Date 2026-12-01.
 |---|---|---|---|---|
 | Repository base (cezar fork) | MIT © 2026 Patryk Lewczuk | `LICENSE` | keep notice in copies | OK — kept; `NOTICE` attributes |
 | cezar code bundled in the engine (33 files) | MIT | `PROVENANCE.md` §3 | keep notice in the app bundle | OK — `package-macos.sh` copies `LICENSE` and `NOTICE` into `Contents/Resources`; moot after Phase 1a |
-| MathLab code | MIT | `packages/mathlab/LICENSE` | — | **L-1:** that file names *Patryk Lewczuk* (cezar's author) as copyright holder of MathLab's own code, while `NOTICE` names Jelly-RayTian. Copyright holder to be confirmed by the owner (DECISION_LOG Q6); not changed unilaterally |
+| MathLab code | MIT | `packages/mathlab/LICENSE` | — | L-1 resolved 2026-12-01: holder is Ray Tian and Eric Zuo (D-012) in `packages/mathlab/LICENSE` and `NOTICE`; cezar's MIT notice for the base stays in the root `LICENSE` |
 | npm dependencies (direct) | MIT, MIT-0, ISC, Apache-2.0 | `THIRD_PARTY_NOTICES.md` | notices | OK; transitive report TODO (Phase 7) |
 | Lean 4, Mathlib | Apache-2.0 | upstream repos | none for invocation; notice if vendored (not vendored) | OK |
 | SymPy, mpmath / z3-solver | BSD-3-Clause / MIT | PyPI metadata | none for invocation | OK |

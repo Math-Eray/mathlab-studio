@@ -19,8 +19,13 @@ What can be read from this (and nothing more): with the same mock answers, the e
 80 model calls versus 115 for parallel + triple (−30%) on this suite; the "human stops" are the strict-mode pauses for
 the missing Lean toolchain.
 
+Phase 1 re-run (2026-12-01, branch `mathlab-2.0/phase-1`, same flags): all four rows identical — the Phase 1
+changes (own provider runtime, ActionRecord ledger, D-011) do not change the mock call counts or outcomes.
+
 ## Real-model baseline
-**BLOCKED** (DECISION_LOG D-002): requires the user's consent and a hard call limit.
+Approved by the user (D-002). Has to run on the user's Mac, where the CLIs are signed in; always with a hard limit, e.g.
+`npm run mathlab:eval -- --real --config A --suite smoke --max-calls 3 --yes`, then config C on `smoke` with
+`--max-calls 40`. Not run yet.
 
 ## Public benchmarks
 Not run yet. Licence status (COMPETITIVE_RESEARCH.md): miniF2F Lean 4 port and ProofNet are MIT, formal-conjectures is

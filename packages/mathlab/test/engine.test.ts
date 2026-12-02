@@ -61,6 +61,25 @@ describe('research workflow (mock providers, real tools)', () => {
     expect(store.all('SELECT * FROM failures WHERE research_id = ? AND kind = ?', id, 'step').length).toBeGreaterThan(0);
   });
 
+  it('D-011: a re-raised objection in adversarial review keeps blocking (no resolved-issue dedup there)', async () => {
+    let reviews = 0; const prompts: string[] = [];
+    const reworded = { ...revise, issues: [{ ...revise.issues[0]!, description: 'Lemma L1 is still not justified', evidence: 'no argument given for L1' }] };
+    const router: Router = (node, slot, call, prompt) => {
+      if (node === 'ADVERSARIAL_REVIEW') { prompts.push(prompt); return ++reviews === 1 ? revise : reviews === 2 ? reworded : pass; }
+      if (node === 'PROOF_REPAIR') return proof({ proofLatex: `Repair ${reviews}.` });
+      return defaultRouter(node, slot, call, prompt);
+    };
+    const { engine, slots, store } = setup(router);
+    const id = engine.create(problem, { slots });
+    await engine.run(id);
+    const rv = store.all<any>("SELECT id, verdict FROM reviews WHERE research_id = ? AND kind = 'adversarial' ORDER BY created_at", id);
+    expect(rv.slice(0, 2).map((r) => r.verdict)).toEqual(['REVISE', 'REVISE']);
+    const second = store.all<any>('SELECT status FROM issues WHERE review_id = ?', rv[1].id);
+    expect(second).toHaveLength(1);
+    expect(second[0].status).not.toBe('DUPLICATE');
+    expect(prompts.some((p) => /RESOLVED ISSUES/.test(p))).toBe(false);
+  });
+
   it('one final REJECT blocks the strict pass (no majority vote)', async () => {
     let finalCalls = 0;
     const router: Router = (node, slot, call, prompt) => {

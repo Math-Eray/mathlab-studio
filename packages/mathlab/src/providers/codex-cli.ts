@@ -2,15 +2,15 @@
  * OpenAI provider over the official Codex CLI signed in with the user's ChatGPT account.
  *
  * Isolation: verified 2026-11-30 that plain `codex exec` (even with --ignore-user-config) loads the
- * user's global ~/.codex/AGENTS.md and skills. We therefore run every call inside cezar's
- * `prepareRestrictedCodexHome` — a separate CODEX_HOME + sealed HOME, scrubbed env, shell/plugins/
+ * user's global ~/.codex/AGENTS.md and skills. We therefore run every call inside MathLab's own
+ * `prepareRestrictedCodexHome` (codex-home.ts) — a separate CODEX_HOME + sealed HOME, scrubbed env, shell/plugins/
  * multi-agent features disabled, read-only sandbox — whose only link to the user's account is a
  * verified symlink to the official `auth.json`, read by the official binary alone.
  */
 import { writeFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { prepareRestrictedCodexHome } from '../../../cezar/src/core/codex-restricted-home.ts';
-import { discoverCodexModels } from '../../../cezar/src/core/codex-model-catalog.ts';
+import { prepareRestrictedCodexHome } from './codex-home.ts';
+import { discoverCodexModels } from './cli-discovery.ts';
 import { BaseProvider, ProviderError, detectUsageLimit, type ExecuteRequest, type ExecuteResult, type HealthReport, type ModelInfo, type ProviderCapabilities } from './types.ts';
 import { ensureDir, mathlabHome, resolveBinary, runProcess } from '../util/system.ts';
 
@@ -35,7 +35,6 @@ export class CodexCliProvider extends BaseProvider {
     if (!this.bin) throw new ProviderError('NOT_INSTALLED', 'Codex CLI not found', { remedy: 'Install the ChatGPT desktop app or `npm i -g @openai/codex`, then run `codex login`.' });
     return this.bin;
   }
-  private cezarEnv(): NodeJS.ProcessEnv { return { ...process.env, CEZ_HOME: process.env.CEZ_HOME || join(mathlabHome(), 'cezar') }; }
 
   async authenticate() { return { instructions: 'Sign in with your ChatGPT account through the official CLI in your own terminal.', command: `"${await this.binary().catch(() => 'codex')}" login` }; }
   async check_authentication() {
@@ -46,13 +45,8 @@ export class CodexCliProvider extends BaseProvider {
   async discover_models(): Promise<ModelInfo[]> {
     if (this.modelCache) return this.modelCache;
     const bin = await this.binary();
-    process.env.CEZ_CODEX_BIN ??= bin;
     const cwd = ensureDir(join(mathlabHome(), 'sandbox', 'codex-probe'));
-    const list = await discoverCodexModels({ cwd } as never);
-    this.modelCache = (list as Array<{ id?: string; value?: string; label?: string; reasoningEfforts?: Array<{ id?: string } | string> }>).map((m) => ({
-      id: String(m.id ?? m.value), displayName: m.label, source: 'live-discovery' as const,
-      efforts: (m.reasoningEfforts ?? []).map((e) => (typeof e === 'string' ? e : String(e.id))),
-    }));
+    this.modelCache = await discoverCodexModels(bin, { cwd, env: prepareRestrictedCodexHome().env });
     return this.modelCache;
   }
   async discover_capabilities(): Promise<ProviderCapabilities> {
@@ -77,7 +71,7 @@ export class CodexCliProvider extends BaseProvider {
   protected async executeOnce(req: ExecuteRequest, signal: AbortSignal): Promise<ExecuteResult> {
     const bin = await this.binary();
     const cwd = ensureDir(join(mathlabHome(), 'sandbox', 'codex', req.researchId ?? 'adhoc'));
-    const home = prepareRestrictedCodexHome({ cwd, env: {} }, this.cezarEnv());
+    const home = prepareRestrictedCodexHome();
     const tmp = mkdtempSync(join(mathlabHome(), 'sandbox', 'codex-schema-'));
     try {
       const common = ['--json', '--skip-git-repo-check', '-C', cwd];
