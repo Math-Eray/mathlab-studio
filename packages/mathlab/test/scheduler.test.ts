@@ -9,6 +9,9 @@ import { BranchManager, BranchBudgetExceeded } from '../src/engine/branches.ts';
 import { createApp } from '../src/server/app.ts';
 import { setup, defaultRouter, proof, pass, revise, tempHome, type Router } from './testkit.ts';
 
+// An objection outside the lemmas (a proof step): not a local repair, so these tests exercise repair vs alternatives.
+const reviseStep = { ...revise, issues: [{ ...revise.issues[0]!, location: 'P2', description: 'P2 does not follow' }] };
+
 const problem = { title: 'Sum of the first n odd numbers', statement: 'Prove that for every integer $n \\ge 1$, $\\sum_{k=1}^{n} (2k-1) = n^2$.' };
 
 function graphWithAlternatives() {
@@ -71,7 +74,7 @@ describe('engine: best-first vs v1 on the same run', () => {
       if (node === 'ADVERSARIAL_REVIEW') {
         const mark = /MARK-solver:\w+|REPAIRED/.exec(prompt)?.[0] ?? '?';
         firstReviewed ??= mark;
-        return mark === firstReviewed ? revise : pass;
+        return mark === firstReviewed ? reviseStep : pass;
       }
       if (node === 'PROOF_REPAIR') return proof({ proofLatex: 'REPAIRED proof.' });
       return defaultRouter(node, slot, call, prompt);
@@ -115,7 +118,7 @@ describe('engine: best-first vs v1 on the same run', () => {
   it('best-first with no alternative behaves like v1 (repairs)', async () => {
     let reviews = 0;
     const r: Router = (node, slot, call, prompt) => {
-      if (node === 'ADVERSARIAL_REVIEW') return ++reviews === 1 ? revise : pass;
+      if (node === 'ADVERSARIAL_REVIEW') return ++reviews === 1 ? reviseStep : pass;
       if (node === 'PROOF_REPAIR') return proof({ proofLatex: 'Repaired.' });
       return defaultRouter(node, slot, call, prompt);
     };
@@ -126,7 +129,7 @@ describe('engine: best-first vs v1 on the same run', () => {
   });
 
   it('the kernel enforces the branch budget: with 1 action per branch the second repair stops the research', async () => {
-    const r: Router = (node, slot, call, prompt) => (node === 'ADVERSARIAL_REVIEW' ? revise : node === 'PROOF_REPAIR' ? proof({ proofLatex: `Repair ${call}.` }) : defaultRouter(node, slot, call, prompt));
+    const r: Router = (node, slot, call, prompt) => (node === 'ADVERSARIAL_REVIEW' ? reviseStep : node === 'PROOF_REPAIR' ? proof({ proofLatex: `Repair ${call}.` }) : defaultRouter(node, slot, call, prompt));
     const { engine, slots, mocks, store } = setup(r);
     const id = engine.create(problem, { slots, solverStrategy: 'escalate', searchPolicy: 'best-first', budget: { maxActionsPerBranch: 1 } } as never);
     expect(await engine.run(id)).toBe('PARTIAL_RESULT');

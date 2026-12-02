@@ -52,12 +52,13 @@ export class ResearchGraphRecorder {
   }
 
   /** A proof candidate: its lemmas (shared with other candidates when identical) form one route to the main statement. */
-  candidate(cid: string, c: CandidateOutput, slot: string, parent?: string, branchId?: string): void {
+  candidate(cid: string, c: CandidateOutput, slot: string, parent?: string, branchId?: string, existingRoute?: string): void {
     const refs = this.refs(); if (!refs) return; // runs created before Phase 2a have no graph
     const node = this.g.addNode({ kind: 'ProofCandidate', label: `Candidate ${cid}`, statement: c.verdictOnStatement, branchId, payload: { candidate: cid, slot, verdict: c.verdictOnStatement } }).id;
     refs.candidates[cid] = { node }; this.save(refs);
     if (parent && refs.candidates[parent]) this.g.addEdge(node, refs.candidates[parent]!.node, 'repairs');
     if (c.verdictOnStatement !== 'PROVED') { this.g.addEdge(node, refs.main, c.verdictOnStatement === 'DISPROVED' ? 'refutes' : 'supports'); return; }
+    if (existingRoute) { this.g.addEdge(node, refs.main, 'proves'); refs.candidates[cid] = { node, route: existingRoute }; this.save(refs); return; } // merged candidate: carried by its local-repair route
     const premises = c.lemmas.map((l) => this.g.addNode({ kind: 'Lemma', label: l.id, statement: l.statement, signature: refs.signature, branchId, payload: { candidate: cid, localId: l.id, claimedStatus: l.status } }).id);
     this.g.addEdge(node, refs.main, 'proves');
     const route = this.tryRoute({ target: refs.main, premises, label: `Candidate ${cid} (${slot})`, strategy: slot, step: { level: 'MODEL_CLAIM', ref: cid }, branchId, payload: { candidate: cid, parent: parent ?? null } });

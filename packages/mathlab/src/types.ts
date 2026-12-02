@@ -7,7 +7,7 @@ import { z } from 'zod';
 export const RESEARCH_STATES = [
   'CREATED', 'PLANNING', 'LITERATURE_RESEARCH', 'WAITING_FOR_LITERATURE', 'FORMALIZING_PROBLEM',
   'PARALLEL_PROVING', 'CANDIDATE_SELECTION', 'COUNTEREXAMPLE_SEARCH', 'ADVERSARIAL_REVIEW',
-  'PROOF_REPAIR', 'FORMAL_VERIFICATION', 'MANUSCRIPT_GENERATION', 'FINAL_REVIEW', 'NOVELTY_AUDIT',
+  'PROOF_REPAIR', 'LEMMA_PROVING', 'LEMMA_REVIEW', 'FORMAL_VERIFICATION', 'MANUSCRIPT_GENERATION', 'FINAL_REVIEW', 'NOVELTY_AUDIT',
   'WAITING_FOR_HUMAN', 'READY_FOR_EXPORT', 'COMPLETED', 'PARTIAL_RESULT', 'STAGNATED', 'REFUTED',
   'PAUSED', 'FAILED', 'BUDGET_EXCEEDED',
 ] as const;
@@ -52,6 +52,8 @@ export const Budget = z.object({
   maxBranches: z.number().int().positive().default(4),
   /** Repairs/reviews charged to one branch before it is exhausted (kernel-enforced, Phase 2b). */
   maxActionsPerBranch: z.number().int().positive().default(12),
+  /** Lemma-level local repair (Phase 3a): attempts (strategies) per flagged lemma before falling back to a full repair. */
+  maxLemmaAttempts: z.number().int().positive().default(3),
   paidApiFallback: z.literal(false).default(false), // fallback to paid API is never automatic
 });
 export type Budget = z.infer<typeof Budget>;
@@ -83,6 +85,14 @@ export const ResearchConfig = z.object({
    * review an unreviewed alternative route) and takes the best; every decision and its score terms are logged.
    */
   searchPolicy: z.enum(['v1-linear', 'best-first']).default('v1-linear'),
+  /**
+   * Model routing (Phase 3b): which of the configured solver slots does a task. `static` = roster order (v1). The other
+   * policies use verification outcomes recorded across studies (never model confidence). Routing never moves work onto
+   * a paid API slot and never routes around a usage limit (the research blocks as before).
+   */
+  routingPolicy: z.enum(['static', 'rule-based', 'calibrated', 'thompson']).default('static'),
+  /** For `rule-based`: domain (as named by the planner) → preferred solver slots, in order. */
+  routingRules: z.record(z.string(), z.array(z.string())).default({}),
   /**
    * Evaluation-only ablation switches. Honoured ONLY when the process runs the evaluation harness
    * (MATHLAB_EVAL=1); a normal research ignores them, so they cannot be used to skip a gate.
@@ -164,6 +174,18 @@ export const ReviewOutput = z.object({
   summary: z.string(),
 });
 export type ReviewOutput = z.infer<typeof ReviewOutput>;
+
+/** One lemma-level attempt (Phase 3a): a proof with a named strategy, or a counterexample search. */
+export const LemmaAttemptOutput = z.object({
+  strategy: z.string(),
+  status: z.enum(['proved', 'disproved', 'stuck', 'no-counterexample']),
+  proof: z.string(),
+  usesAssumptions: z.array(z.string()),
+  counterexample: z.string().nullable(),
+  computations: z.array(z.object({ purpose: z.string(), sympy: z.string() })),
+  notes: z.string(),
+});
+export type LemmaAttemptOutput = z.infer<typeof LemmaAttemptOutput>;
 
 export const FormalizationOutput = z.object({
   leanStatement: z.string(), // `theorem main ... : <prop>` header without proof

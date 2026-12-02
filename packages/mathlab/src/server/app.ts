@@ -12,6 +12,7 @@ import { z } from 'zod';
 import type { ResearchEngine } from '../engine/orchestrator.ts';
 import { WORKFLOW_NODES } from '../engine/states.ts';
 import { ProofGraph } from '../memory/proof-graph.ts';
+import { KnowledgeBanks, BANK_KINDS, type BankKind } from '../memory/knowledge-banks.ts';
 import { defaultSlots, loadSettings, policyFrom, saveSettings, type MathlabSettings } from '../providers/registry.ts';
 import { writeSecret, hasSecret } from '../util/system.ts';
 import { describeTools } from '../tools/registry.ts';
@@ -186,6 +187,17 @@ export function createApp(engine: ResearchEngine, opts: { staticDir?: string } =
   api.post('/research/:id/hypergraph/rollback', async (c) => {
     try { const { snapshotId } = (await c.req.json()) as { snapshotId: string }; return c.json(engine.rollbackGraph(c.req.param('id'), String(snapshotId))); } catch (e) { return err(c, e, 409); }
   });
+  // ─── Knowledge banks (Phase 3b) ───────────────────────────────────────────────
+  api.get('/knowledge/banks/:kind', (c) => {
+    const kind = c.req.param('kind'); if (!(BANK_KINDS as readonly string[]).includes(kind)) return c.json({ error: `kind must be one of ${BANK_KINDS.join(', ')}` }, 400);
+    return c.json(new KnowledgeBanks(engine.store).list(kind as BankKind));
+  });
+  api.get('/knowledge/search', (c) => c.json(new KnowledgeBanks(engine.store).search(c.req.query('q') ?? '', { signatureHash: c.req.query('signature') ?? undefined, includeRevoked: c.req.query('revoked') === '1' })));
+  api.get('/knowledge/export', (c) => c.json(new KnowledgeBanks(engine.store).export()));
+  api.post('/knowledge/revoke', async (c) => { try { const b = (await c.req.json()) as { nodeId: string; reason: string }; new KnowledgeBanks(engine.store).revoke(String(b.nodeId), String(b.reason ?? '')); return c.json({ ok: true }); } catch (e) { return err(c, e); } });
+  api.post('/knowledge/unrevoke', async (c) => { const b = (await c.req.json()) as { nodeId: string }; new KnowledgeBanks(engine.store).unrevoke(String(b.nodeId)); return c.json({ ok: true }); });
+  api.delete('/knowledge/strategy/:id', (c) => c.json({ deleted: new KnowledgeBanks(engine.store).deleteStrategyOutcome(c.req.param('id')) }));
+  api.delete('/knowledge/entries/:id', (c) => c.json({ deleted: new KnowledgeBanks(engine.store).deleteKnowledge(c.req.param('id')) }));
   api.get('/research/:id/candidates', (c) => c.json(engine.store.all<any>('SELECT * FROM candidates WHERE research_id = ? ORDER BY created_at', c.req.param('id')).map((r) => ({ ...r, json: JSON.parse(r.json) }))));
   api.get('/research/:id/reviews', (c) => c.json(engine.store.all<any>('SELECT * FROM reviews WHERE research_id = ? ORDER BY created_at', c.req.param('id')).map((r) => ({ ...r, json: JSON.parse(r.json) }))));
   api.get('/research/:id/issues', (c) => c.json(engine.store.all('SELECT * FROM issues WHERE research_id = ? ORDER BY created_at DESC', c.req.param('id'))));

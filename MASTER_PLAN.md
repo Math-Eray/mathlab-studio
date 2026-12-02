@@ -10,7 +10,7 @@ This file tracks phases and acceptance criteria; details live in `ARCHITECTURE_V
 | 1 Independent core | own provider discovery/Codex home (no cezar import), ActionRecord + event store, kernel budget service, tool version capture | `packages/mathlab` tests pass with `packages/cezar` absent; ActionRecord written for every model/tool call (test); replay of a recorded run reproduces the state (test); v1 behaviour unchanged (all v1 tests) | DONE 2026-12-01 (see TEST_REPORT "Phase 1") |
 | 1c Standalone repository | remove cezar packages, tooling, workflows and docs; own root package.json, lockfile, CI | `npm ci`, typecheck, tests, web build and engine bundle pass in the standalone tree; licence + attribution kept | DONE 2026-12-01 |
 | 2 Research hypergraph | AND/OR hypergraph, versions, branch manager, invalidation, migration of v1 proof graph | semantics tests of §4 in ARCHITECTURE_V2 (failed route ≠ refuted; version invalidation; cycle detection; dedup); v1 runs migrate losslessly | **2a DONE** 2026-12-01 (hypergraph core, engine records into it, migration, API); **2b DONE** 2026-12-01 (branch manager, scheduler + `best-first` policy behind `searchPolicy`, kernel-enforced branch budgets, snapshot rollback, incremental re-verification); benefit **not yet measured** on a benchmark (see BENCHMARK_REPORT) |
-| 3 Research intelligence | search policies, counterexample search, routing baselines, knowledge banks, context engine | each policy evaluated against the v1 linear policy on the same suite & budget; integrity check of compacted context (test) | TODO |
+| 3 Research intelligence | search policies, counterexample search, routing baselines, knowledge banks, context engine | each policy evaluated against the v1 linear policy on the same suite & budget; integrity check of compacted context (test) | **3a DONE** 2026-12-01 (context engine, lemma-level local repair with multi-strategy proof search and counterexample hunting, strategy memory); **3b DONE** 2026-12-01 (routing: static / rule-based / calibrated / Thompson from verification outcomes; knowledge banks with tiers, search, export, revoke, delete) |
 | 4 Mathematical trust | Lean proof state/LSP, semantic firewall, verification layers, evidence ledger, packages | injected-assumption / weakened-statement suites detected (tests + benchmark); ledger traceability claim → certificate (test) | TODO |
 | 5 Benchmark & evolution | Arena with public sets, statistics, v1 vs v2, ablations, strategy release process | reports with repeated trials and intervals; held-out test set never used for tuning | TODO |
 | 6 Product | workspace UI on real data, packaging, docs, demo | UI shows only backend data (tests); real user flow run on macOS | TODO |
@@ -62,7 +62,43 @@ Evidence so far: on a scripted two-solver run where the first candidate fails re
 result with one model call fewer than `v1-linear` (test). On the mock benchmark suite the policies are identical
 because no adversarial review fails there (0 of 15) — the suite cannot measure this; a real-model comparison is needed.
 
-## Next (Phase 3 — Research Intelligence)
+## Phase 3a result (2026-12-01)
+- `context/math-context.ts`: context for one hypergraph node — protected statement/target/definitions/hypotheses/issues
+  (never truncated; `ContextOverflow` asks the caller to split), established premises with evidence level, failed
+  attempts and refuted premises as negative knowledge, undefined-symbol tracking, integrity check after packing.
+- `engine/strategies.ts`: strategy memory (outcomes from review verdicts / confirmed computations only); exclude what
+  failed here, only deprioritise what failed elsewhere (no wrong pruning), Beta(1+s,1+f) ranking per domain;
+  counterexample search first when the referee suggests the statement is false.
+- Engine (`best-first` only): when every substantive objection points at lemmas of the candidate, the scheduler offers
+  `PROVE_PREMISE` (local repair): new states `LEMMA_PROVING` → `LEMMA_REVIEW`, one strategy per attempt, counterexample
+  hunts confirmed in the sandbox refute the *lemma* (never the theorem), "no counterexample" is an Experiment node
+  without evidence; after `maxLemmaAttempts` it falls back to the full repair and is not offered again; on success the
+  lemma proofs are merged into a new candidate (no model call) carried by the local-repair route.
+- Measured on one scripted scenario (same objection, same 2 calls): repair-phase context 477 tokens (local) vs 1,760
+  (full repair + full re-review), −73 %. Toy-sized candidate; the ratio depends on candidate size. Not yet measured
+  on a benchmark (no failing reviews on the mock suite; real models needed, D-002).
+- Found: S-8 — the v1 review path can accept a candidate that uses a refuted lemma; the graph does not establish it.
+
+## Phase 3b result (2026-12-01)
+- `engine/routing.ts`: outcomes per (provider, model, task, domain) from verification only — review verdicts of
+  candidates and lemma proofs, Lean results that are the model's fault, schema-invalid answers. Policies `static`
+  (v1, default), `rule-based` (domain → slots), `calibrated` (Beta posterior mean, domain then task scope), `thompson`
+  (seeded, reproducible). Candidates are the user's configured slots; paid API slots are never routed to in
+  subscription or hybrid mode; usage limits still block (routing is not a fallback). Used for the escalate solver
+  choice and the lemma prover; every decision logged.
+- `memory/knowledge-banks.ts` + `/api/v1/knowledge/*`: theorem and lemma banks (tier `verified` = FORMAL/SOURCE only,
+  `reviewed` otherwise), strategy, failure and frontier memory; hybrid search (exact canonical match, then lexical);
+  export; revoke/unrevoke (revoked statements are never reused); delete strategy outcomes and v1 knowledge rows.
+- Measured, SYNTHETIC two-arm problem (p = 0.3 for the first slot, 0.6 for the second; 200 rounds; same coin
+  sequence): verified outcomes static 70, calibrated 113, Thompson 107. This shows the routing mechanics work; it says
+  nothing about real models. On the mock suite all outcomes are verified, so routing cannot differ there.
+
+## Next (Phase 4 — Mathematical Trust)
+Semantic verification firewall (closes S-8: gate PASS on graph establishment), Lean/Mathlib pipeline on lemma level,
+adversarial verification improvements, evidence ledger export, reproducible research packages from the graph.
+Real-model comparison of `searchPolicy`/`routingPolicy` on the user's Mac (D-002).
+
+## Later (Phase 3 — Research Intelligence, remaining)
 Lemma-level actions on the graph (prove / review / formalize one open premise), multi-strategy proof search and
 counterexample search as scheduler actions, adaptive model routing from recorded outcomes, knowledge base and context
 engine over the graph. Benchmark: a mock suite with failing reviews (built from recorded real failures, not tuned to

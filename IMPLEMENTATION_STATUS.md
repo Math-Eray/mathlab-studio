@@ -1,6 +1,6 @@
 # Implementation Status
 
-> **MathLab 2.0 (Master Directive):** Phases 0, 1, 1c (standalone repository) and 2 (research hypergraph, scheduler, branches) done 2026-12-01 — see `MASTER_PLAN.md`. The tables below describe v1 as of
+> **MathLab 2.0 (Master Directive):** Phases 0, 1, 1c (standalone repository) 2 (research hypergraph, scheduler, branches) and 3 (context engine, lemma-level local repair, routing, knowledge banks) done 2026-12-01 — see `MASTER_PLAN.md`. The tables below describe v1 as of
 > baseline `ef0a4bd` (branch `baseline/mathlab-v1.0`); v2 progress is tracked in `MASTER_PLAN.md` / `MIGRATION_PLAN.md`.
 
 Persistent progress record (spec §27). Read this first after any interruption.

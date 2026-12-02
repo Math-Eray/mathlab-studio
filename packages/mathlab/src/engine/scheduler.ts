@@ -14,8 +14,8 @@
  */
 import type { ResearchHypergraph, HgRoute } from '../memory/hypergraph.ts';
 
-export type ActionKind = 'REPAIR_ROUTE' | 'REVIEW_ALTERNATIVE';
-export interface CandidateAction { kind: ActionKind; route: string; target: string; strategy: string | null; branch: string | null; expectedCalls: number }
+export type ActionKind = 'REPAIR_ROUTE' | 'REVIEW_ALTERNATIVE' | 'PROVE_PREMISE';
+export interface CandidateAction { kind: ActionKind; route: string; target: string; strategy: string | null; branch: string | null; expectedCalls: number; premises?: string[] }
 export interface ScoreTerms { P: number; I: number; V: number; R: number; D: number; C: number; K: number }
 export interface Weights { P: number; I: number; V: number; R: number; D: number; C: number; K: number }
 export interface ScoredAction extends CandidateAction { terms: ScoreTerms; score: number }
@@ -40,6 +40,11 @@ export interface SchedulerContext {
   /** Branches whose budget is exhausted: their actions are not offered (the kernel enforces budgets, not the policy). */
   exhaustedBranches?: Set<string>;
   weights?: Weights;
+  /**
+   * Phase 3a: the review issues of the failed route all point at these premises (lemmas). Then a local repair — prove
+   * just these premises, keep the rest — is offered. `priorAttempts` = failed lemma attempts on them so far.
+   */
+  localized?: { premises: string[]; priorAttempts: number; exhausted: boolean };
 }
 
 const clip = (x: number) => Math.max(0, Math.min(1, x));
@@ -51,6 +56,10 @@ export function enumerate(ctx: SchedulerContext): CandidateAction[] {
   if (!failed) return out;
   const ok = (branch: string | null) => !branch || !ctx.exhaustedBranches?.has(branch);
   if (ok(failed.branch_id)) out.push({ kind: 'REPAIR_ROUTE', route: failed.id, target: failed.target, strategy: failed.strategy, branch: failed.branch_id, expectedCalls: 2 });
+  const loc = ctx.localized;
+  if (loc && loc.premises.length && !loc.exhausted && loc.premises.every((p) => failed.premises.includes(p) && ctx.g.node(p)?.status !== 'REFUTED') && ok(failed.branch_id)) {
+    out.push({ kind: 'PROVE_PREMISE', route: failed.id, target: failed.target, strategy: failed.strategy, branch: failed.branch_id, expectedCalls: 2 * loc.premises.length, premises: loc.premises });
+  }
   for (const r of ctx.g.routes(failed.target)) {
     if (r.id === failed.id || r.status !== 'OPEN' || r.strategy === 'plan' || r.strategy === 'v1') continue;
     if (r.step_level !== 'MODEL_CLAIM') continue; // only unreviewed candidate routes are alternatives here
@@ -69,14 +78,16 @@ export function scoreAction(a: CandidateAction, ctx: SchedulerContext): ScoredAc
   const shared = prem.filter((p) => all.some((r) => r.id !== route.id && r.premises.includes(p)) || !!JSON.parse(g.node(p)?.payload_json ?? '{}').reusedFrom).length;
   const lineageFailures = a.kind === 'REPAIR_ROUTE' ? countLineage(route, all) : 0;
   const sameStrategyFailures = failedRoutes.filter((r) => r.id !== route.id && r.strategy === route.strategy).length;
+  const local = a.kind === 'PROVE_PREMISE';
   const terms: ScoreTerms = {
-    P: prem.length ? est / prem.length : 1,
+    // local repair keeps every premise the referee accepted: only the flagged ones remain to establish
+    P: local ? (prem.length - (a.premises?.length ?? 0)) / Math.max(1, prem.length) : prem.length ? est / prem.length : 1,
     I: a.kind === 'REVIEW_ALTERNATIVE' ? 1 : 0.5,
     V: 1,
     R: prem.length ? shared / prem.length : 0,
-    D: a.kind === 'REVIEW_ALTERNATIVE' && failedRoutes.every((r) => r.strategy !== route.strategy) ? 1 : 0,
+    D: a.kind === 'REVIEW_ALTERNATIVE' && failedRoutes.every((r) => r.strategy !== route.strategy) ? 1 : local ? 0.5 : 0,
     C: clip(a.expectedCalls / Math.max(1, ctx.remainingCalls)),
-    K: clip((lineageFailures + sameStrategyFailures) / 3),
+    K: local ? clip((ctx.localized?.priorAttempts ?? 0) / 3) : clip((lineageFailures + sameStrategyFailures) / 3),
   };
   const score = w.P * terms.P + w.I * terms.I + w.V * terms.V + w.R * terms.R + w.D * terms.D - w.C * terms.C - w.K * terms.K;
   return { ...a, terms, score: Math.round(score * 1e6) / 1e6 };
