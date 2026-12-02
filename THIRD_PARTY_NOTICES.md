@@ -1,0 +1,38 @@
+# Third-party notices
+
+Direct dependencies of MathLab's packages (`packages/mathlab`, `packages/mathlab-web`), with the licence declared in
+each installed package's `package.json` (read from `node_modules`, 2026-12-01). Transitive dependencies are governed by
+`package-lock.json`; a full transitive licence report is Phase 7 work.
+
+| Package | Version | Licence | Used by |
+|---|---|---|---|
+| @hono/node-server | 2.1.3 | MIT | mathlab (runtime) |
+| hono | 4.12.29 | MIT | mathlab (runtime) |
+| imapflow | 1.7.8 | MIT | mathlab (runtime) |
+| mailparser | 3.15.1 | MIT | mathlab (runtime) |
+| nodemailer | 7.0.13 | MIT-0 | mathlab (runtime) |
+| zod | 4.6.7 | MIT | mathlab (runtime) |
+| @types/mailparser | 3.9.0 | MIT | mathlab (dev) |
+| @types/node | 22.20.7 | MIT | mathlab (dev) |
+| @types/nodemailer | 8.0.2 | MIT | mathlab (dev) |
+| @dagrejs/dagre | 3.1.1 | MIT | mathlab-web (runtime) |
+| @xyflow/react | 12.12.0 | MIT | mathlab-web (runtime) |
+| clsx | 2.1.1 | MIT | mathlab-web (runtime) |
+| katex | 0.16.47 | MIT | mathlab-web (runtime) |
+| lucide-react | 1.24.0 | ISC | mathlab-web (runtime) |
+| react | 19.2.7 | MIT | mathlab-web (runtime) |
+| react-dom | 19.2.7 | MIT | mathlab-web (runtime) |
+| tailwind-merge | 3.6.0 | MIT | mathlab-web (runtime) |
+| tailwindcss | 4.3.2 | MIT | mathlab-web (runtime) |
+| @tailwindcss/vite | 4.3.2 | MIT | mathlab-web (dev) |
+| @types/react | 19.2.17 | MIT | mathlab-web (dev) |
+| @types/react-dom | 19.2.3 | MIT | mathlab-web (dev) |
+| @vitejs/plugin-react | 6.0.3 | MIT | mathlab-web (dev) |
+| typescript | 7.0.2 | Apache-2.0 | mathlab-web (dev) |
+| vite | 8.1.4 | MIT | mathlab-web (dev) |
+
+cezar-derived code used at runtime: see `PROVENANCE.md` §3 (MIT, © 2026 Patryk Lewczuk; notice in `LICENSE`/`NOTICE`).
+
+External programs (not redistributed, invoked as processes): Lean 4 / Lake (Apache-2.0), Mathlib (Apache-2.0, fetched
+by `lake`), Python + SymPy (BSD-3-Clause) / mpmath (BSD-3-Clause) / z3-solver (MIT) via uv, Tectonic (MIT), Claude Code
+CLI, Codex CLI (Apache-2.0), Antigravity `agy` (Google terms).

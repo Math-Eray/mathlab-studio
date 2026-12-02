@@ -21,7 +21,7 @@
  */
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { BudgetGuard, BudgetedProvider, estimateCalls, loadBank, runEval, suiteProblems, writeRun, type EvalConfigName, type EvalContext, type EvalOptions } from './lib.ts';
 import { MOCK_SLOTS, mockRegistry, offlineSearch } from './mock.ts';
 import { ProviderRegistry, loadSettings, policyFrom } from '../src/providers/registry.ts';
@@ -55,7 +55,8 @@ export function parseArgs(argv: string[], defaults: { solverStrategy?: 'parallel
       solverStrategy: (() => { const v = String(flags.get('solver-strategy') ?? defaults.solverStrategy ?? 'escalate'); if (v !== 'escalate' && v !== 'parallel') throw new Error('--solver-strategy must be escalate or parallel'); return v; })(),
       finalReviewers: (() => { const v = flags.get('final-reviewers'); if (v === undefined) return defaults.finalReviewers; return v === 'triple' ? undefined : String(v).split(',').map((x) => x.trim()).filter(Boolean); })(),
       ablations: { literature: !flags.has('no-literature'), adversarialReview: !flags.has('no-adversarial-review') },
-      outDir: String(flags.get('out') ?? join(mathlabHome(), 'eval')),
+      // A relative --out is relative to where the user ran `npm run` (INIT_CWD), not the package directory.
+      outDir: flags.has('out') ? resolve(process.env.INIT_CWD ?? process.cwd(), String(flags.get('out'))) : join(mathlabHome(), 'eval'),
       compareWith: flags.has('compare') ? String(flags.get('compare')) : undefined,
     },
   };
