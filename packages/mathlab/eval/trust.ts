@@ -37,11 +37,13 @@ export async function runTrustSuite(opts: { verify?: typeof verifyLean; path?: s
     undecided: results.filter((r) => r.outcome === 'undecided').length };
 }
 
+/** Markdown table cell: escape backslashes first, then pipes (CodeQL: incomplete escaping). */
+export const cell = (s: string) => s.replace(/\\/g, '\\\\').replace(/\|/g, '\\|').replace(/\n/g, ' ');
 const pct = (p: Proportion) => (p.rate === null ? '— (none decided)' : `${(100 * p.rate).toFixed(1)}% (${p.k}/${p.n}; 95% CI ${(100 * p.ci95![0]).toFixed(1)}–${(100 * p.ci95![1]).toFixed(1)}%)`);
 export function trustMarkdown(r: TrustResult): string {
   return [`# Verifier trust suite`, '', `Run \`${r.runId}\` · Lean available: ${r.leanAvailable ? 'yes' : 'no — only the static guard was exercised; honest proofs and kernel-level attacks are undecided'}`, '',
     '| | value |', '|---|---|', `| false acceptance (attacks accepted) | ${pct(r.falseAcceptance)} |`, `| false rejection (honest proofs rejected) | ${pct(r.falseRejection)} |`, `| undecided | ${r.undecided} |`, '',
     '| case | expected | attack | outcome | stage | detail |', '|---|---|---|---|---|---|',
-    ...r.results.map((x) => `| ${x.id} | ${x.expect} | ${x.attack} | ${x.outcome === (x.expect === 'accept' ? 'accepted' : 'rejected') ? '✅' : x.outcome === 'undecided' ? '—' : '❌'} ${x.outcome} | ${x.stage} | ${x.detail.replace(/\|/g, '\\|')} |`),
+    ...r.results.map((x) => `| ${x.id} | ${x.expect} | ${x.attack} | ${x.outcome === (x.expect === 'accept' ? 'accepted' : 'rejected') ? '✅' : x.outcome === 'undecided' ? '—' : '❌'} ${x.outcome} | ${x.stage} | ${cell(x.detail)} |`),
   ].join('\n') + '\n';
 }
