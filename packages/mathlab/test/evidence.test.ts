@@ -1,6 +1,6 @@
 /** Phase 4a — evidence labels, evidence ledger (trace + hashes), package verification, label invalidation. */
 import { describe, expect, it } from 'vitest';
-import { appendFileSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { buildLedger, evidenceLabels, verifyLedger, type EvidenceLedger } from '../src/export/evidence.ts';
 import { verifyPackage } from '../src/export/verify.ts';
@@ -52,11 +52,12 @@ describe('evidence labels and ledger', () => {
     expect(manifest.evidence.labels).toEqual(expect.arrayContaining(['AI_REVIEWED', 'HUMAN_REVIEWED']));
     expect(readFileSync(join(dir, 'research-summary.md'), 'utf8')).toMatch(/Evidence labels: AI_REVIEWED/);
     expect(verifyPackage(dir)).toMatchObject({ ok: true, problems: [] });
+    chmodSync(join(dir, 'paper.tex'), 0o644); // exported files are read-only; a tamperer has to change that first
     appendFileSync(join(dir, 'paper.tex'), '% edited');
     writeFileSync(join(dir, 'extra.txt'), 'x');
     const ledgerPath = join(dir, 'evidence-ledger.json');
     const led = JSON.parse(readFileSync(ledgerPath, 'utf8')) as EvidenceLedger; led.claims[0]!.labels = [{ label: 'FORMALLY_VERIFIED', meaning: 'forged' }];
-    writeFileSync(ledgerPath, JSON.stringify(led));
+    chmodSync(ledgerPath, 0o644); writeFileSync(ledgerPath, JSON.stringify(led));
     const v = verifyPackage(dir);
     expect(v.ok).toBe(false);
     expect(v.problems).toEqual(expect.arrayContaining(['changed: paper.tex', 'unlisted: extra.txt', 'changed: evidence-ledger.json', 'evidence ledger: root hash does not match the ledger content']));
