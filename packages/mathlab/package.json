@@ -12,7 +12,8 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "cli": "node --no-warnings --import tsx src/cli.ts",
-    "smoke": "node --no-warnings --import tsx scripts/smoke-cezar-runners.ts"
+    "smoke": "node --no-warnings --import tsx scripts/smoke-cezar-runners.ts",
+    "eval": "node --no-warnings --import tsx eval/run.ts"
   },
   "dependencies": {
     "@hono/node-server": "^2.1.3",

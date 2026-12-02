@@ -19,6 +19,7 @@ import { join } from 'node:path';
 import { runSandboxed, type Isolation } from './sandbox.ts';
 import { resolveBinary, runProcess } from '../util/system.ts';
 import { sha256 } from '../util/core.ts';
+import { mathlibStatus, type MathlibStatus } from './mathlib.ts';
 
 export const DEFAULT_TOOLCHAIN = 'leanprover/lean4:v4.36.0';
 export const THEOREM_NAME = 'mathlab_main';
@@ -37,6 +38,12 @@ export interface LeanReport {
   isolation: Isolation | 'none';
   fileHash: string;
   statementHash: string;
+  /** Name of the checked theorem (the `#print axioms` target). */
+  theoremName: string;
+  /** ISO time at which the kernel check finished; set only for a passing run. */
+  verifiedAt?: string;
+  /** Pinned Mathlib used for this check (absent for core-only checks). */
+  mathlib?: { tag: string; rev: string };
   durationMs: number;
 }
 
@@ -86,10 +93,13 @@ export async function leanBinary(): Promise<string | null> {
   return resolveBinary(['lean'], [process.env.MATHLAB_LEAN_BIN ?? '', join(homedir(), '.elan/bin/lean')]);
 }
 
-export async function verifyLean(projectDir: string, source: string, lockedStatement: string, opts: { trustedAxioms: string[]; allowMathlib?: boolean; toolchain?: string; timeoutMs?: number; signal?: AbortSignal }): Promise<LeanReport> {
+/** Directories (besides the proof's own working directory) the Lean sandbox may write: never Mathlib. */
+export function leanSandboxWritable(elanHome: string): string[] { return [elanHome]; }
+
+export async function verifyLean(projectDir: string, source: string, lockedStatement: string, opts: { trustedAxioms: string[]; allowMathlib?: boolean; toolchain?: string; timeoutMs?: number; signal?: AbortSignal; mathlib?: MathlibStatus }): Promise<LeanReport> {
   const t0 = Date.now();
   const toolchain = opts.toolchain ?? DEFAULT_TOOLCHAIN;
-  const base: LeanReport = { ok: false, stage: 'guard', guardIssues: [], statementLocked: false, compileOutput: '', axioms: [], untrustedAxioms: [], toolchain, leanVersion: '', isolation: 'none', fileHash: sha256(source), statementHash: sha256(norm(lockedStatement)), durationMs: 0 };
+  const base: LeanReport = { ok: false, stage: 'guard', guardIssues: [], statementLocked: false, compileOutput: '', axioms: [], untrustedAxioms: [], toolchain, leanVersion: '', isolation: 'none', fileHash: sha256(source), statementHash: sha256(norm(lockedStatement)), theoremName: THEOREM_NAME, durationMs: 0 };
   const done = (r: Partial<LeanReport>): LeanReport => ({ ...base, ...r, durationMs: Date.now() - t0 });
 
   const guardIssues = guardLeanSource(source, { allowMathlib: !!opts.allowMathlib });
@@ -104,22 +114,27 @@ export async function verifyLean(projectDir: string, source: string, lockedState
   writeFileSync(file, `${source.trimEnd()}\n\n#print axioms ${THEOREM_NAME}\n`);
   const ver = await runProcess(lean, ['--version'], { cwd: projectDir, timeoutMs: 60_000 });
   const elanHome = process.env.ELAN_HOME ?? join(homedir(), '.elan');
-  let file0 = lean; let args = [file];
+  // Mathlib: plain `lean` with the LEAN_PATH recorded at setup. The proof's own directory is the only
+  // writable project directory; the Mathlib workspace is read-only (not in the sandbox's writable set).
+  const env: Record<string, string> = { ELAN_HOME: elanHome };
+  let mathlib: MathlibStatus | undefined;
   if (opts.allowMathlib) {
-    const lake = await resolveBinary(['lake'], [join(homedir(), '.elan/bin/lake')]);
-    if (!lake || !existsSync(join(projectDir, 'lakefile.lean')) && !existsSync(join(projectDir, 'lakefile.toml'))) return done({ stage: 'toolchain', statementLocked: true, compileOutput: 'Mathlib requested but no Mathlib Lake project is prepared (run `mathlab lean setup-mathlib`)' });
-    file0 = lake; args = ['env', 'lean', file];
+    mathlib = opts.mathlib ?? mathlibStatus();
+    if (!mathlib.ready || !mathlib.leanPath) return done({ stage: 'toolchain', statementLocked: true, compileOutput: `Mathlib requested but not available: ${mathlib.problems.join('; ') || 'not set up'} (run \`npm run mathlab -- lean setup-mathlib\`)` });
+    if (mathlib.toolchain !== toolchain) return done({ stage: 'toolchain', statementLocked: true, compileOutput: `Mathlib ${mathlib.tag} is built for ${mathlib.toolchain}, the proof is pinned to ${toolchain}` });
+    env.LEAN_PATH = mathlib.leanPath;
   }
-  const r = await runSandboxed(file0, args, { cwd: projectDir, timeoutMs: opts.timeoutMs ?? 10 * 60_000, signal: opts.signal, writable: [elanHome], env: { ELAN_HOME: elanHome } });
+  const r = await runSandboxed(lean, [file], { cwd: projectDir, timeoutMs: opts.timeoutMs ?? 10 * 60_000, signal: opts.signal, writable: leanSandboxWritable(elanHome), env });
   const out = `${r.stdout}\n${r.stderr}`;
   const leanVersion = ver.stdout.trim();
+  const ml = mathlib ? { mathlib: { tag: mathlib.tag, rev: mathlib.rev } } : {};
   if (r.timedOut || r.code !== 0 || /(^|\n)[^\n]*error:/.test(out)) return done({ stage: 'compile', statementLocked: true, compileOutput: out.slice(-20_000), leanVersion, isolation: r.isolation });
   if (/declaration uses 'sorry'/.test(out)) return done({ stage: 'compile', statementLocked: true, compileOutput: out.slice(-20_000), leanVersion, isolation: r.isolation, guardIssues: [{ rule: 'sorry', detail: 'Lean reported sorry' }] });
   const axioms = parseAxioms(out);
   if (axioms === null) return done({ stage: 'axioms', statementLocked: true, compileOutput: `could not read #print axioms output\n${out.slice(-5000)}`, leanVersion, isolation: r.isolation });
   const untrusted = axioms.filter((a) => !opts.trustedAxioms.includes(a));
   if (untrusted.length) return done({ stage: 'axioms', statementLocked: true, compileOutput: out.slice(-20_000), axioms, untrustedAxioms: untrusted, leanVersion, isolation: r.isolation });
-  return done({ ok: true, stage: 'passed', statementLocked: true, compileOutput: out.slice(-20_000), axioms, leanVersion, isolation: r.isolation });
+  return done({ ok: true, stage: 'passed', statementLocked: true, compileOutput: out.slice(-20_000), axioms, leanVersion, isolation: r.isolation, verifiedAt: new Date().toISOString(), ...ml });
 }
 
 export function readLeanFile(p: string): string { return readFileSync(p, 'utf8'); }

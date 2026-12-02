@@ -41,3 +41,4 @@ skills-lock.json
 .e2e/videos/
 .e2e/cez-home/
 release/
+.merge_file_*

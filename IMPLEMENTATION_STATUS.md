@@ -23,11 +23,12 @@ Last updated: 2026-11-30 (America/Toronto).
 | Proof dependency tracking | DONE | proof graph with invalidation; UI explorer |
 | Pause and resume | DONE | in-process, cross-process (DB flag) and after a hard kill (verified on the real run) |
 | Real Lean verification | DONE | Lean 4.36.0 kernel; real run passed with axioms {propext, Quot.sound} |
-| Three-model independent final review; no fake pass | DONE (engine) / PARTIAL (models) | Engine verified; the real run used three Claude models (labelled), not GPT+Gemini+Claude |
+| Three-model independent final review; no fake pass | DONE (engine) / PARTIAL (models) | Engine verified; the real run used three Claude models (labelled), not GPT+Gemini+Claude. **User decision 2026-12-01:** new studies use a configurable final-review policy, default Claude only (Claude + Muse or the triple rule selectable in Settings). Invariant changed with tests (`test/policy.test.ts`): still no majority vote, missing reviewer never passes, manifest records the policy and keeps `strictTriplePass` false. |
+| Solver strategy (one model at a time, switch when stuck) | DONE (tests) / unverified live | **User decision 2026-12-01**, Settings default `escalate`. Switch triggers: no usable candidate in a round, or the candidate still fails review after `escalateAfterRepairs` (default 3) repairs; limits/auth never switch (tested). Existing studies keep `parallel`. Not yet observed in a real run; the trigger thresholds are a first guess to be tuned with the evaluation harness. |
 | Novelty and citation audit | DONE | DB search + auditor slot; Crossref/arXiv resolution |
 | LaTeX, PDF, reproducible package | DONE | frozen hashed manuscripts, sandboxed Tectonic, full/partial packages with manifest + sha256 list |
 | Distinguish verified / unfinished / refuted | DONE | `mainResultStatus` + UI labels |
-| Core math evaluation + security tests | PARTIAL | 33 automated tests incl. §25 categories A,B,C,E,F,G,H,I,K,L,M; no metric-producing evaluation harness yet |
+| Core math evaluation + security tests | PARTIAL | automated tests incl. §25 categories A,B,C,E,F,G,H,I,K,L,M; metric-producing evaluation harness added (mock-verified only, see below) |
 | No unauthorised paid API | DONE | Subscription Mode refuses API slots; no fallback code path exists |
 | No credential leakage | DONE | official CLIs own logins; Keychain for keys; redaction; sandbox denies credential dirs |
 
@@ -48,17 +49,20 @@ Last updated: 2026-11-30 (America/Toronto).
 | Context manager | DONE | protected sections never truncated; untrusted wrapping |
 | SymPy / Z3 sandbox | DONE (macOS) | Seatbelt; other OS = scrubbed subprocess (labelled) |
 | Lean 4 core verification | DONE | |
-| Mathlib | TODO | guard/imports support it; automatic Mathlib project + cache setup not implemented |
+| Mechanical manuscript checks (box/appendix generated from the Lean run, verbatim statement check before final review, mechanical-issue and resolved-issue review rules) | DONE (tests) / unverified live | 16 tests incl. tampered-hash and tampered-statement cases, using mock models and a fake `lean` binary; not yet exercised in a real research run with real Lean and real reviewers. Quoted-statement check covers Lean code quoted in verbatim/lstlisting/minted/`\texttt`/`\verb`; natural-language theorem text cannot be matched mechanically and stays with the reviewers. Duplicate detection is lexical (threshold 0.55) — paraphrases with very different wording can slip through, and that is the safe direction (they still block). |
+| Mathlib | DONE (code + tests) / unverified live | `npm run mathlab -- lean setup-mathlib`: pinned workspace `~/.mathlab/lean/mathlib-v4.36.0` (Mathlib tag v4.36.0 = commit fc4f59e5, whose lean-toolchain is exactly leanprover/lean4:v4.36.0 — compatible, no downgrade; setup refuses if another Lean version answers), `lake update` + `lake exe cache get`, LEAN_PATH recorded, smoke compile, package files made read-only. Proofs are checked with plain `lean` + that LEAN_PATH in the proof's own directory; the Mathlib workspace is not in the sandbox's writable set. **Setup was not run against the real network/elan here** (tested with an injected command runner); the real-Mathlib test (a `ring` lemma passes, a wrong statement is rejected) is skipped until setup has been run on the Mac. |
+| Lean feedback + automatic tactics | DONE (tests) / unverified live | After a compile failure: `exact?` / `simp?` (suggestion re-checked), `aesop` (Mathlib only), `decide`, each as a complete file through the full guard + kernel + axiom check, no model call. The next formalizer attempt gets a structured summary (line, column, message, source line, ≤3 unsolved goals per error, ≤5 errors) instead of the raw log. Automation acts on the whole goal only (not on individual `sorry` holes). With Lean/Mathlib missing, Strict mode now pauses with the install command instead of spending 4 model calls. Tested with a fake `lean`; real `exact?`/`simp?` output formats were matched against both known "Try this" styles but not observed live. |
 | Literature clients | DONE | arXiv, OpenAlex, zbMATH Open, Semantic Scholar, OEIS, Crossref |
 | PDF/BibTeX import into library | TODO | handoff import accepts JSON/text; PDF parsing not implemented |
 | Skills (20 defaults, user install) | DONE | guidance only; no permissions |
 | Local API + SSE | DONE | loopback guards verified |
 | Desktop UI | DONE | all spec §20 views; screenshots taken during development |
+| One-step start from source | DONE (tested on Linux; Finder double-click not tested here) | `Start MathLab.command` (double-click) / `npm run mathlab:start` → `packages/mathlab/scripts/start.sh`: Node ≥20 check (adds Homebrew/nvm paths that Finder omits), `npm ci` only if the lockfile changed, UI build only if sources are newer, opens the UI when the server answers, reuses a running instance. |
 | macOS app + dmg | DONE | native Swift/Cocoa shell (Dock icon, menu, ⌘Q stops engine, SIGTERM-safe), opens the UI in the user's Edge; embedded Node + bundle; app icon; installed to /Applications; ad-hoc signed, not notarized |
 | Tauri shell | BLOCKED | needs a Rust toolchain on the build machine |
 | Windows x64 build | TODO | code is cross-platform (no native modules); installer and Credential Manager not done; untested on Windows |
 | OpenAI-compatible endpoint | TODO | REST API exists; OpenAI-compatible shim not built (and must stay local-only) |
-| Evaluation harness with metrics (§25) | TODO | |
+| Evaluation harness with metrics (§25) | DONE (mock) / unverified live | `packages/mathlab/eval/` (README there): 15 own problems (5 intro, 5 medium, 5 core-Lean), configs A/B/C, metrics, ablations (`--no-literature`, `--no-adversarial-review`, `--solvers`), JSON + Markdown summary with comparison, hard call/token/time budget, mock mode for CI; `npm run mathlab:eval`. 11 tests. **Not yet run against real models** (needs your consent and a `--max-calls` limit) and **not yet run with a real Lean**: the Lean reference proofs in the bank were not kernel-checked here. Token limit can overshoot by the calls in flight. |
 
 ## Verification log (real runs)
 
@@ -84,6 +88,8 @@ Last updated: 2026-11-30 (America/Toronto).
 9. Final-review cap counted review rows instead of rounds → counts distinct manuscript hashes.
 10. Export mapped reviews to gpt/gemini/claude files by substring → exact slot mapping + `final-review-<slot>.json`.
 11. Verification box lacked the Lean file hash / statement-hash definition (the MAJOR issue of the last reviewer) → added; takes effect for new manuscripts.
+12. Follow-up to 11: the box printed a truncated hash and was still prose → replaced by a fixed template filled from the Lean run (full hash, theorem name, verification time), checked byte-for-byte before final review; reviewers may no longer block on these items.
+13. With Lean not installed, FORMAL_VERIFICATION crashed (ENOENT writing `formal-verification.json` into a directory `verifyLean` had not created) and paused the research with an error → directory created first (found by the evaluation harness).
 
 ## Next actions
 0. (done) Muse email live test. Optional: ISBN resolution (Open Library) so textbook references can be verified.

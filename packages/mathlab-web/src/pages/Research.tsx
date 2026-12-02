@@ -231,7 +231,7 @@ function StudyTeam({ id, r, reload }: { id: string; r: any; reload: () => void }
   if (edit) return (
     <section className="rounded-[14px] border border-accent bg-panel">
       <div className="flex items-center justify-between px-4 pt-4"><h3 className="display text-[15px] font-semibold text-ink">{L('这项研究用哪些模型', 'Models for this study')}</h3></div>
-      <RosterEditor slots={slots} onChange={setSlots} />
+      <RosterEditor slots={slots} onChange={setSlots} policy={{ solverStrategy: (r.config as any).solverStrategy, finalReviewers: (r.config as any).finalReviewers }} />
       <div className="flex gap-2 px-4 pb-4">
         <Button size="sm" variant="primary" onClick={async () => { setErr(undefined); try { await api(`/research/${id}/slots`, { method: 'PUT', json: { slots } }); setEdit(false); reload(); } catch (e) { setErr((e as Error).message); } }}>{L('保存', 'Save')}</Button>
         <Button size="sm" onClick={() => { setSlots(r.config.slots); setEdit(false); }}>{L('取消', 'Cancel')}</Button>

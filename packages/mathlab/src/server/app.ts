@@ -12,7 +12,7 @@ import { z } from 'zod';
 import type { ResearchEngine } from '../engine/orchestrator.ts';
 import { WORKFLOW_NODES } from '../engine/states.ts';
 import { ProofGraph } from '../memory/proof-graph.ts';
-import { loadSettings, saveSettings, type MathlabSettings } from '../providers/registry.ts';
+import { defaultSlots, loadSettings, policyFrom, saveSettings, type MathlabSettings } from '../providers/registry.ts';
 import { writeSecret, hasSecret } from '../util/system.ts';
 import { describeTools } from '../tools/registry.ts';
 import { exportPackage } from '../export/package.ts';
@@ -28,6 +28,7 @@ const CreateBody = z.object({
   inputKind: z.string().optional(), mode: z.enum(['strict-formal', 'exploratory']).optional(),
   runMode: z.enum(['subscription', 'hybrid', 'api']).optional(), budget: z.record(z.string(), z.unknown()).optional(),
   slots: z.array(z.record(z.string(), z.unknown())).optional(), autoStart: z.boolean().optional(),
+  solverStrategy: z.enum(['parallel', 'escalate']).optional(), finalReviewers: z.array(z.string()).min(1).optional(),
 });
 
 export function createApp(engine: ResearchEngine, opts: { staticDir?: string } = {}): Hono {
@@ -95,6 +96,8 @@ export function createApp(engine: ResearchEngine, opts: { staticDir?: string } =
   api.put('/settings', async (c) => {
     const body = (await c.req.json()) as Partial<MathlabSettings>;
     const s = { ...loadSettings(), ...body };
+    // A final-review setting that names an optional slot (e.g. final:muse) adds that slot to the roster.
+    for (const slot of s.finalReviewers ?? []) if (!s.defaultSlots.some((x) => x.slot === slot)) { const d = defaultSlots().find((x) => x.slot === slot); if (d) s.defaultSlots = [...s.defaultSlots, d]; }
     // The risk acknowledgement can only be set/cleared through its own endpoint, never as a side effect.
     s.antigravityPolicyAcknowledgedAt = loadSettings().antigravityPolicyAcknowledgedAt; s.antigravityPolicyAcknowledgement = loadSettings().antigravityPolicyAcknowledgement;
     saveSettings(s); engine.registry.updateSettings(s);
@@ -120,8 +123,8 @@ export function createApp(engine: ResearchEngine, opts: { staticDir?: string } =
       leanVerified: !!w.formal?.verified,
       waiting: w.waiting ? { kind: w.waiting.kind, detail: w.waiting.detail, resetsAt: w.waiting.resetsAt, handoffs: (w.waiting.handoffs ?? []).length } : null,
       readiness: (() => {
-        const finals = w.manuscript ? engine.store.all<{ verdict: string }>("SELECT verdict FROM reviews WHERE research_id = ? AND kind = 'final' AND artifact_hash = ?", id, w.manuscript.hash) : [];
-        return localReadiness({ state: engine.research(id).state, leanVerified: !!w.formal?.verified, strictTriple: finals.length === 3 && finals.every((f) => f.verdict === 'PASS'), finals: finals.length, novelty: w.novelty?.classes ?? null, reclassification: w.novelty?.reclassification ?? null, citationProblems: w.manuscript ? w.manuscript.citationProblems : null, mode: engine.config(id).mode });
+        const finals = w.manuscript ? engine.store.all<{ verdict: string; slot: string }>("SELECT verdict, slot FROM reviews WHERE research_id = ? AND kind = 'final' AND artifact_hash = ?", id, w.manuscript.hash) : [];
+        return localReadiness({ state: engine.research(id).state, leanVerified: !!w.formal?.verified, strictTriple: (engine.config(id).finalReviewers ?? null) ? engine.config(id).finalReviewers!.every((sl) => finals.some((f) => f.slot === sl && f.verdict === 'PASS')) : finals.length === 3 && finals.every((f) => f.verdict === 'PASS'), finals: finals.length, novelty: w.novelty?.classes ?? null, reclassification: w.novelty?.reclassification ?? null, citationProblems: w.manuscript ? w.manuscript.citationProblems : null, mode: engine.config(id).mode });
       })(),
     };
   };
@@ -131,7 +134,7 @@ export function createApp(engine: ResearchEngine, opts: { staticDir?: string } =
     if (!parsed.success) return c.json({ error: parsed.error.issues }, 400);
     const b = parsed.data; const settings = loadSettings();
     try {
-      const id = engine.create({ title: b.title, statement: b.statement, inputKind: (b.inputKind as never) ?? 'natural' }, { mode: b.mode ?? 'exploratory', runMode: b.runMode ?? settings.runMode, slots: (b.slots as never) ?? settings.defaultSlots, budget: (b.budget as never) ?? {} });
+      const id = engine.create({ title: b.title, statement: b.statement, inputKind: (b.inputKind as never) ?? 'natural' }, { mode: b.mode ?? 'exploratory', runMode: b.runMode ?? settings.runMode, slots: (b.slots as never) ?? settings.defaultSlots, budget: (b.budget as never) ?? {}, ...policyFrom(b, settings) });
       if (b.autoStart) void engine.run(id).catch(() => undefined);
       return c.json({ id }, 201);
     } catch (e) { return err(c, e); }

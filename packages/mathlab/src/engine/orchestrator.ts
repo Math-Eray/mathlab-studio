@@ -22,10 +22,14 @@ import { SYSTEM } from './prompts.ts';
 import { canTransition } from './states.ts';
 import { runPython } from '../tools/python.ts';
 import { verifyLean, THEOREM_NAME } from '../tools/lean.ts';
+import { summarizeLeanFailure } from '../tools/lean-diagnostics.ts';
+import { tryLeanAutomation, automationSummary } from '../tools/lean-automation.ts';
+import { mathlibStatus, MATHLIB } from '../tools/mathlib.ts';
 import { searchAll } from '../literature/clients.ts';
 import { matchSkills } from '../skills.ts';
 import { verifyCitations } from '../literature/citations.ts';
-import { writeManuscript, exportPackage, manuscriptProblems, compilePdf } from '../export/package.ts';
+import { writeManuscript, exportPackage, manuscriptProblems, compilePdf, renderManuscriptTex, manuscriptLeanFacts } from '../export/package.ts';
+import { applyReviewRules, checkManuscriptMechanics, generatedSectionProblems, quotedStatementProblems, MechanicalCheckError, MECHANICAL_REVIEW_RULE, RESOLVED_ISSUE_RULE, type AdjustedIssue, type ResolvedIssue } from './mechanical.ts';
 import {
   AlignmentOutput, CandidateOutput, FormalizationOutput, LiteratureRecord, ManuscriptOutput, NoveltyOutput, PlanOutput, ProblemInput, ResearchConfig, ReviewOutput,
   TERMINAL_STATES, type AgentSlot, type ResearchState,
@@ -45,6 +49,8 @@ export interface Working {
   waiting?: { kind: 'handoff' | 'approval' | 'statement' | 'blocked'; detail: string; remedy?: string; handoffs?: Array<{ slot: string; provider: string; handoffId: string; promptPath: string }>; resetsAt?: string };
   startedAt: string; modelCalls: number; toolExecutions: number; costUsd: number; contextTokensMax: number;
   verifiedLemmas: number; lastIssueSignature?: string; nextActions: string[]; roundOpen?: boolean; manuscriptRevisions?: number;
+  /** Escalating solver strategy: index into the solver slots, repairs spent on the current solver, switches so far. */
+  activeSolver?: number; repairsThisSolver?: number; escalations?: number;
 }
 
 type HandoffRef = { slot: string; provider: string; handoffId: string; promptPath: string };
@@ -250,6 +256,7 @@ export class ResearchEngine extends EventEmitter {
 
   private async literature(id: string, signal: AbortSignal): Promise<ResearchState> {
     const r = this.research(id); const w = this.working(id);
+    if (!this.ablations(id).literature) { this.event(id, 'ablation.skipped', { node: 'LITERATURE_RESEARCH' }); return 'FORMALIZING_PROBLEM'; }
     const queries = (w.plan?.searchQueries ?? [r.title]).slice(0, 4);
     const key = this.idemKey(id, 'LITERATURE_DB', canonicalJson(queries));
     let report = this.cachedOutput<Awaited<ReturnType<typeof searchAll>>>(key);
@@ -290,7 +297,7 @@ export class ResearchEngine extends EventEmitter {
     if (!wantLean || w.formal?.aligned) return 'PARALLEL_PROVING';
     const formalizer = this.slot(id, 'formalizer');
     const StatementOnly = z.object({ leanStatement: z.string(), usesMathlib: z.boolean(), notes: z.string() });
-    const ctx = this.baseContext(id, `Write ONLY the Lean 4 theorem statement (no proof) for the ORIGINAL RESEARCH STATEMENT, starting with \`theorem ${THEOREM_NAME}\` and ending right before \`:=\`. It must be faithful: same quantifiers, domains and hypotheses.`);
+    const ctx = this.baseContext(id, `Write ONLY the Lean 4 theorem statement (no proof) for the ORIGINAL RESEARCH STATEMENT, starting with \`theorem ${THEOREM_NAME}\` and ending right before \`:=\`. It must be faithful: same quantifiers, domains and hypotheses. ${mathlibStatus().ready ? `Mathlib ${MATHLIB.tag} is available (set usesMathlib true if the statement needs it).` : 'Mathlib is NOT available: the statement must use the Lean 4 core library only.'}`);
     const { value } = await this.callModel(id, 'FORMALIZE_STATEMENT', formalizer, SYSTEM.formalizer!, ctx, StatementOnly, signal);
     const statement = value.leanStatement.replace(/\s*:=[\s\S]*$/, '').trim();
     // Independent alignment check: a different slot, fresh session, sees only the two statements.
@@ -314,7 +321,9 @@ export class ResearchEngine extends EventEmitter {
     // A resumed round (after a handoff/limit pause) keeps its number so finished solver calls replay from cache.
     if (!w.roundOpen) { w.round += 1; w.candidatesThisRound = []; w.roundOpen = true; this.store.saveWorking(id, w); }
     this.store.run('UPDATE research SET round = ? WHERE id = ?', w.round, id);
-    const solvers = this.slotsFor(id, 'solver').filter((s) => !w.skippedSlots[s.slot]).slice(0, cfg.budget.maxParallelSolvers);
+    const available = this.slotsFor(id, 'solver').filter((s) => !w.skippedSlots[s.slot]);
+    // Escalating strategy: only the active solver works; others are used only after it got stuck.
+    const solvers = cfg.solverStrategy === 'escalate' ? available.slice((w.activeSolver ?? 0) % Math.max(1, available.length)).slice(0, 1) : available.slice(0, cfg.budget.maxParallelSolvers);
     if (!solvers.length) throw new NodeBlocked('blocked', 'No solver slot is available', { remedy: 'Configure at least one solver in Settings.' });
     const ctxFor = () => {
       // Independent first round: NO other model's candidates, reviews or confidence are included.
@@ -358,6 +367,7 @@ export class ResearchEngine extends EventEmitter {
     if (!pick) {
       w.stagnation += 1; this.store.saveWorking(id, w);
       this.event(id, 'selection.none', { round: w.round, stagnation: w.stagnation });
+      this.escalateSolver(id, 'no usable candidate this round');
       if (w.round >= this.config(id).budget.maxRounds) return 'PARTIAL_RESULT';
       return 'PARALLEL_PROVING';
     }
@@ -398,15 +408,26 @@ export class ResearchEngine extends EventEmitter {
     const w = this.working(id); const cfg = this.config(id);
     const row = this.store.get<Row>('SELECT * FROM candidates WHERE id = ?', w.selectedCandidate)!;
     const c = JSON.parse(String(row.json)) as z.infer<typeof CandidateOutput>;
+    if (!this.ablations(id).adversarialReview) {
+      // Evaluation ablation only: no referee. A claimed disproof is never accepted without one.
+      this.store.run('UPDATE candidates SET status = ? WHERE id = ?', 'REVIEW_SKIPPED_ABLATION', row.id);
+      this.event(id, 'ablation.skipped', { node: 'ADVERSARIAL_REVIEW', candidate: row.id });
+      if (c.verdictOnStatement === 'DISPROVED') return 'PARTIAL_RESULT';
+      return cfg.mode === 'strict-formal' || !!w.formal?.aligned ? 'FORMAL_VERIFICATION' : 'MANUSCRIPT_GENERATION';
+    }
     const evidencePath = join(this.research(id).workspace, 'experiments', `${row.id}.json`);
     const ctx = this.baseContext(id, c.verdictOnStatement === 'DISPROVED'
       ? 'Referee this claimed COUNTEREXAMPLE: does it satisfy every hypothesis of the ORIGINAL statement and violate its conclusion? Verdict PASS means the counterexample is valid.'
       : 'Referee this candidate proof of the ORIGINAL statement. Find every error.');
     ctx.add('dependencies', { text: `Candidate ${row.id} (artifact hash ${row.artifact_hash}):\n${JSON.stringify({ lemmas: c.lemmas, proofSteps: c.proofSteps, assumptions: c.assumptions, counterexample: c.counterexample, unresolvedObligations: c.unresolvedObligations, proofLatex: c.proofLatex }, null, 1)}`, source: String(row.id), untrusted: true });
     if (existsSync(evidencePath)) ctx.add('dependencies', { text: `Sandboxed computation results (exact, but only evidence for the computed cases):\n${readFileSync(evidencePath, 'utf8').slice(0, 6000)}`, source: 'experiments' });
-    const { value, result } = await this.callModel(id, 'ADVERSARIAL_REVIEW', this.slot(id, 'reviewer'), SYSTEM.reviewer!, ctx, ReviewOutput, signal, { freshSession: true });
-    const verdict = enforceVerdict(value);
-    const reviewId = this.saveReview(id, 'adversarial', this.slot(id, 'reviewer'), result, 'candidate', String(row.id), String(row.artifact_hash), verdict, value);
+    const resolved = this.resolvedIssues(id, 'adversarial');
+    this.addResolvedIssues(ctx, resolved);
+    const { value: raw, result } = await this.callModel(id, 'ADVERSARIAL_REVIEW', this.slot(id, 'reviewer'), SYSTEM.reviewer!, ctx, ReviewOutput, signal, { freshSession: true });
+    const ruled = applyReviewRules(raw, { resolved, mechanicalVerified: false, sim: Retriever.similarity });
+    const verdict = ruled.verdict;
+    const value = { ...raw, issues: ruled.issues.filter((i) => !i.duplicateOf) };
+    const reviewId = this.saveReview(id, 'adversarial', this.slot(id, 'reviewer'), result, 'candidate', String(row.id), String(row.artifact_hash), verdict, raw, ruled.issues, ruled.adjustments);
     const graph = new ProofGraph(this.store, id);
 
     if (c.verdictOnStatement === 'DISPROVED') {
@@ -444,6 +465,14 @@ export class ResearchEngine extends EventEmitter {
     const w = this.working(id); const cfg = this.config(id);
     w.repairAttempts += 1; this.store.saveWorking(id, w);
     if (w.repairAttempts > cfg.budget.maxRepairAttempts) { this.event(id, 'repair.exhausted', { attempts: w.repairAttempts - 1 }); return 'PARTIAL_RESULT'; }
+    if (cfg.solverStrategy === 'escalate' && (w.repairsThisSolver ?? 0) >= cfg.budget.escalateAfterRepairs && this.escalateSolver(id, `candidate still failing after ${w.repairsThisSolver} repairs`)) {
+      // The stuck solver's candidate is set aside (kept for the record); the next solver starts a fresh round.
+      const fresh = this.working(id);
+      this.store.run('UPDATE candidates SET status = ? WHERE id = ?', 'ABANDONED_ESCALATED', fresh.selectedCandidate);
+      fresh.repairAttempts -= 1; fresh.roundOpen = false; this.store.saveWorking(id, fresh);
+      return 'PARALLEL_PROVING';
+    }
+    w.repairsThisSolver = (w.repairsThisSolver ?? 0) + 1; this.store.saveWorking(id, w);
     const row = this.store.get<Row>('SELECT * FROM candidates WHERE id = ?', w.selectedCandidate)!;
     const open = this.store.all<Row>("SELECT * FROM issues WHERE research_id = ? AND status = 'OPEN' ORDER BY created_at DESC LIMIT 30", id);
     const ctx = this.baseContext(id, [
@@ -473,27 +502,47 @@ export class ResearchEngine extends EventEmitter {
     }
     w.formalAttempts += 1; this.store.saveWorking(id, w);
     const row = this.store.get<Row>('SELECT * FROM candidates WHERE id = ?', w.selectedCandidate)!;
-    const ctx = this.baseContext(id, `Write a complete Lean 4 file proving EXACTLY this locked statement (copy it verbatim, then \`:=\` and the proof):\n\n\`\`\`lean\n${w.formal.statement}\n\`\`\`\n\nFollow the reviewed natural-language proof below where useful.`);
+    const mathlib = mathlibStatus();
+    const ctx = this.baseContext(id, `Write a complete Lean 4 file proving EXACTLY this locked statement (copy it verbatim, then \`:=\` and the proof):\n\n\`\`\`lean\n${w.formal.statement}\n\`\`\`\n\nFollow the reviewed natural-language proof below where useful.\n${mathlib.ready ? `Mathlib ${MATHLIB.tag} is available: you may \`import Mathlib\` (or specific Mathlib modules) and must then set usesMathlib to true.` : 'Mathlib is NOT available: use the Lean 4 core library and Std only.'}`);
     ctx.add('dependencies', { text: String(row.json).slice(0, 20_000), source: String(row.id), untrusted: true });
-    if (w.lastLeanErrors.length) ctx.add('issues', `Previous Lean attempt failed with:\n${w.lastLeanErrors.slice(-1)[0]!.slice(0, 6000)}`);
+    if (w.lastLeanErrors.length) ctx.add('issues', `Previous Lean attempt failed (structured summary):\n${w.lastLeanErrors.slice(-1)[0]!.slice(0, 6000)}`);
     const { value } = await this.callModel(id, 'FORMAL_VERIFICATION', this.slot(id, 'formalizer'), SYSTEM.formalizer!, ctx, FormalizationOutput, signal, { salt: String(w.formalAttempts) });
     this.bumpTool(id);
     const projectDir = join(this.research(id).workspace, 'formalization', `attempt-${w.formalAttempts}`);
-    const report = await verifyLean(projectDir, value.leanProof, w.formal.statement, { trustedAxioms: cfg.trustedAxioms, allowMathlib: w.formal.usesMathlib, signal });
+    const allowMathlib = w.formal.usesMathlib || value.usesMathlib;
+    const leanOpts = { trustedAxioms: cfg.trustedAxioms, allowMathlib, mathlib, signal };
+    let report = await verifyLean(projectDir, value.leanProof, w.formal.statement, leanOpts);
+    let source = value.leanProof;
+    mkdirSync(projectDir, { recursive: true }); // verifyLean returns before creating it when the guard or the toolchain check fails
+    // A compile failure first gets the automatic tactics (no model call); only then is the model asked again.
+    let automationNote = '';
+    if (!report.ok && report.stage === 'compile') {
+      this.bumpTool(id);
+      const auto = await tryLeanAutomation(projectDir, value.leanProof, w.formal.statement, leanOpts);
+      this.event(id, 'lean.automation', { attempt: w.formalAttempts, ok: auto.ok, attempts: auto.attempts.map((a) => ({ tactic: a.tactic, outcome: a.outcome })) });
+      writeFileSync(join(projectDir, 'automation.json'), JSON.stringify(auto, null, 2));
+      if (auto.ok) { report = auto.report; source = auto.proof; } else automationNote = automationSummary(auto.attempts);
+    }
     writeFileSync(join(projectDir, 'formal-verification.json'), JSON.stringify(report, null, 2));
-    this.event(id, 'lean.result', { attempt: w.formalAttempts, ok: report.ok, stage: report.stage, axioms: report.axioms, guard: report.guardIssues });
+    this.event(id, 'lean.result', { attempt: w.formalAttempts, ok: report.ok, stage: report.stage, axioms: report.axioms, guard: report.guardIssues, mathlib: report.mathlib ?? null });
     const graph = new ProofGraph(this.store, id);
     if (report.ok) {
       const vr = graph.addNode({ kind: 'VERIFICATION_RESULT', label: `Lean ${report.leanVersion.split(',')[0]}`, statement: w.formal.statement, status: 'VERIFIED', branchId: w.branchId, payload: { fileHash: report.fileHash, axioms: report.axioms, projectDir } });
       graph.addEdge(w.mainNodeId, vr, 'VERIFIED_BY');
       graph.setStatus(w.mainNodeId, 'VERIFIED', { lean: projectDir });
-      w.formal.verified = true; w.formal.report = { ...report, projectDir, source: value.leanProof };
+      w.formal.verified = true; w.formal.report = { ...report, projectDir, source };
       w.verifiedLemmas += 1; w.stagnation = 0;
-      this.store.addKnowledge({ scope: 'project', researchId: id, kind: 'formal', title: this.research(id).title, content: w.formal.statement, status: 'VERIFIED', source: 'lean-kernel', provenance: { fileHash: report.fileHash, axioms: report.axioms, toolchain: report.toolchain } });
+      this.store.addKnowledge({ scope: 'project', researchId: id, kind: 'formal', title: this.research(id).title, content: w.formal.statement, status: 'VERIFIED', source: 'lean-kernel', provenance: { fileHash: report.fileHash, axioms: report.axioms, toolchain: report.toolchain, mathlib: report.mathlib ?? null } });
       this.store.saveWorking(id, w);
       return 'MANUSCRIPT_GENERATION';
     }
-    const err = `${report.stage}: ${report.guardIssues.map((g) => g.rule).join(',')} ${report.compileOutput.slice(-3000)}`;
+    if (report.stage === 'toolchain') {
+      // Missing Lean/Mathlib is an installation problem: do not spend more model calls on it.
+      w.lastLeanErrors.push(`toolchain: ${report.compileOutput}`); w.formalAttempts -= 1; this.store.saveWorking(id, w);
+      if (cfg.mode === 'strict-formal') throw new NodeBlocked('blocked', `Lean check unavailable: ${report.compileOutput.slice(0, 300)}`, { remedy: allowMathlib ? 'Run `npm run mathlab -- lean setup-mathlib`, then resume.' : 'Install Lean with elan (https://lean-lang.org/install/), then resume.' });
+      return 'MANUSCRIPT_GENERATION'; // exploratory: the manuscript is labelled UNFORMALIZED
+    }
+    const err = `${report.stage}: ${summarizeLeanFailure(report, source)}${automationNote ? `\n${automationNote}` : ''}`;
     if (w.lastLeanErrors.slice(-2).some((e) => e.slice(0, 300) === err.slice(0, 300))) { w.stagnation += 1; this.event(id, 'stagnation.signal', { reason: 'same Lean error repeated' }); }
     w.lastLeanErrors.push(err); this.store.saveWorking(id, w);
     if (w.formalAttempts < 4) return 'FORMAL_VERIFICATION';
@@ -518,9 +567,15 @@ export class ResearchEngine extends EventEmitter {
       const { value } = await this.callModel(id, 'MANUSCRIPT_GENERATION', this.slot(id, 'writer'), SYSTEM.writer!, ctx, ManuscriptOutput, signal, { salt: `${prevVersion}-${attempt}` });
       const problems = manuscriptProblems(value.latexBody);
       if (problems.length) { this.event(id, 'manuscript.rejected', { problems }); ctx.add('issues', `Your previous manuscript was rejected by the structural gate: ${problems.join('; ')}.`); continue; }
-      version += 1;
       citations = await (this.opts.verifyCitations ?? verifyCitations)(value.bibtex, signal).catch((e) => [{ key: '*', status: 'ERROR' as const, detail: (e as Error).message }]);
-      m = await writeManuscript(this, id, version, value, citations);
+      const tex = renderManuscriptTex(this, id, value, citations);
+      const mech = this.mechanicsInput(id, tex);
+      const generated = generatedSectionProblems(mech);
+      if (generated.length) { this.event(id, 'mechanical.check_failed', { stage: 'manuscript', problems: generated }); throw new MechanicalCheckError(generated); }
+      const quoted = quotedStatementProblems(mech);
+      if (quoted.length) { this.event(id, 'manuscript.rejected', { problems: quoted }); ctx.add('issues', `Your previous manuscript was rejected by the mechanical statement check (Lean code quoted in the paper must match the Lean file verbatim; quote it exactly or not at all): ${quoted.join('; ')}.`); continue; }
+      version += 1;
+      m = await writeManuscript(this, id, version, value, citations, tex);
       if (m.pdf || !m.pdfAttempted) break;
       if (m.infraFailure) { this.event(id, 'manuscript.pdf_infra_failure', { version, log: m.log.slice(-800) }); break; }
       this.event(id, 'manuscript.compile_failed', { version, log: m.log.slice(-1500) });
@@ -543,36 +598,50 @@ export class ResearchEngine extends EventEmitter {
       const c = await compilePdf(m.dir); // same .tex, same hash
       if (c.pdf) { m.pdf = true; w.manuscript = m; this.store.saveWorking(id, w); this.event(id, 'manuscript.pdf_rebuilt', { version: m.version, hash: m.hash }); }
     }
-    const slots = this.slotsFor(id, 'final-reviewer').slice(0, cfg.budget.maxParallelReviewers);
+    // Mechanical gate: no reviewer is called on a manuscript whose generated sections or quoted Lean statements do not match the Lean run.
+    const mechProblems = checkManuscriptMechanics(this.mechanicsInput(id, tex));
+    if (mechProblems.length) { this.event(id, 'mechanical.check_failed', { stage: 'final-review', manuscriptHash: m.hash, problems: mechProblems }); throw new MechanicalCheckError(mechProblems); }
+    this.event(id, 'mechanical.check_passed', { manuscriptHash: m.hash, leanVerified: !!w.formal?.verified });
+    const resolved = this.resolvedIssues(id, 'final');
+    const policy = cfg.finalReviewers; // undefined → original strict triple rule
+    const configured = this.slotsFor(id, 'final-reviewer');
+    if (policy) {
+      const missing = policy.filter((p) => !configured.some((s) => s.slot === p));
+      if (missing.length) throw new NodeBlocked('blocked', `final-review policy names slot(s) not in the roster: ${missing.join(', ')}`, { remedy: 'Add the slot(s) to the roster or change the final-review setting, then resume.' });
+    }
+    const slots = (policy ? configured.filter((s) => policy.includes(s.slot)) : configured).slice(0, policy ? policy.length : cfg.budget.maxParallelReviewers);
     const results = await Promise.allSettled(slots.map((s) => {
       // Isolated context: manuscript + statements only. No other reviewer's verdict, no authorship, no confidence.
       const ctx = new ContextBuilder(cfg.budget.maxContextTokens)
         .add('statement', r.statement)
-        .add('task', `Referee the frozen manuscript with SHA-256 ${m.hash}. Report every issue with its exact location.`)
+        .add('task', `Referee the frozen manuscript with SHA-256 ${m.hash}. Report every issue with its exact location.\n${MECHANICAL_REVIEW_RULE}`)
         .add('dependencies', { text: tex, source: `manuscript-v${m.version}`, untrusted: true });
       if (w.formal) ctx.add('dependencies', { text: `Lean statement (${w.formal.verified ? 'kernel-checked' : 'NOT verified'}):\n${w.formal.statement}`, source: 'formal-statement' });
+      this.addResolvedIssues(ctx, resolved);
       return this.callModel(id, 'FINAL_REVIEW', s, SYSTEM['final-reviewer']!, ctx, ReviewOutput, signal, { freshSession: true, salt: m.hash });
     }));
     const blocked: NodeBlocked[] = []; const verdicts: Array<{ slot: string; verdict: string; issues: z.infer<typeof ReviewOutput>['issues'] }> = [];
     results.forEach((res, i) => {
       const s = slots[i]!;
       if (res.status === 'fulfilled') {
-        const v = enforceVerdict(res.value.value);
+        const ruled = applyReviewRules(res.value.value, { resolved, mechanicalVerified: true, sim: Retriever.similarity });
+        const v = ruled.verdict;
         // Same manuscript hash for every review is enforced by recording the hash we sent.
         const exists = this.store.get<Row>("SELECT id FROM reviews WHERE research_id = ? AND kind = 'final' AND slot = ? AND artifact_hash = ?", id, s.slot, m.hash);
-        if (!exists) this.saveReview(id, 'final', s, res.value.result, 'manuscript', `v${m.version}`, m.hash, v, res.value.value);
-        verdicts.push({ slot: s.slot, verdict: v, issues: res.value.value.issues });
+        if (!exists) this.saveReview(id, 'final', s, res.value.result, 'manuscript', `v${m.version}`, m.hash, v, res.value.value, ruled.issues, ruled.adjustments);
+        verdicts.push({ slot: s.slot, verdict: v, issues: ruled.issues.filter((i) => !i.duplicateOf) });
       } else if (res.reason instanceof NodeBlocked) blocked.push(res.reason);
       else throw res.reason;
     });
     if (blocked.length) throw new NodeBlocked(blocked.some((b) => b.kind === 'blocked') ? 'blocked' : 'handoff', `Final review incomplete: ${blocked.map((b) => b.message).join(' | ')}`, { handoffs: blocked.flatMap((b) => b.extra.handoffs ?? []), remedy: 'A missing reviewer is never treated as PASS. Import the handoff answer(s) or restore the provider, then resume.' });
     writeFileSync(join(r.workspace, 'reviews', `final-v${m.version}.json`), JSON.stringify({ manuscriptHash: m.hash, verdicts }, null, 2));
-    const allPass = verdicts.length === 3 && verdicts.every((v) => v.verdict === 'PASS');
+    // No majority vote under either policy: every required reviewer must PASS on this hash.
+    const allPass = policy ? verdicts.length === policy.length && verdicts.every((v) => v.verdict === 'PASS') : verdicts.length === 3 && verdicts.every((v) => v.verdict === 'PASS');
     const formalOk = cfg.mode !== 'strict-formal' || !!w.formal?.verified;
     const citationsOk = m.citationProblems === 0;
-    this.event(id, 'final.decision', { allPass, formalOk, citationsOk, verdicts: verdicts.map((v) => `${v.slot}:${v.verdict}`), reviewers: verdicts.length });
+    this.event(id, 'final.decision', { allPass, passedPolicy: allPass, policy: policy ?? 'triple', formalOk, citationsOk, verdicts: verdicts.map((v) => `${v.slot}:${v.verdict}`), reviewers: verdicts.length });
     if (allPass && formalOk && citationsOk) return 'NOVELTY_AUDIT';
-    if (verdicts.length < 3 && verdicts.every((v) => v.verdict === 'PASS') && formalOk && citationsOk) {
+    if (!policy && verdicts.length < 3 && verdicts.every((v) => v.verdict === 'PASS') && formalOk && citationsOk) {
       // Fewer than three reviewers (user skipped one): never a strict pass; continue but record it.
       this.event(id, 'final.degraded', { reviewers: verdicts.length, note: 'strict triple-review condition NOT met' });
       return 'NOVELTY_AUDIT';
@@ -706,6 +775,27 @@ export class ResearchEngine extends EventEmitter {
   }
   private bumpTool(id: string): void { this.store.incr(id, 'toolExecutions', 1); }
 
+  /**
+   * Escalating solver strategy: move to the next solver slot (roster order, cyclic). Only mathematical
+   * stuckness calls this; usage limits, sign-in and policy errors block the research instead.
+   * Returns false when the strategy is not `escalate` or there is no other solver.
+   */
+  private escalateSolver(id: string, reason: string): boolean {
+    const cfg = this.config(id); const w = this.working(id);
+    const solvers = this.slotsFor(id, 'solver').filter((s) => !w.skippedSlots[s.slot]);
+    if (cfg.solverStrategy !== 'escalate' || solvers.length < 2) return false;
+    const from = solvers[(w.activeSolver ?? 0) % solvers.length]!;
+    w.activeSolver = ((w.activeSolver ?? 0) + 1) % solvers.length; w.repairsThisSolver = 0; w.escalations = (w.escalations ?? 0) + 1;
+    this.store.saveWorking(id, w);
+    this.event(id, 'solver.escalated', { from: from.slot, to: solvers[w.activeSolver]!.slot, reason, escalations: w.escalations });
+    return true;
+  }
+
+  /** Ablation switches are honoured only inside the evaluation harness (MATHLAB_EVAL=1). */
+  ablations(id: string): { literature: boolean; adversarialReview: boolean } {
+    if (process.env.MATHLAB_EVAL !== '1') return { literature: true, adversarialReview: true };
+    return this.config(id).ablations;
+  }
   slotsFor(id: string, role: AgentSlot['role']): AgentSlot[] { return this.config(id).slots.filter((s) => s.role === role); }
   slotOrNull(id: string, slotOrRole: string): AgentSlot | null { const s = this.config(id).slots; return s.find((x) => x.slot === slotOrRole) ?? s.find((x) => x.role === slotOrRole) ?? null; }
   slot(id: string, slotOrRole: string): AgentSlot { const s = this.slotOrNull(id, slotOrRole); if (!s) throw new NodeBlocked('blocked', `no ${slotOrRole} slot configured`, { remedy: 'Configure it in Settings → Models.' }); return s; }
@@ -750,15 +840,39 @@ export class ResearchEngine extends EventEmitter {
     return cid;
   }
 
-  private saveReview(id: string, kind: 'adversarial' | 'final', slot: AgentSlot, result: ExecuteResult, artifactType: string, artifactId: string, artifactHash: string, verdict: string, value: z.infer<typeof ReviewOutput>): string {
+  /**
+   * Store a review. `issues` are the issues after the program's review rules (duplicates of resolved
+   * issues are stored with status DUPLICATE and never block; mechanical items keep their original
+   * severity in the JSON). The model's own verdict is kept as `modelVerdict`.
+   */
+  private saveReview(id: string, kind: 'adversarial' | 'final', slot: AgentSlot, result: ExecuteResult, artifactType: string, artifactId: string, artifactHash: string, verdict: string, value: z.infer<typeof ReviewOutput>, issuesIn?: AdjustedIssue[], adjustments: string[] = []): string {
     const rid = newId('rev'); const ts = nowIso();
+    const issues: AdjustedIssue[] = issuesIn ?? value.issues;
+    const stored = { ...value, issues, verdict, modelVerdict: value.verdict, ruleAdjustments: adjustments };
     this.store.tx(() => {
-      this.store.insert('reviews', { id: rid, research_id: id, kind, slot: slot.slot, provider: slot.provider, model: result.reportedModel ?? slot.model ?? null, artifact_type: artifactType, artifact_id: artifactId, artifact_hash: artifactHash, verdict, json: JSON.stringify({ ...value, verdict, modelVerdict: value.verdict, provenance: result.provenance, sessionId: result.sessionId }), created_at: ts });
-      for (const i of value.issues) this.store.insert('issues', { id: newId('iss'), review_id: rid, research_id: id, severity: i.severity, category: i.category, location: i.location, description: i.description, evidence: i.evidence, required_repair: i.requiredRepair, status: 'OPEN', created_at: ts });
+      this.store.insert('reviews', { id: rid, research_id: id, kind, slot: slot.slot, provider: slot.provider, model: result.reportedModel ?? slot.model ?? null, artifact_type: artifactType, artifact_id: artifactId, artifact_hash: artifactHash, verdict, json: JSON.stringify({ ...stored, provenance: result.provenance, sessionId: result.sessionId }), created_at: ts });
+      for (const i of issues) this.store.insert('issues', { id: newId('iss'), review_id: rid, research_id: id, severity: i.severity, category: i.category, location: i.location, description: i.description, evidence: i.evidence, required_repair: i.requiredRepair, status: i.duplicateOf ? 'DUPLICATE' : 'OPEN', resolved_by: i.duplicateOf ?? null, created_at: ts });
     });
-    writeFileSync(join(this.research(id).workspace, 'reviews', `${rid}.json`), JSON.stringify({ ...value, reviewId: rid, kind, reviewer: slot.slot, provider: slot.provider, reviewerModel: result.reportedModel ?? slot.model, artifactType, artifactId, artifactHash, verdict, modelVerdict: value.verdict, provenance: result.provenance }, null, 2), { flag: 'wx' });
-    this.event(id, 'review.saved', { review: rid, kind, slot: slot.slot, verdict, critical: value.issues.filter((i) => i.severity === 'CRITICAL').length, major: value.issues.filter((i) => i.severity === 'MAJOR').length, artifactHash });
+    writeFileSync(join(this.research(id).workspace, 'reviews', `${rid}.json`), JSON.stringify({ ...stored, reviewId: rid, kind, reviewer: slot.slot, provider: slot.provider, reviewerModel: result.reportedModel ?? slot.model, artifactType, artifactId, artifactHash, provenance: result.provenance }, null, 2), { flag: 'wx' });
+    const live = issues.filter((i) => !i.duplicateOf);
+    this.event(id, 'review.saved', { review: rid, kind, slot: slot.slot, verdict, modelVerdict: value.verdict, critical: live.filter((i) => i.severity === 'CRITICAL').length, major: live.filter((i) => i.severity === 'MAJOR').length, duplicates: issues.length - live.length, adjustments, artifactHash });
     return rid;
+  }
+
+  /** Issues of this review kind that an earlier round marked resolved (repair/revision addressed them). */
+  private resolvedIssues(id: string, kind: 'adversarial' | 'final'): ResolvedIssue[] {
+    return this.store.all<Row>("SELECT i.id, i.category, i.location, i.description, i.evidence, i.required_repair FROM issues i JOIN reviews v ON v.id = i.review_id WHERE i.research_id = ? AND v.kind = ? AND i.status = 'ADDRESSED' ORDER BY i.created_at", id, kind)
+      .map((r) => ({ id: String(r.id), category: String(r.category), location: String(r.location), description: String(r.description), evidence: r.evidence == null ? null : String(r.evidence), requiredRepair: r.required_repair == null ? null : String(r.required_repair) }));
+  }
+  private addResolvedIssues(ctx: ContextBuilder, resolved: ResolvedIssue[]): void {
+    if (!resolved.length) return;
+    ctx.add('issues', `RESOLVED ISSUES (raised earlier, marked resolved):\n${resolved.slice(-30).map((i) => `- [${i.id}] ${i.category} at ${i.location}: ${i.description}`).join('\n')}\n${RESOLVED_ISSUE_RULE}`);
+  }
+  /** Inputs of the mechanical manuscript check, from the stored Lean run. */
+  private mechanicsInput(id: string, tex: string) {
+    const w = this.working(id);
+    const { facts, source } = manuscriptLeanFacts(this, id);
+    return { tex, mode: this.config(id).mode, facts, leanSource: source, lockedStatement: w.formal?.aligned ? w.formal.statement : undefined };
   }
 
   async exportPartial(id: string, reason?: string): Promise<void> {

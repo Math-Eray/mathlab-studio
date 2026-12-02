@@ -46,6 +46,8 @@ export const Budget = z.object({
   maxToolExecutions: z.number().int().positive().default(500),
   maxRepairAttempts: z.number().int().positive().default(8),
   stagnationThreshold: z.number().int().positive().default(5),
+  /** Escalating solver strategy: repairs of one solver's candidate before switching to the next solver. */
+  escalateAfterRepairs: z.number().int().positive().default(3),
   paidApiFallback: z.literal(false).default(false), // fallback to paid API is never automatic
 });
 export type Budget = z.infer<typeof Budget>;
@@ -58,6 +60,24 @@ export const ResearchConfig = z.object({
   /** Axioms a Lean proof may depend on. Anything else fails verification. */
   trustedAxioms: z.array(z.string()).default(['propext', 'Classical.choice', 'Quot.sound']),
   requireHumanApproval: z.boolean().default(true),
+  /**
+   * How the solver slots are used. `parallel`: every solver works independently each round (original
+   * behaviour). `escalate`: one solver at a time, in roster order; the engine switches to the next solver
+   * only when the current one is stuck (no usable candidate, or its candidate still fails review after
+   * `budget.escalateAfterRepairs` repairs). Never triggered by usage limits, sign-in or policy errors.
+   */
+  solverStrategy: z.enum(['parallel', 'escalate']).default('parallel'),
+  /**
+   * Final-review policy. Unset: the original rule (three final reviewers, all PASS = strict triple pass).
+   * Set: exactly these final-reviewer slots review the frozen manuscript and ALL of them must PASS
+   * (at least one; no majority vote; a missing reviewer is never a pass). Recorded in the manifest.
+   */
+  finalReviewers: z.array(z.string()).min(1).optional(),
+  /**
+   * Evaluation-only ablation switches. Honoured ONLY when the process runs the evaluation harness
+   * (MATHLAB_EVAL=1); a normal research ignores them, so they cannot be used to skip a gate.
+   */
+  ablations: z.object({ literature: z.boolean().default(true), adversarialReview: z.boolean().default(true) }).default({ literature: true, adversarialReview: true }),
 });
 export type ResearchConfig = z.infer<typeof ResearchConfig>;
 

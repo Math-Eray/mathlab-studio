@@ -25,6 +25,10 @@ export interface MathlabSettings {
   antigravityPolicyAcknowledgement?: string;
   museEmail?: MuseEmailSettings;
   defaultSlots: AgentSlot[];
+  /** Used for new studies. `escalate` (default): one solver at a time, the next one only when it is stuck. */
+  solverStrategy?: 'parallel' | 'escalate';
+  /** Final-reviewer slots that must all PASS (default: Claude only). Unset in a study = original triple rule. */
+  finalReviewers?: string[];
 }
 
 export function settingsPath(): string { return join(mathlabHome(), 'settings.json'); }
@@ -46,14 +50,28 @@ export function defaultSlots(): AgentSlot[] {
     { slot: 'final:gpt', role: 'final-reviewer', ...gpt },
     { slot: 'final:gemini', role: 'final-reviewer', ...gemini },
     { slot: 'final:claude', role: 'final-reviewer', ...claude },
+    // Optional second final reviewer (used only when the final-review setting includes it).
+    { slot: 'final:muse', role: 'final-reviewer', provider: 'muse-email', billing: 'manual' },
     { slot: 'literature', role: 'literature', provider: 'muse-email', billing: 'manual' },
     { slot: 'novelty', role: 'novelty', provider: 'muse-email', billing: 'manual' },
   ];
 }
 export function loadSettings(): MathlabSettings {
-  const base: MathlabSettings = { workspaceRoot: join(mathlabHome(), 'research-projects'), runMode: 'subscription', defaultSlots: defaultSlots() };
+  // User preference (2026-12-01): one solver at a time with escalation; final review by Claude only (Muse optional).
+  const base: MathlabSettings = { workspaceRoot: join(mathlabHome(), 'research-projects'), runMode: 'subscription', defaultSlots: defaultSlots(), solverStrategy: 'escalate', finalReviewers: ['final:claude'] };
   if (!existsSync(settingsPath())) return base;
   try { return { ...base, ...JSON.parse(readFileSync(settingsPath(), 'utf8')) }; } catch { return base; }
+}
+/**
+ * Solver/final-review policy for a new study: the request's own choice, else the Settings default.
+ * A final-review list that names a slot missing from the study's roster is dropped (the study then uses
+ * the original triple rule) rather than blocking a study at its last step.
+ */
+export function policyFrom(b: { solverStrategy?: 'parallel' | 'escalate'; finalReviewers?: string[]; slots?: unknown }, s: MathlabSettings): { solverStrategy?: 'parallel' | 'escalate'; finalReviewers?: string[] } {
+  const slots = (Array.isArray(b.slots) ? b.slots : s.defaultSlots) as Array<{ slot?: unknown; role?: unknown }>;
+  const finals = new Set(slots.filter((x) => x.role === 'final-reviewer').map((x) => String(x.slot)));
+  const fr = b.finalReviewers ?? s.finalReviewers;
+  return { solverStrategy: b.solverStrategy ?? s.solverStrategy, finalReviewers: fr && fr.every((x) => finals.has(x)) ? fr : undefined };
 }
 export function saveSettings(s: MathlabSettings): void { ensureDir(mathlabHome()); writeFileSync(settingsPath(), JSON.stringify(s, null, 2)); }
 
