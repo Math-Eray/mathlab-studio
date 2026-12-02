@@ -25,6 +25,7 @@ import { ResearchGraphRecorder } from './research-graph.ts';
 import { BestFirstPolicy, decide } from './scheduler.ts';
 import { BranchManager, BranchBudgetExceeded } from './branches.ts';
 import { StrategyMemory, suspectsFalse, COUNTEREXAMPLE_STRATEGY } from './strategies.ts';
+import { ModelOutcomes, route, type RoutingTask, type ModelOutcome } from './routing.ts';
 import { buildNodeContext, ContextOverflow } from '../context/math-context.ts';
 import { canonicalStatement } from '../memory/hypergraph.ts';
 import { runPython } from '../tools/python.ts';
@@ -66,6 +67,7 @@ export interface Working {
     failedRoute: string; localRoute: string; candidate: string; review: string; slot: string; branch: string;
     queue: string[]; attempts: number; suspectFalse: boolean; issues: Record<string, string[]>;
     current?: { node: string; strategy: string; proof: string; usesAssumptions: string[] };
+    lastSlot?: string;
     patched: Record<string, { proof: string; strategy: string; review: string }>;
   };
 }
@@ -344,6 +346,10 @@ export class ResearchEngine extends EventEmitter {
     if (!w.roundOpen) { w.round += 1; w.candidatesThisRound = []; w.roundOpen = true; this.store.saveWorking(id, w); }
     this.store.run('UPDATE research SET round = ? WHERE id = ?', w.round, id);
     const available = this.slotsFor(id, 'solver').filter((s) => !w.skippedSlots[s.slot]);
+    if (cfg.solverStrategy === 'escalate' && w.activeSolver === undefined && cfg.routingPolicy !== 'static' && available.length > 1) {
+      const routed = this.routeSlot(id, 'PARALLEL_PROVING', available);
+      w.activeSolver = Math.max(0, available.findIndex((s) => s.slot === routed)); this.store.saveWorking(id, w);
+    }
     // Escalating strategy: only the active solver works; others are used only after it got stuck.
     const solvers = cfg.solverStrategy === 'escalate' ? available.slice((w.activeSolver ?? 0) % Math.max(1, available.length)).slice(0, 1) : available.slice(0, cfg.budget.maxParallelSolvers);
     if (!solvers.length) throw new NodeBlocked('blocked', 'No solver slot is available', { remedy: 'Configure at least one solver in Settings.' });
@@ -468,6 +474,7 @@ export class ResearchEngine extends EventEmitter {
       for (const n of graph.nodes(w.branchId)) if (n.kind === 'LEMMA' || n.kind === 'PROOF_STEP' || n.kind === 'THEOREM') if (n.status !== 'VERIFIED' && n.status !== 'SUPERSEDED') graph.setStatus(n.id, 'VERIFYING', { reviewedBy: reviewId });
       this.store.run('UPDATE candidates SET status = ? WHERE id = ?', 'REVIEW_PASSED', row.id);
       this.graph(id).reviewPassed(String(row.id), reviewId);
+      this.recordOutcome(id, String(row.slot), row.parent_candidate ? 'PROOF_REPAIR' : 'PARALLEL_PROVING', 'verified', reviewId);
       w.stagnation = 0; this.store.saveWorking(id, w); // substantive progress
       const wantLean = cfg.mode === 'strict-formal' || (!!w.formal?.aligned);
       return wantLean ? 'FORMAL_VERIFICATION' : 'MANUSCRIPT_GENERATION';
@@ -480,6 +487,7 @@ export class ResearchEngine extends EventEmitter {
     }
     this.store.run('UPDATE candidates SET status = ? WHERE id = ?', `REVIEW_${verdict}`, row.id);
     this.graph(id).reviewFailed(String(row.id), reviewId, value.issues.filter((i) => i.severity !== 'MINOR'));
+    this.recordOutcome(id, String(row.slot), row.parent_candidate ? 'PROOF_REPAIR' : 'PARALLEL_PROVING', 'rejected', reviewId);
     const sig = sha256(value.issues.filter((i) => i.severity !== 'MINOR').map((i) => `${i.location}|${i.category}`).sort().join(','));
     if (sig === w.lastIssueSignature) w.stagnation += 1; else w.stagnation = Math.max(0, w.stagnation - 1);
     w.lastIssueSignature = sig; this.store.saveWorking(id, w);
@@ -551,6 +559,7 @@ export class ResearchEngine extends EventEmitter {
     }
     writeFileSync(join(projectDir, 'formal-verification.json'), JSON.stringify(report, null, 2));
     this.event(id, 'lean.result', { attempt: w.formalAttempts, ok: report.ok, stage: report.stage, axioms: report.axioms, guard: report.guardIssues, mathlib: report.mathlib ?? null });
+    if (report.ok || ['compile', 'axioms', 'guard', 'statement-lock'].includes(report.stage)) this.recordOutcome(id, this.slot(id, 'formalizer').slot, 'FORMAL_VERIFICATION', report.ok ? 'verified' : 'rejected', `lean:${report.fileHash}`); // a missing toolchain is not the model's fault
     const graph = new ProofGraph(this.store, id);
     if (report.ok) {
       const vr = graph.addNode({ kind: 'VERIFICATION_RESULT', label: `Lean ${report.leanVersion.split(',')[0]}`, statement: w.formal.statement, status: 'VERIFIED', branchId: w.branchId, payload: { fileHash: report.fileHash, axioms: report.axioms, projectDir } });
@@ -753,6 +762,7 @@ export class ResearchEngine extends EventEmitter {
           lastErr = parsed.error;
           this.actions.end(aid, { state: 'FAILED', output: { rawText: result.text.slice(0, 20_000) }, reportedModel: result.reportedModel ?? null, resources, failureKind: 'SCHEMA', failure: lastErr });
           this.event(id, 'node.invalid_output', { node, slot: slot.slot, attempt, error: lastErr }, node);
+          if (['PARALLEL_PROVING', 'PROOF_REPAIR', 'LEMMA_PROVING', 'FORMAL_VERIFICATION'].includes(node)) this.recordOutcome(id, slot.slot, node as RoutingTask, 'invalid', aid);
           if (opts.lenient && raw && typeof raw === 'object') { /* fallthrough to retry */ }
           prompt = `${built.prompt}\n\n## FORMAT CORRECTION\nYour previous answer did not match the required JSON schema (${lastErr}). Answer again with one valid JSON object only.`;
           continue;
@@ -914,7 +924,9 @@ export class ResearchEngine extends EventEmitter {
         task: hunting ? 'Search for a counterexample to the TARGET lemma (it is a lemma of a candidate proof of the original statement).' : `Prove the TARGET lemma using the strategy: ${strategy}. It is a lemma of a candidate proof of the original statement; the referee objected to its previous proof (see open review issues).` });
     } catch (e) { if (e instanceof ContextOverflow) return this.abandonLemmaWork(id, e.message); throw e; }
     this.event(id, 'context.built', { node, tokens: nc.built.tokens, undefinedSymbols: nc.symbols.undefined, provenance: nc.provenance.length });
-    const slot = this.slotOrNull(id, lw.slot) ?? this.slotsFor(id, 'solver')[0]!;
+    const routedLemma = cfg.routingPolicy === 'static' ? null : this.routeSlot(id, 'LEMMA_PROVING', this.slotsFor(id, 'solver').filter((s) => !w.skippedSlots[s.slot]));
+    const slot = (routedLemma ? this.slotOrNull(id, routedLemma) : null) ?? this.slotOrNull(id, lw.slot) ?? this.slotsFor(id, 'solver')[0]!;
+    w.lemmaWork = { ...lw, lastSlot: slot.slot }; this.store.saveWorking(id, w);
     const { value } = await this.callModel(id, 'LEMMA_PROVING', slot, SYSTEM[hunting ? 'counterexample-hunter' : 'lemma-prover']!, nc.builder, LemmaAttemptOutput, signal, { salt: `${node}:${strategy}:${lw.attempts}` });
     const record = (outcome: 'success' | 'fail' | 'refuted' | 'no-counterexample', ref?: string) => sm.record({ researchId: id, nodeId: node, canonHash: n.canon_hash, signatureHash: n.signature_hash, domain, strategy, slot: slot.slot, outcome, evidenceRef: ref });
 
@@ -944,7 +956,7 @@ export class ResearchEngine extends EventEmitter {
       w.lemmaWork = { ...lw, attempts: lw.attempts + 1 }; this.store.saveWorking(id, w);
       return 'LEMMA_PROVING';
     }
-    w.lemmaWork = { ...lw, current: { node, strategy, proof: value.proof, usesAssumptions: value.usesAssumptions } }; this.store.saveWorking(id, w);
+    w.lemmaWork = { ...lw, lastSlot: slot.slot, current: { node, strategy, proof: value.proof, usesAssumptions: value.usesAssumptions } }; this.store.saveWorking(id, w);
     return 'LEMMA_REVIEW';
   }
 
@@ -960,7 +972,7 @@ export class ResearchEngine extends EventEmitter {
     const ruled = applyReviewRules(raw, { resolved: [], mechanicalVerified: false, sim: Retriever.similarity });
     const reviewId = this.saveReview(id, 'lemma', reviewer, result, 'lemma', cur.node, sha256(cur.proof), ruled.verdict, raw, ruled.issues, ruled.adjustments);
     const sm = new StrategyMemory(this.store); const domain = w.plan?.domains[0] ?? 'general';
-    const record = (outcome: 'success' | 'fail') => sm.record({ researchId: id, nodeId: cur.node, canonHash: n.canon_hash, signatureHash: n.signature_hash, domain, strategy: cur.strategy, slot: lw.slot, outcome, evidenceRef: reviewId });
+    const record = (outcome: 'success' | 'fail') => { sm.record({ researchId: id, nodeId: cur.node, canonHash: n.canon_hash, signatureHash: n.signature_hash, domain, strategy: cur.strategy, slot: lw.lastSlot ?? lw.slot, outcome, evidenceRef: reviewId }); this.recordOutcome(id, lw.lastSlot ?? lw.slot, 'LEMMA_PROVING', outcome === 'success' ? 'verified' : 'rejected', reviewId); };
     if (ruled.verdict !== 'PASS') {
       record('fail');
       const fa = g.addNode({ kind: 'FailedAttempt', label: `Rejected: ${cur.strategy} proof of ${n.label}`, statement: raw.summary, payload: { strategy: cur.strategy, lemma: cur.node, review: reviewId } }).id;
@@ -1011,6 +1023,19 @@ export class ResearchEngine extends EventEmitter {
     } catch (e) { this.actions.end(aid, { state: 'FAILED', failureKind: 'ROLLBACK', failure: (e as Error).message }); throw e; }
   }
 
+  /** Phase 3b: choose a slot for a task with the research's routing policy; the decision is logged. */
+  private routeSlot(id: string, task: RoutingTask, slots: AgentSlot[], exclude: string[] = []): string | null {
+    const cfg = this.config(id); const w = this.working(id);
+    const d = route({ outcomes: new ModelOutcomes(this.store), policy: cfg.routingPolicy, task, domain: w.plan?.domains[0] ?? 'general', slots, runMode: cfg.runMode, rules: cfg.routingRules, exclude, seed: `${id}|${task}|${w.round}|${w.escalations ?? 0}|${w.lemmaWork?.attempts ?? 0}` });
+    this.event(id, 'routing.decision', d ?? { policy: cfg.routingPolicy, task, chosen: null, reason: 'no allowed slot' });
+    return d?.chosen ?? null;
+  }
+  /** Phase 3b: a verification outcome for the model behind a slot (used by calibrated / Thompson routing). */
+  private recordOutcome(id: string, slotName: string, task: RoutingTask, outcome: ModelOutcome, ref?: string): void {
+    const s = this.slotOrNull(id, slotName); if (!s) return;
+    new ModelOutcomes(this.store).record({ researchId: id, slot: s.slot, provider: s.provider, model: s.model ?? null, task, domain: this.working(id).plan?.domains[0] ?? 'general', outcome, evidenceRef: ref });
+  }
+
   /** The research's hypergraph recorder (Phase 2a). */
   graph(id: string): ResearchGraphRecorder { return new ResearchGraphRecorder(this.store, id, (type, payload) => this.event(id, type, payload)); }
 
@@ -1042,7 +1067,8 @@ export class ResearchEngine extends EventEmitter {
     const solvers = this.slotsFor(id, 'solver').filter((s) => !w.skippedSlots[s.slot]);
     if (cfg.solverStrategy !== 'escalate' || solvers.length < 2) return false;
     const from = solvers[(w.activeSolver ?? 0) % solvers.length]!;
-    w.activeSolver = ((w.activeSolver ?? 0) + 1) % solvers.length; w.repairsThisSolver = 0; w.escalations = (w.escalations ?? 0) + 1;
+    const routed = cfg.routingPolicy === 'static' ? null : this.routeSlot(id, 'PARALLEL_PROVING', solvers, [from.slot]);
+    w.activeSolver = routed ? solvers.findIndex((s) => s.slot === routed) : ((w.activeSolver ?? 0) + 1) % solvers.length; w.repairsThisSolver = 0; w.escalations = (w.escalations ?? 0) + 1;
     this.store.saveWorking(id, w);
     this.event(id, 'solver.escalated', { from: from.slot, to: solvers[w.activeSolver]!.slot, reason, escalations: w.escalations });
     return true;

@@ -86,6 +86,14 @@ export const ResearchConfig = z.object({
    */
   searchPolicy: z.enum(['v1-linear', 'best-first']).default('v1-linear'),
   /**
+   * Model routing (Phase 3b): which of the configured solver slots does a task. `static` = roster order (v1). The other
+   * policies use verification outcomes recorded across studies (never model confidence). Routing never moves work onto
+   * a paid API slot and never routes around a usage limit (the research blocks as before).
+   */
+  routingPolicy: z.enum(['static', 'rule-based', 'calibrated', 'thompson']).default('static'),
+  /** For `rule-based`: domain (as named by the planner) → preferred solver slots, in order. */
+  routingRules: z.record(z.string(), z.array(z.string())).default({}),
+  /**
    * Evaluation-only ablation switches. Honoured ONLY when the process runs the evaluation harness
    * (MATHLAB_EVAL=1); a normal research ignores them, so they cannot be used to skip a gate.
    */

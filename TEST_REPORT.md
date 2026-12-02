@@ -116,3 +116,18 @@ a suspected-false lemma gets a counterexample hunt, a sandbox-confirmed one refu
 again; non-local objection → v1 repair; v1-linear never does lemma work; S-8 pinned; measured context sizes
 (477 vs 1,760 tokens, same calls). Scheduler tests now use a proof-step objection so they keep testing repair vs
 alternatives.
+
+## Phase 3b — routing and knowledge banks, 2026-12-01 (branch `mathlab-2.0/phase-3`)
+
+| Check | Result |
+|---|---|
+| `npm run test:mathlab` | 160 passed, 1 skipped |
+| `npm run typecheck`, `npm run build` | pass |
+| Mock eval `full`: A, B, C escalate+final:claude, C parallel+triple, C escalate + best-first | 15 / 17 / 80 / 115 / 80 calls, same pass counts as the v1.0 baseline |
+
+New tests (`routing.test.ts`, 10): static = roster order; API slots excluded in subscription and hybrid mode;
+calibrated follows verified outcomes with domain → task scoping; rule-based; Thompson reproducible and exploring less
+with more evidence; synthetic two-arm simulation (static 70 / calibrated 113 / Thompson 107 of 200); engine: escalate +
+calibrated starts with the better-recorded solver and records the review outcome, static logs no routing; knowledge
+banks: tiers, frontier, exact-first search, revoke hides from search and reuse (and unrevoke restores), strategy list /
+delete / export through the API.

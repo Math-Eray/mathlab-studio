@@ -57,6 +57,7 @@ CREATE INDEX IF NOT EXISTS hg_premise_lookup ON hg_route_premises(premise_id);
 CREATE TABLE IF NOT EXISTS hg_edges (
   id TEXT PRIMARY KEY, research_id TEXT NOT NULL, src TEXT NOT NULL, dst TEXT NOT NULL, type TEXT NOT NULL,
   payload_json TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL, UNIQUE (src, dst, type));
+CREATE TABLE IF NOT EXISTS kb_revocations (node_id TEXT PRIMARY KEY, reason TEXT NOT NULL, revoked_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS hg_snapshots (id TEXT PRIMARY KEY, research_id TEXT NOT NULL, label TEXT, hash TEXT NOT NULL, json TEXT NOT NULL, created_at TEXT NOT NULL);
 `;
 
@@ -289,7 +290,7 @@ export class ResearchHypergraph {
   // ─── Cross-research reuse ─────────────────────────────────────────────────────
   /** Established statements from any research with the same canonical statement AND the same signature. */
   findReusable(statement: string, signature: Signature = {}, atLeast: EvidenceLevel = this.threshold): HgNode[] {
-    return this.store.all<HgNode>("SELECT * FROM hg_nodes WHERE canon_hash = ? AND signature_hash = ? AND status = 'ESTABLISHED' AND research_id <> ?", sha256(canonicalStatement(statement)), signatureHash(signature), this.researchId)
+    return this.store.all<HgNode>("SELECT * FROM hg_nodes WHERE canon_hash = ? AND signature_hash = ? AND status = 'ESTABLISHED' AND research_id <> ? AND id NOT IN (SELECT node_id FROM kb_revocations)", sha256(canonicalStatement(statement)), signatureHash(signature), this.researchId)
       .filter((n) => rank(n.level) >= rank(atLeast));
   }
   /** Import an established node from another research as direct evidence (level kept, provenance recorded). */
@@ -297,6 +298,7 @@ export class ResearchHypergraph {
     const src = this.mustNode(sourceId);
     if (src.research_id === this.researchId) throw new HypergraphError('reuse is for nodes of another research');
     if (src.status !== 'ESTABLISHED') throw new HypergraphError('only established statements can be reused');
+    if (this.store.get('SELECT 1 FROM kb_revocations WHERE node_id = ?', sourceId)) throw new HypergraphError('this statement was revoked from the knowledge bank');
     if (signatureHash(opts.signature) !== src.signature_hash) throw new HypergraphError('definitions/assumptions differ: not the same statement, cannot reuse');
     const level = src.level === 'GIVEN' ? 'REVIEWED' : src.level; // another problem's hypotheses are not given here
     const { id } = this.addNode({ kind: opts.kind ?? (src.kind as HgNodeKind), label: opts.label ?? src.label, statement: src.statement, signature: opts.signature, branchId: opts.branchId, payload: { reusedFrom: { research: src.research_id, node: src.id, level: src.level } }, direct: { level, ref: `reuse:${src.research_id}/${src.id}` } });

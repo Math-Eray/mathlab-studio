@@ -33,6 +33,11 @@ Same referee objection at lemma L1, same number of calls (2): repair-phase conte
 1,760 with full repair + full re-review (−73 %). One toy-sized candidate; the saving grows with candidate size but has
 not been measured on a suite. The mock suite has no failing reviews, so the local repair is never triggered there.
 
+## Phase 3b: routing (synthetic simulation, not a benchmark)
+Two slots with fixed success probabilities 0.3 (first in the roster) and 0.6, 200 rounds, identical random coin
+sequence: verified outcomes static 70, calibrated 113, Thompson 107 (ideal ≈ 120). Evidence for the routing mechanics
+only. On the mock suite every review passes, so routing cannot change anything there; real models are needed.
+
 ## Real-model baseline
 Approved by the user (D-002). Has to run on the user's Mac, where the CLIs are signed in; always with a hard limit, e.g.
 `npm run mathlab:eval -- --real --config A --suite smoke --max-calls 3 --yes`, then config C on `smoke` with
