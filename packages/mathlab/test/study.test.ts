@@ -1,0 +1,93 @@
+/** Talking to a study, researcher guidance, per-step models, retrieval relevance and entry-point defaults. */
+import { describe, expect, it } from 'vitest';
+import { setup, defaultRouter, mockSlots, type Router } from './testkit.ts';
+import { StudyChat } from '../src/engine/chat.ts';
+import { ExperienceLibrary, queryTerms } from '../src/experience/library.ts';
+import { mergeEntries } from '../src/experience/markdown.ts';
+import { MuseDiscovery } from '../src/discovery/discovery.ts';
+import { createApp } from '../src/server/app.ts';
+
+const problem = { title: 'Sum of the first n odd numbers', statement: 'Prove that for every integer $n \\ge 1$, $\\sum_{k=1}^{n} (2k-1) = n^2$.' };
+const chatRouter: Router = (node, slot, call, prompt) => (node === 'CHAT' ? `MOCK reply. I can see the statement: ${/FROZEN STATEMENT[^\n]*\n([^\n]+)/.exec(prompt)?.[1]?.slice(0, 40)}` : defaultRouter(node, slot, call, prompt));
+const until = async (f: () => boolean, ms = 3000) => { const t = Date.now(); while (!f() && Date.now() - t < ms) await new Promise((r) => setTimeout(r, 20)); };
+
+describe('talking to a study', () => {
+  it('answers with the study context through the chosen model, and keeps the conversation', async () => {
+    const { engine, mocks } = setup(chatRouter);
+    const id = engine.create(problem, { slots: mockSlots() });
+    const chat = new StudyChat(engine);
+    const { replyId } = chat.ask(id, { message: '这一步卡在哪？', provider: 'mock-claude', model: 'm', effort: 'high' });
+    await until(() => chat.messages(id).find((m) => m.id === replyId)?.status !== 'pending');
+    const reply = chat.messages(id).find((m) => m.id === replyId)!;
+    expect(reply.status).toBe('done'); expect(String(reply.text)).toMatch(/MOCK reply\. I can see the statement: Prove that for every integer/);
+    const call = mocks['mock-claude']!.calls.find((c) => c.tag?.startsWith('CHAT-'))!;
+    expect(call.prompt).toMatch(/CONVERSATION SO FAR:\nRESEARCHER: 这一步卡在哪？/); expect(call.prompt).toMatch(/STATE: CREATED/);
+    expect(engine.research(id).state).toBe('CREATED'); // chat never moves the study
+  });
+
+  it('guidance reaches every later step as researcher guidance; it can be removed', async () => {
+    const { engine, mocks } = setup(chatRouter);
+    const id = engine.create(problem, { slots: mockSlots(), mode: 'exploratory' });
+    const chat = new StudyChat(engine);
+    chat.ask(id, { message: 'Try induction on n first.', provider: 'mock-claude', asGuidance: true });
+    expect(chat.guidance(id).map((g) => g.text)).toEqual(['Try induction on n first.']);
+    await engine.run(id);
+    const planning = mocks['mock-claude']!.calls.find((c) => c.tag?.startsWith('PLANNING'))!;
+    expect(planning.prompt).toMatch(/RESEARCHER GUIDANCE[^\n]*\n- Try induction on n first\./);
+    const g = chat.guidance(id)[0]!; chat.removeGuidance(id, g.id);
+    expect(chat.guidance(id)).toEqual([]);
+  }, 60_000);
+
+  it('a manual-handoff model cannot chat; the reply says so instead of hanging', async () => {
+    const { engine } = setup(chatRouter);
+    const id = engine.create(problem, { slots: mockSlots() });
+    const chat = new StudyChat(engine);
+    const { replyId } = chat.ask(id, { message: 'hi', provider: 'muse-handoff' });
+    await until(() => chat.messages(id).find((m) => m.id === replyId)?.status !== 'pending');
+    const r = chat.messages(id).find((m) => m.id === replyId)!;
+    expect(r.status).toBe('failed'); expect(String(r.error)).toMatch(/manual handoff/);
+  });
+
+  it('API: chat, guidance and the sources the study uses', async () => {
+    const { engine } = setup(chatRouter);
+    const app = createApp(engine); const H = { host: '127.0.0.1:4747' }; const J = { ...H, 'content-type': 'application/json' };
+    const id = engine.create(problem, { slots: mockSlots() });
+    expect((await app.request(`/api/v1/research/${id}/chat`, { method: 'POST', headers: J, body: JSON.stringify({ message: 'x', provider: 'nope' }) })).status).toBe(400);
+    const ok = await (await app.request(`/api/v1/research/${id}/chat`, { method: 'POST', headers: J, body: JSON.stringify({ message: 'Focus on the base case', provider: 'mock-gpt', asGuidance: true }) })).json() as { replyId: string };
+    expect(ok.replyId).toMatch(/^msg_/);
+    const src = await (await app.request(`/api/v1/research/${id}/sources`, { headers: H })).json() as { guidance: number; strategy: { production: string }; policy: { solverStrategy: string } };
+    expect(src.guidance).toBe(1); expect(src.strategy.production).toBe('v0-defaults'); expect(src.policy.solverStrategy).toBeTruthy();
+  });
+
+  it('models can be changed while a study runs (applies from the next call)', () => {
+    const { engine } = setup(defaultRouter);
+    const id = engine.create(problem, { slots: mockSlots() });
+    (engine as unknown as { running: Map<string, AbortController> }).running.set(id, new AbortController());
+    const slots = mockSlots().map((s) => (s.role === 'planner' ? { ...s, provider: 'mock-gpt' } : s));
+    expect(() => engine.updateSlots(id, slots)).not.toThrow();
+    expect(engine.config(id).slots.find((s) => s.role === 'planner')!.provider).toBe('mock-gpt');
+  });
+});
+
+describe('experience relevance', () => {
+  it('generic words do not make entries relevant; a shared mathematical term does', () => {
+    const { store } = setup(defaultRouter); const lib = new ExperienceLibrary(store);
+    const e = (key: string, title: string, statement: string) => ({ key, title, statement, category: 'lemma' as const, domain: 'number-theory', verification: 'FORMALLY_VERIFIED' as never, tags: [], evidence: {} });
+    mergeEntries(store, [e('a', 'Prime divisors of a solution', 'If a prime divides both a + b and the research project solution then it divides the original problem'), e('b', 'Sigma is multiplicative', 'The divisor sum sigma_k is multiplicative.')], lib, { origin: 'seed', locallyVerified: new Set(['a', 'b']) });
+    const q = 'Open subproblem in the research project “OEIS A063880 — $\\sigma(n) = 2\\cdot\\mathrm{usigma}(n)$”: solutions at infinity';
+    expect(queryTerms(q)).not.toContain('research');
+    expect(lib.retrieve({ text: q }).map((x) => x.key)).toEqual(['b']);
+  });
+});
+
+describe('entry-point studies follow Settings and the released strategy', () => {
+  it('a study started from discovery gets the configured solver strategy and final reviewers', async () => {
+    const { engine } = setup(defaultRouter);
+    const d = new MuseDiscovery(engine, { search: async (queries) => ({ queries, records: [], databases: [{ name: 'x', ok: true, count: 0 }] }), verifyIds: false });
+    const r = await d.create({}); await d.importAnswer(String(r.id), JSON.stringify({ candidates: [{ candidateId: 'M', title: 'MOCK problem', statement: 'MOCK statement long enough here', domain: 'number theory', source: { title: 's' }, currentStatus: 'open', potentialContribution: 'a mock contribution', techniques: ['t'], initialLemmas: ['l'], difficulty: 'low', computation: 'none', formalization: 'easy', novelty: 'none known', confidence: 0.5 }] }));
+    const c = d.candidates(String(r.id))[0]!; await d.verify(String(c.id));
+    const { researchId } = await d.start(String(c.id), { slots: mockSlots(), autoStart: false, config: { solverStrategy: 'escalate', finalReviewers: ['final:claude'] } });
+    const cfg = engine.config(researchId!) as { solverStrategy: string; finalReviewers?: string[] };
+    expect(cfg.solverStrategy).toBe('escalate'); expect(cfg.finalReviewers).toEqual(['final:claude']);
+  });
+});

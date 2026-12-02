@@ -131,3 +131,9 @@ Sidebar → **New research**:
 ## Seed research memory
 
 `npm run mathlab -- memory seed` rebuilds the seed library from the public sources listed in `docs/memory-seed/MEMORY_SOURCE_INDEX.md`. It reads them from `~/.mathlab/seed-sources/`; Mathlib comes from MathLab's own installation. Re-running it is incremental. The zip `~/.mathlab/seed/v1/mathlab-research-memory-seed-v1.zip` can be imported on another computer, where everything starts unverified.
+
+## Choosing models per step, following the run, talking to the research
+- **Per step:** on a study's Progress page, each step on the route shows its model. Click a step to choose, on the right, which model and reasoning level each role in that step uses. You can change it while the study runs; the change applies from the next model call.
+- **Exactly where it is:** under “Now” you see the internal step, the model working on it, how long it has been running, its output as it streams in, and the latest sub-steps.
+- **What the study uses:** the strategy version, prover and final-review policy, skills, recovery report or prior work, your guidance, and which experience entries were put into the context.
+- **Talk to the research:** open it from the study header. Pick any automated model; it answers from this study's context and never changes the study by itself. Tick “As guidance” (or click “Use as guidance” under a reply), and every later step sees that direction. Remove guidance at any time.

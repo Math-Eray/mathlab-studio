@@ -37,6 +37,22 @@ export const DOMAINS: Record<string, { code: string; title: string; match: RegEx
   'formal-methods': { code: 'FM', title: 'Formal Theorem Proving', match: /\blean\b|mathlib|tactic|formaliz|formalis/i },
   general: { code: 'GN', title: 'General', match: /$^/ },
 };
+const STOP = new Set('the and for with that this from into onto over under than then whether every each some any all has have had are was were been being which who whom whose what when where why how not but nor also only such its their there these those our your his her its one two three open subproblem research project original problem prove show shows proof proved true false holds hold given let suppose assume statement conjecture result results case cases solution solutions solve exists exist integer integers number numbers positive natural real complex function functions set sets let mathrm mathbb cdot implies iff frac left right text quad pmod mod equiv leq geq neq sum prod ldots dots'.split(' '));
+/** Content terms of a query: words and LaTeX command names (\sigma → sigma), minus generic words; at most 16. */
+export function queryTerms(text: string): string[] {
+  const words = text.toLowerCase().replace(/\\([a-z]+)/g, ' $1 ').replace(/[^a-z0-9\u00c0-\u024f]+/g, ' ').split(' ').filter((t) => t.length > 2 && !STOP.has(t) && !/^\d+$/.test(t));
+  return [...new Set(words)].slice(0, 16);
+}
+
+/** Terms that are mathematical in the query: LaTeX command names, words inside $…$, OEIS ids. */
+export function mathTerms(text: string): Set<string> {
+  const out = new Set<string>();
+  for (const m of text.matchAll(/\\([a-zA-Z]{3,})/g)) if (!STOP.has(m[1]!.toLowerCase())) out.add(m[1]!.toLowerCase());
+  for (const m of text.matchAll(/\$([^$]+)\$/g)) for (const w of queryTerms(m[1]!)) out.add(w);
+  for (const m of text.matchAll(/\bA\d{6}\b/g)) out.add(m[0].toLowerCase());
+  return out;
+}
+
 export function detectDomain(text: string): string {
   for (const [k, d] of Object.entries(DOMAINS)) if (k !== 'general' && d.match.test(text)) return k;
   return 'general';
@@ -188,11 +204,21 @@ export class ExperienceLibrary {
     const limit = q.limit ?? 8;
     const scored = new Map<string, { e: Experience; score: number; why: string[] }>();
     const add = (e: Experience, s: number, why: string) => { const cur = scored.get(e.id) ?? { e, score: 0, why: [] }; cur.score += s; cur.why.push(why); scored.set(e.id, cur); };
-    const terms = q.text.replace(/["*():^\-]/g, ' ').split(/\s+/).filter((t) => t.length > 2).slice(0, 14);
+    const terms = queryTerms(q.text);
     if (terms.length) {
       try {
-        for (const r of this.store.all<Row & { s: number }>('SELECT e.*, bm25(experiences_fts) AS s FROM experiences_fts JOIN experiences e ON e.id = experiences_fts.id WHERE experiences_fts MATCH ? AND e.revoked_at IS NULL LIMIT 60', terms.map((t) => `"${t}"`).join(' OR ')))
-          add(this.fromRow(r), 1 / (1 + Math.abs(Number(r.s))), 'text');
+        // A text match must share enough distinct content terms with the query (one shared generic word is not relevance).
+        const need = terms.length >= 6 ? 3 : terms.length >= 3 ? 2 : 1;
+        // …except a rare mathematical term (a LaTeX command name, a word inside $…$, an OEIS id), which is relevant alone.
+        const math = mathTerms(q.text);
+        const total = Number(this.store.get<{ n: number }>('SELECT COUNT(*) AS n FROM experiences')?.n ?? 0) || 1;
+        const rare = new Set([...math].filter((t) => { try { const df = Number(this.store.get<{ n: number }>('SELECT COUNT(*) AS n FROM experiences_fts WHERE experiences_fts MATCH ?', `"${t}"`)?.n ?? 0); return df > 0 && (df <= 3 || df / total < 0.05); } catch { return false; } }));
+        for (const r of this.store.all<Row & { s: number }>('SELECT e.*, bm25(experiences_fts) AS s FROM experiences_fts JOIN experiences e ON e.id = experiences_fts.id WHERE experiences_fts MATCH ? AND e.revoked_at IS NULL LIMIT 120', terms.map((t) => `"${t}"`).join(' OR '))) {
+          const hay = `${r.title} ${r.statement} ${r.tags_json}`.toLowerCase().replace(/\\([a-z]+)/g, ' $1 ');
+          const shared = terms.filter((t) => new RegExp(`(^|[^a-z0-9])${t}([^a-z0-9]|$)`).test(hay)).length;
+          const sharedRare = terms.some((t) => rare.has(t) && new RegExp(`(^|[^a-z0-9])${t}([^a-z0-9]|$)`).test(hay));
+          if (shared >= need || sharedRare) add(this.fromRow(r), (shared / terms.length) * (1 / (1 + Math.abs(Number(r.s))) + 0.5), `text (${shared} terms)`);
+        }
       } catch { /* malformed query */ }
     }
     for (const e of this.list()) {

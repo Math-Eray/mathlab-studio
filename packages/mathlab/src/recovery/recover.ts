@@ -193,7 +193,7 @@ export function sandboxedRebuild(dir: string, opts: { timeoutMs?: number } = {})
   };
 }
 
-export interface ContinueOptions { repoDir?: string; optionId?: string; slots: AgentSlot[]; mode?: 'exploratory' | 'strict-formal'; autoStart?: boolean; force?: boolean; projectDir?: string }
+export interface ContinueOptions { config?: Record<string, unknown>; repoDir?: string; optionId?: string; slots: AgentSlot[]; mode?: 'exploratory' | 'strict-formal'; autoStart?: boolean; force?: boolean; projectDir?: string }
 
 /** Turn a recovery into a MathLab study (or continue the exact checkpoint) and remember the project link for sync. */
 export async function continueResearch(engine: ResearchEngine, p: DiscoveredProject, r: RecoveryResult, reportDir: string, o: ContinueOptions): Promise<{ researchId: string; resumed: boolean; duplicateOf?: { researchId: string; title: string } }> {
@@ -212,7 +212,7 @@ export async function continueResearch(engine: ResearchEngine, p: DiscoveredProj
   const statement = opt && opt.kind !== 'overall'
     ? `${opt.kind === 'subproblem' ? 'Open subproblem' : opt.kind === 'generalize' ? 'Generalize the established result' : opt.kind === 'improve-theorem' ? 'Improve the proof of' : opt.kind === 'lean-completion' ? 'Lean formalization task' : 'Computational certificate task'} in the research project “${p.title}” (original problem: ${p.conjecture || p.title}):\n\n${opt.statement}`
     : (p.conjecture || p.title);
-  const id = engine.create({ title: `[${p.id}] ${mathSafeSlice((opt?.title ?? 'Continue research').replace(/\*\*/g, ''), 140)}`, statement, inputKind: 'conjecture' }, { slots: o.slots, mode: o.mode ?? 'exploratory' });
+  const id = engine.create({ title: `[${p.id}] ${mathSafeSlice((opt?.title ?? 'Continue research').replace(/\*\*/g, ''), 140)}`, statement, inputKind: 'conjecture' }, { ...(o.config ?? {}), slots: o.slots, mode: o.mode ?? 'exploratory' } as never);
   const ws = engine.research(id).workspace;
   const dest = join(ws, 'recovery'); cpSync(reportDir, dest, { recursive: true });
   const g = new ResearchHypergraph(engine.store, id);
