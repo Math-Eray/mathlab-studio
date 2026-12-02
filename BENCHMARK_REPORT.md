@@ -60,3 +60,17 @@ Not run yet — no claim about real-model performance can be made before it is.
 ## Public benchmarks
 Not run yet. Licence status (COMPETITIVE_RESEARCH.md): miniF2F Lean 4 port and ProofNet are MIT, formal-conjectures is
 Apache-2.0 — usable in Phase 5; PutnamBench and `openai/miniF2F` need a licence check first.
+
+## Phase 7: verifier trust suite with the real Lean kernel
+Lean 4.36.0 (kernel, no Mathlib), cloud workspace: **false acceptance 0/24 (95 % Wilson CI 0–13.8 %), false rejection
+0/5 (CI 0–43.5 %), 0 undecided** — every attack, including the two kernel-level ones, rejected; every honest proof accepted.
+
+## Phase 7: mock suite with the real Lean kernel
+Mock models (labelled), real Lean: strict solve rate A 11/15 (73 %, CI 48–89 %), B 13/15 (87 %, CI 62–96 %), C (escalate,
+final:claude) 13/15, C (parallel, triple review) 13/15; formal verification of the 5 Lean problems A 3/5, B and C 5/5.
+These numbers check the pipeline end to end with a real kernel; they say nothing about real-model performance.
+Two identical runs of B gave identical per-problem status and call counts (reproducibility).
+
+## Phase 7: performance
+See FINAL_AUDIT.md §3 (`scripts/perf.ts`): hypergraph insertion fixed from quadratic (100 ms/node at 2 000) to linear
+(1.2–1.9 ms/node up to 10 000).

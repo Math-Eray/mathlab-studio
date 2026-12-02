@@ -1,17 +1,17 @@
 /** Phase 4b — Lean statement-context guard, formal equivalence, blind back-translation, independent formalization,
  *  human confirmation basis, verification certificate. */
 import { describe, expect, it } from 'vitest';
-import { spawnSync } from 'node:child_process';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { statementContextIssues, verifyLean } from '../src/tools/lean.ts';
+import { leanBinary, statementContextIssues, verifyLean } from '../src/tools/lean.ts';
 import { theoremToProp, checkEquivalence } from '../src/tools/lean-equivalence.ts';
 import { verificationCertificate } from '../src/export/certificate.ts';
 import { setup, defaultRouter, type Router } from './testkit.ts';
 
 const LOCKED = 'theorem mathlab_main (n : Nat) (h : 1 ≤ n) : 0 < n';
-const hasLean = spawnSync('sh', ['-c', 'command -v lean']).status === 0;
+// Same resolution as the code under test (PATH, MATHLAB_LEAN_BIN, ~/.elan/bin), so "no Lean" tests never run against a real Lean.
+const hasLean = (await leanBinary()) !== null;
 
 describe('statement-context guard', () => {
   const rules = (src: string) => statementContextIssues(src, LOCKED).map((i) => i.rule);
@@ -51,8 +51,15 @@ describe('formal equivalence', () => {
     const dir = mkdtempSync(join(tmpdir(), 'ml-eq-real-'));
     const eq = await checkEquivalence(LOCKED, 'theorem mathlab_main (n : Nat) : 1 ≤ n → 0 < n', { workDir: dir, trustedAxioms: ['propext', 'Classical.choice', 'Quot.sound'] });
     expect(eq.status).toBe('PROVED_EQUIVALENT');
+    // A narrowed statement is also TRUE, and two true propositions are logically equivalent: automation could "prove" the
+    // equivalence by proving both sides. That must not count (found when this test first ran with real Lean).
     const weaker = await checkEquivalence(LOCKED, 'theorem mathlab_main (n : Nat) (h : 2 ≤ n) : 0 < n', { workDir: dir, trustedAxioms: ['propext', 'Classical.choice', 'Quot.sound'] });
-    expect(weaker.status).toBe('NOT_PROVED');
+    expect(weaker.status).toBe('TRIVIAL');
+    expect(weaker.trivialSides!.length).toBeGreaterThan(0);
+    // two different, non-trivial statements (neither provable by automation): not equivalent, not proved
+    const hard = 'theorem mathlab_main (f : Nat → Nat) (h : ∀ x, f (f x) = x) : ∀ y, ∃ x, f x = y';
+    const other = 'theorem mathlab_main (f : Nat → Nat) (h : ∀ x, f (f x) = x) : ∀ x y, f x = f y → x = y';
+    expect((await checkEquivalence(hard, other, { workDir: dir, trustedAxioms: ['propext', 'Classical.choice', 'Quot.sound'] })).status).toBe('NOT_PROVED');
   }, 300_000);
 });
 

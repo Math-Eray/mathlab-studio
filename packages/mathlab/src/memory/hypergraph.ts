@@ -107,7 +107,7 @@ export class ResearchHypergraph {
     if (n.status === 'SUPERSEDED') throw new HypergraphError(`node ${id} is superseded; attach evidence to the current version`);
     if (rank(level) <= rank(n.direct_level)) return [];
     this.store.run('UPDATE hg_nodes SET direct_level = ?, direct_ref = ?, updated_at = ? WHERE id = ?', level, ref ?? null, nowIso(), id);
-    return this.recompute([id]);
+    return this.recompute([id], false);
   }
 
   // ─── Edges ────────────────────────────────────────────────────────────────────
@@ -133,7 +133,7 @@ export class ResearchHypergraph {
     const id = newId('hr'); const ts = nowIso();
     this.store.insert('hg_routes', { id, research_id: this.researchId, target: r.target, label: r.label, strategy: r.strategy ?? null, step_level: r.step?.level ?? 'NONE', step_ref: r.step?.ref ?? null, status: 'OPEN', level: 'NONE', failure_json: null, branch_id: r.branchId ?? null, payload_json: JSON.stringify(r.payload ?? {}), created_at: ts, updated_at: ts });
     for (const p of premises) this.store.run('INSERT INTO hg_route_premises (route_id, premise_id) VALUES (?,?)', id, p);
-    this.recompute([r.target]);
+    this.recompute([r.target], false);
     return id;
   }
   route(id: string): HgRoute | undefined {
@@ -152,7 +152,7 @@ export class ResearchHypergraph {
     if (r.status === 'FAILED' || r.status === 'STALE') throw new HypergraphError(`route ${routeId} is ${r.status}`);
     if (rank(level) <= rank(r.step_level)) return [];
     this.store.run('UPDATE hg_routes SET step_level = ?, step_ref = ?, updated_at = ? WHERE id = ?', level, ref ?? null, nowIso(), routeId);
-    return this.recompute([r.target]);
+    return this.recompute([r.target], false);
   }
 
   /**
@@ -164,7 +164,7 @@ export class ResearchHypergraph {
     this.store.run("UPDATE hg_routes SET status = 'FAILED', failure_json = ?, updated_at = ? WHERE id = ?", JSON.stringify({ reason, evidence: evidence ?? null, at: nowIso() }), nowIso(), routeId);
     const fa = this.addNode({ kind: 'FailedAttempt', label: `Failed: ${r.label}`, statement: reason, branchId: r.branch_id ?? undefined, payload: { route: routeId, strategy: r.strategy, premises: r.premises, evidence: evidence ?? null } }).id;
     this.addEdge(fa, r.target, 'attempted');
-    return { failedAttempt: fa, changed: this.recompute([r.target]) };
+    return { failedAttempt: fa, changed: this.recompute([r.target], false) };
   }
 
   /**
@@ -225,44 +225,71 @@ export class ResearchHypergraph {
    * Recompute levels for `changed` and everything above it. Returns the ids whose status or level changed.
    * Nodes are processed in dependency order; a node inside a (defensively detected) cycle gets only its direct level.
    */
-  recompute(changed: string[]): string[] {
-    // Upward closure: changed nodes + targets of routes that use them, transitively.
+  recompute(changed: string[], forced = true): string[] {
+    // `forced`: the caller changed the nodes' own state (refuted, superseded…), so their dependents must be re-evaluated
+    // even if the nodes' level is unchanged. Otherwise (new route, step/direct evidence, failed route) the nodes are
+    // re-evaluated first and, when none of them changes, nothing above them can change: return without walking upward.
+    if (!forced) {
+      const out = changed.filter((id) => this.evaluate(id, (p) => this.storedRank(p)));
+      if (!out.length) return [];
+      return [...new Set([...out, ...this.recomputeFrom(out, new Set(out))])];
+    }
+    return this.recomputeFrom(changed, new Set());
+  }
+
+  private storedRank(id: string): number { const n = this.node(id); return !n || n.status === 'REFUTED' || n.status === 'SUPERSEDED' ? 0 : rank(n.level); }
+
+  /** Re-evaluate one node from its direct evidence and live routes (premise ranks from `premiseRank`). True if it changed. */
+  private evaluate(id: string, premiseRank: (p: string) => number): boolean {
+    const n = this.node(id); if (!n || n.status === 'REFUTED' || n.status === 'SUPERSEDED') return false;
+    let best = rank(n.direct_level);
+    for (const r of this.routes(id)) {
+      if (r.status === 'FAILED' || r.status === 'STALE') continue;
+      let lv = rank(r.step_level);
+      for (const p of r.premises) { lv = Math.min(lv, premiseRank(p)); if (lv === 0) break; }
+      const rs: RouteStatus = lv >= rank(this.threshold) ? 'ESTABLISHED' : 'OPEN';
+      if (r.status !== rs || rank(r.level) !== lv) this.store.run('UPDATE hg_routes SET status = ?, level = ?, updated_at = ? WHERE id = ?', rs, levelAt(lv), nowIso(), r.id);
+      best = Math.max(best, lv);
+    }
+    const est = best >= rank(this.threshold);
+    const status: HgNodeStatus = est ? 'ESTABLISHED' : n.was_established ? 'NEEDS_REVERIFICATION' : 'OPEN';
+    if (status === n.status && levelAt(best) === n.level) return false;
+    this.store.run('UPDATE hg_nodes SET status = ?, level = ?, was_established = ?, updated_at = ? WHERE id = ?', status, levelAt(best), est ? 1 : n.was_established, nowIso(), id);
+    return true;
+  }
+
+  /** Propagate from `changed` (all treated as changed) upward in dependency order; nodes in `done` are already evaluated. */
+  private recomputeFrom(changed: string[], done: Set<string>): string[] {
+    // Upward closure: changed nodes + targets of routes that use them, transitively; remember which affected premise
+    // feeds which affected target so the evaluation below can skip targets none of whose inputs changed.
+    const initial = new Set(changed);
     const affected = new Set<string>(); const stack = [...changed];
+    const ups = new Map<string, Set<string>>(); const downs = new Map<string, Set<string>>();
     while (stack.length) {
       const cur = stack.pop()!; if (affected.has(cur)) continue; affected.add(cur);
-      for (const r of this.store.all<{ target: string }>('SELECT r.target FROM hg_route_premises p JOIN hg_routes r ON r.id = p.route_id WHERE p.premise_id = ?', cur)) stack.push(r.target);
+      for (const r of this.store.all<{ target: string }>('SELECT r.target FROM hg_route_premises p JOIN hg_routes r ON r.id = p.route_id WHERE p.premise_id = ?', cur)) {
+        (ups.get(cur) ?? ups.set(cur, new Set()).get(cur)!).add(r.target);
+        (downs.get(r.target) ?? downs.set(r.target, new Set()).get(r.target)!).add(cur);
+        stack.push(r.target);
+      }
     }
-    const memo = new Map<string, number>(); const visiting = new Set<string>(); const out: string[] = [];
-    const levelOf = (id: string): number => {
-      if (memo.has(id)) return memo.get(id)!;
-      const n = this.node(id); if (!n) return 0;
-      if (!affected.has(id)) { const r = n.status === 'REFUTED' || n.status === 'SUPERSEDED' ? 0 : rank(n.level); memo.set(id, r); return r; }
-      if (visiting.has(id)) return 0; // no circular justification
-      visiting.add(id);
-      let best = n.status === 'REFUTED' || n.status === 'SUPERSEDED' ? 0 : rank(n.direct_level);
-      if (n.status !== 'REFUTED' && n.status !== 'SUPERSEDED') {
-        for (const r of this.routes(id)) {
-          if (r.status === 'FAILED' || r.status === 'STALE') continue;
-          let lv = rank(r.step_level);
-          for (const p of r.premises) { lv = Math.min(lv, levelOf(p)); if (lv === 0) break; }
-          const est = lv >= rank(this.threshold);
-          const rs: RouteStatus = est ? 'ESTABLISHED' : 'OPEN';
-          if (r.status !== rs || rank(r.level) !== lv) this.store.run('UPDATE hg_routes SET status = ?, level = ?, updated_at = ? WHERE id = ?', rs, levelAt(lv), nowIso(), r.id);
-          best = Math.max(best, lv);
-        }
-      }
-      visiting.delete(id); memo.set(id, best);
-      if (n.status !== 'REFUTED' && n.status !== 'SUPERSEDED') {
-        const est = best >= rank(this.threshold);
-        const status: HgNodeStatus = est ? 'ESTABLISHED' : n.was_established ? 'NEEDS_REVERIFICATION' : 'OPEN';
-        if (status !== n.status || levelAt(best) !== n.level) {
-          this.store.run('UPDATE hg_nodes SET status = ?, level = ?, was_established = ?, updated_at = ? WHERE id = ?', status, levelAt(best), est ? 1 : n.was_established, nowIso(), id);
-          out.push(id);
-        }
-      }
-      return best;
-    };
-    for (const id of affected) levelOf(id);
+    // Dependency order (premises before targets) over the affected region. Nodes left over sit on a cycle, which
+    // addRoute forbids; defensively they are evaluated last and get no justification through the cycle.
+    const indeg = new Map<string, number>(); for (const id of affected) indeg.set(id, downs.get(id)?.size ?? 0);
+    const order: string[] = []; const queue = [...affected].filter((id) => indeg.get(id) === 0);
+    while (queue.length) { const u = queue.pop()!; order.push(u); for (const t of ups.get(u) ?? []) { const d = indeg.get(t)! - 1; indeg.set(t, d); if (d === 0) queue.push(t); } }
+    const cyclic = new Set([...affected].filter((id) => indeg.get(id)! > 0));
+    order.push(...cyclic);
+
+    const premiseRank = (id: string): number => (cyclic.has(id) ? 0 : this.storedRank(id));
+    const touched = new Set<string>(); const out: string[] = [];
+    for (const id of order) {
+      // A target whose affected premises are all unchanged would recompute to its stored value: skip it. The starting
+      // nodes always count as changed for their dependents.
+      if (initial.has(id)) { touched.add(id); if (done.has(id)) continue; }
+      else if (![...(downs.get(id) ?? [])].some((c) => touched.has(c))) continue;
+      if (this.evaluate(id, premiseRank)) { out.push(id); touched.add(id); }
+    }
     return out;
   }
 

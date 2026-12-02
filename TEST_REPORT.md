@@ -178,3 +178,12 @@ New tests: `workspace-api.test.ts` (4) — modes (available presets, explicit va
 reason, no mode keeps defaults), observatory endpoints, arena listing by run id (path traversal → 404) and paired
 comparison, strategy approval/rollback refusals. Known environment-only issue: the GitHub project list on the desk
 returns 502 without a `gh` login.
+
+## Phase 7 — final audit, 2026-12-01 (branch `mathlab-2.0/phase-7`)
+- With real Lean 4.36.0 (cloud workspace): `npm run test:mathlab` **193 passed, 1 skipped** (real Mathlib). Typecheck and
+  web build pass; `npm ci` with npm 10 passes on a clean copy.
+- New tests: real-Lean equivalence rejects a narrowed statement as `TRIVIAL` and reports two different non-trivial
+  statements as `NOT_PROVED`; hypergraph differential test (8 random DAGs × 40 random operations vs a from-scratch
+  fixpoint) and a chain-scaling test.
+- Fixed: "no Lean" tests now use the code's Lean resolver, so they cannot run against a real Lean in `~/.elan/bin`.
+- UI smoke (real Chrome + demo server): OK. Trust suite with real Lean: FAR 0/24, FRR 0/5. Details: FINAL_AUDIT.md.

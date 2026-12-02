@@ -6,6 +6,11 @@
  * check reuses `verifyLean`, so every guard (no sorry, no axioms beyond the trusted set, no unsafe code, no statement
  * substitution) applies to the equivalence proof too. Success is a kernel-checked equivalence of the two FORMAL
  * statements — it says nothing about whether either matches the natural-language statement.
+ *
+ * Caveat found with real Lean (Phase 7): any two TRUE closed propositions are logically equivalent, so an automation
+ * proof of `P₁ ↔ P₂` can succeed by proving both sides outright (e.g. a narrowed `n ≥ 2` version "equivalent" to the
+ * `n ≥ 1` original). Therefore `Iff.rfl` (definitional equality) is accepted on its own, but an automation proof only
+ * counts when the same automation cannot prove either side alone; otherwise the result is TRIVIAL (not evidence).
  */
 import { join } from 'node:path';
 import { verifyLean, THEOREM_NAME, type LeanReport } from './lean.ts';
@@ -41,7 +46,10 @@ export const EQUIVALENCE_TACTICS = [
   'by simp',
 ];
 
-export interface EquivalenceResult { status: 'IDENTICAL' | 'PROVED_EQUIVALENT' | 'NOT_PROVED' | 'UNPARSEABLE' | 'NO_LEAN'; tactic?: string; attempts: Array<{ tactic: string; stage: LeanReport['stage']; ok: boolean }>; source?: string }
+/** Automation that might prove a statement outright (used to detect trivial equivalences). */
+export const SIDE_AUTOMATION = ['by intros; omega', 'by simp_all', 'by decide'];
+
+export interface EquivalenceResult { status: 'IDENTICAL' | 'PROVED_EQUIVALENT' | 'TRIVIAL' | 'NOT_PROVED' | 'UNPARSEABLE' | 'NO_LEAN'; trivialSides?: string[]; tactic?: string; attempts: Array<{ tactic: string; stage: LeanReport['stage']; ok: boolean }>; source?: string }
 
 export async function checkEquivalence(a: string, b: string, opts: { workDir: string; trustedAxioms: string[]; allowMathlib?: boolean; mathlib?: MathlibStatus; signal?: AbortSignal; imports?: string }): Promise<EquivalenceResult> {
   if (normalizeStatement(a) === normalizeStatement(b)) return { status: 'IDENTICAL', attempts: [] };
@@ -49,12 +57,21 @@ export async function checkEquivalence(a: string, b: string, opts: { workDir: st
   if (!pa || !pb) return { status: 'UNPARSEABLE', attempts: [] };
   const locked = `theorem ${THEOREM_NAME} : (${pa}) ↔ (${pb})`;
   const attempts: EquivalenceResult['attempts'] = [];
+  const run = (dir: string, prop: string, proof: string) => { const lk = `theorem ${THEOREM_NAME} : ${prop}`; return verifyLean(join(opts.workDir, dir), `${opts.imports ? `${opts.imports}\n\n` : ''}${lk} := ${proof}\n`, lk, { trustedAxioms: opts.trustedAxioms, allowMathlib: opts.allowMathlib, mathlib: opts.mathlib, signal: opts.signal, timeoutMs: 120_000 }); };
+  // Is either statement provable outright by automation? Then automation-based equivalence proofs carry no information.
+  const trivialSides: string[] = [];
+  for (const [side, prop] of [['A', pa], ['B', pb]] as const) for (const [j, t] of SIDE_AUTOMATION.entries()) {
+    const rep = await run(`side-${side}-${j}`, prop, t);
+    if (rep.stage === 'toolchain') return { status: 'NO_LEAN', attempts };
+    if (rep.ok) { trivialSides.push(`${side} by ${t}`); break; }
+  }
   for (const [i, tactic] of EQUIVALENCE_TACTICS.entries()) {
+    if (tactic !== 'Iff.rfl' && trivialSides.length) { attempts.push({ tactic, stage: 'guard', ok: false }); continue; }
     const source = `${opts.imports ? `${opts.imports}\n\n` : ''}${locked} := ${tactic}\n`;
     const rep = await verifyLean(join(opts.workDir, `equiv-${i}`), source, locked, { trustedAxioms: opts.trustedAxioms, allowMathlib: opts.allowMathlib, mathlib: opts.mathlib, signal: opts.signal, timeoutMs: 120_000 });
     attempts.push({ tactic, stage: rep.stage, ok: rep.ok });
     if (rep.stage === 'toolchain') return { status: 'NO_LEAN', attempts };
     if (rep.ok) return { status: 'PROVED_EQUIVALENT', tactic, attempts, source };
   }
-  return { status: 'NOT_PROVED', attempts };
+  return { status: trivialSides.length ? 'TRIVIAL' : 'NOT_PROVED', attempts, ...(trivialSides.length ? { trivialSides } : {}) };
 }
