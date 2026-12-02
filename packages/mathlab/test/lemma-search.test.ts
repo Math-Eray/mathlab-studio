@@ -131,17 +131,22 @@ describe('local repair (best-first)', () => {
     expect(r.store.all("SELECT 1 FROM actions WHERE research_id = ? AND name = 'SYMPY'", r.id).length).toBeGreaterThan(0);
   });
 
-  it('S-8 (open, Phase 4): a repaired candidate that reuses a refuted lemma passes v1 review, but the graph does not establish the statement', async () => {
+  it('S-8 closed (Phase 4a firewall): a repaired candidate that reuses a refuted lemma is sent back to repair, never accepted', async () => {
     let reviews = 0;
     const falseLemma = { ...revise, issues: [{ ...revise.issues[0]!, category: 'counterexample', description: 'L1 fails for n = 0' }] };
     const r = await run((node, slot, call, prompt) => {
-      if (node === 'ADVERSARIAL_REVIEW') return ++reviews === 1 ? falseLemma : pass;
+      if (node === 'ADVERSARIAL_REVIEW') return ++reviews === 1 ? falseLemma : pass; // the referee would pass it…
       if (node === 'LEMMA_PROVING') return attempt({ strategy: 'counterexample-search', status: 'disproved', proof: '', counterexample: 'n = 0', computations: [{ purpose: 'check', sympy: 'print("COUNTEREXAMPLE_CONFIRMED")' }] });
-      if (node === 'PROOF_REPAIR') return proof({ proofLatex: 'Same lemma again.' }); // reuses the refuted L1
+      if (node === 'PROOF_REPAIR') return proof({ proofLatex: `Same lemma again ${call}.` }); // reuses the refuted L1
       return defaultRouter(node, slot, call, prompt);
-    });
-    expect(r.state).toBe('WAITING_FOR_HUMAN'); // v1 decision path: not yet gated on the graph
-    expect(r.rec.g.node(r.rec.refs()!.main)!.status).toBe('OPEN'); // the graph refuses: a premise is refuted
+    }, { maxRepairAttempts: 2 });
+    expect(r.state).not.toBe('WAITING_FOR_HUMAN'); // …but the firewall does not let the run claim the theorem
+    expect(r.rec.g.node(r.rec.refs()!.main)!.status).toBe('OPEN');
+    const blocked = r.store.all<{ payload_json: string }>("SELECT payload_json FROM events WHERE research_id = ? AND type = 'firewall.blocked'", r.id).map((e) => JSON.parse(e.payload_json));
+    expect(blocked.length).toBeGreaterThan(0);
+    expect(blocked[0].issues[0]).toMatchObject({ category: 'counterexample', location: 'L1' });
+    expect(r.store.all<{ verdict: string }>("SELECT verdict FROM reviews WHERE research_id = ? AND kind = 'adversarial'", r.id).slice(1).every((x) => x.verdict !== 'PASS')).toBe(true);
+    expect(r.calls.filter((t) => t.startsWith('MANUSCRIPT_GENERATION'))).toHaveLength(0);
   });
 
   it('a counterexample search that finds nothing is recorded as an experiment (not evidence) and proving continues', async () => {

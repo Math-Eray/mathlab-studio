@@ -11,7 +11,7 @@ This file tracks phases and acceptance criteria; details live in `ARCHITECTURE_V
 | 1c Standalone repository | remove cezar packages, tooling, workflows and docs; own root package.json, lockfile, CI | `npm ci`, typecheck, tests, web build and engine bundle pass in the standalone tree; licence + attribution kept | DONE 2026-12-01 |
 | 2 Research hypergraph | AND/OR hypergraph, versions, branch manager, invalidation, migration of v1 proof graph | semantics tests of §4 in ARCHITECTURE_V2 (failed route ≠ refuted; version invalidation; cycle detection; dedup); v1 runs migrate losslessly | **2a DONE** 2026-12-01 (hypergraph core, engine records into it, migration, API); **2b DONE** 2026-12-01 (branch manager, scheduler + `best-first` policy behind `searchPolicy`, kernel-enforced branch budgets, snapshot rollback, incremental re-verification); benefit **not yet measured** on a benchmark (see BENCHMARK_REPORT) |
 | 3 Research intelligence | search policies, counterexample search, routing baselines, knowledge banks, context engine | each policy evaluated against the v1 linear policy on the same suite & budget; integrity check of compacted context (test) | **3a DONE** 2026-12-01 (context engine, lemma-level local repair with multi-strategy proof search and counterexample hunting, strategy memory); **3b DONE** 2026-12-01 (routing: static / rule-based / calibrated / Thompson from verification outcomes; knowledge banks with tiers, search, export, revoke, delete) |
-| 4 Mathematical trust | Lean proof state/LSP, semantic firewall, verification layers, evidence ledger, packages | injected-assumption / weakened-statement suites detected (tests + benchmark); ledger traceability claim → certificate (test) | TODO |
+| 4 Mathematical trust | Lean proof state/LSP, semantic firewall, verification layers, evidence ledger, packages | injected-assumption / weakened-statement suites detected (tests + benchmark); ledger traceability claim → certificate (test) | **DONE** 2026-12-01 (4a firewall gates, evidence labels, evidence ledger, verify-package; 4b statement-context guard, blind back-translation, independent formalization + Lean equivalence, certificates). Lean-dependent parts verified only where Lean is installed (user's Mac) |
 | 5 Benchmark & evolution | Arena with public sets, statistics, v1 vs v2, ablations, strategy release process | reports with repeated trials and intervals; held-out test set never used for tuning | TODO |
 | 6 Product | workspace UI on real data, packaging, docs, demo | UI shows only backend data (tests); real user flow run on macOS | TODO |
 | 7 Final audit | performance, security, correctness, licences, reproducibility | all MASTER directive §27 items marked DONE/PARTIAL/BLOCKED with evidence | TODO |
@@ -93,10 +93,28 @@ because no adversarial review fails there (0 of 15) — the suite cannot measure
   sequence): verified outcomes static 70, calibrated 113, Thompson 107. This shows the routing mechanics work; it says
   nothing about real models. On the mock suite all outcomes are verified, so routing cannot differ there.
 
-## Next (Phase 4 — Mathematical Trust)
-Semantic verification firewall (closes S-8: gate PASS on graph establishment), Lean/Mathlib pipeline on lemma level,
-adversarial verification improvements, evidence ledger export, reproducible research packages from the graph.
-Real-model comparison of `searchPolicy`/`routingPolicy` on the user's Mac (D-002).
+## Phase 4 result (2026-12-01)
+- 4a `engine/firewall.ts`: a referee PASS on a PROVED candidate is accepted only if the graph agrees (no refuted or
+  superseded premise, no circular structure) — otherwise mechanical MAJOR issues send it to repair (closes S-8); before
+  the manuscript of a PROVED claim, version 1 of the original main statement must be established in the graph, else the
+  research stops for a person (eval-only ablation without review records the gate as skipped).
+- 4a `export/evidence.ts`: evidence labels per claim (FORMALLY_VERIFIED, EXACTLY_COMPUTED, AI_REVIEWED, HUMAN_REVIEWED,
+  EMPIRICALLY_SUPPORTED, PARTIAL_RESULT, UNVERIFIED, REFUTED, KNOWN_RESULT, STAGNATED) computed live from the graph, each
+  with its meaning and qualifiers; the evidence ledger traces problem → statement → routes/lemmas → candidates → reviews
+  → verification, with models, tool versions, budget usage, strategy versions, hashed records and a root hash;
+  `evidence-ledger.json` in every package; `GET /research/:id/evidence`; `mathlab verify-package <dir>`.
+- 4b `tools/lean.ts` statement-context guard (hidden `variable`, `autoImplicit`, pre-statement `instance`/`attribute`,
+  definition substitution); `formalAlignment: ai-reverse` (default) adds a blind back-translation by another provider;
+  `independentFormalization` (opt-in) with a Lean-checked equivalence (`tools/lean-equivalence.ts`) or an AI
+  cross-check; the alignment basis (AI judgement vs a person) is recorded and shown; verification certificates.
+
+Not covered (honestly): Lean proof-state extraction / goal tracking via the Lean server, lemma-level formalization,
+counterexample-based alignment, SageMath/PARI/GAP plugins — candidates for Phase 6/7.
+
+## Next (Phase 5 — Benchmark and Evolution)
+Benchmark Arena on licensed public suites (miniF2F Lean 4 port, ProofNet: MIT; formal-conjectures: Apache-2.0), a mock
+suite with failing reviews built from recorded real failures, policy comparisons (`searchPolicy`, `routingPolicy`,
+alignment) under equal budgets, and the real-model baseline on the user's Mac (D-002).
 
 ## Later (Phase 3 — Research Intelligence, remaining)
 Lemma-level actions on the graph (prove / review / formalize one open premise), multi-strategy proof search and

@@ -12,6 +12,7 @@ import { z } from 'zod';
 import type { ResearchEngine } from '../engine/orchestrator.ts';
 import { WORKFLOW_NODES } from '../engine/states.ts';
 import { ProofGraph } from '../memory/proof-graph.ts';
+import { buildLedger, evidenceLabels, verifyLedger } from '../export/evidence.ts';
 import { KnowledgeBanks, BANK_KINDS, type BankKind } from '../memory/knowledge-banks.ts';
 import { defaultSlots, loadSettings, policyFrom, saveSettings, type MathlabSettings } from '../providers/registry.ts';
 import { writeSecret, hasSecret } from '../util/system.ts';
@@ -198,6 +199,7 @@ export function createApp(engine: ResearchEngine, opts: { staticDir?: string } =
   api.post('/knowledge/unrevoke', async (c) => { const b = (await c.req.json()) as { nodeId: string }; new KnowledgeBanks(engine.store).unrevoke(String(b.nodeId)); return c.json({ ok: true }); });
   api.delete('/knowledge/strategy/:id', (c) => c.json({ deleted: new KnowledgeBanks(engine.store).deleteStrategyOutcome(c.req.param('id')) }));
   api.delete('/knowledge/entries/:id', (c) => c.json({ deleted: new KnowledgeBanks(engine.store).deleteKnowledge(c.req.param('id')) }));
+  api.get('/research/:id/evidence', (c) => { const id = c.req.param('id'); const ledger = buildLedger(engine, id); return c.json({ labels: evidenceLabels(engine, id), ledger, problems: verifyLedger(ledger, engine) }); });
   api.get('/research/:id/candidates', (c) => c.json(engine.store.all<any>('SELECT * FROM candidates WHERE research_id = ? ORDER BY created_at', c.req.param('id')).map((r) => ({ ...r, json: JSON.parse(r.json) }))));
   api.get('/research/:id/reviews', (c) => c.json(engine.store.all<any>('SELECT * FROM reviews WHERE research_id = ? ORDER BY created_at', c.req.param('id')).map((r) => ({ ...r, json: JSON.parse(r.json) }))));
   api.get('/research/:id/issues', (c) => c.json(engine.store.all('SELECT * FROM issues WHERE research_id = ? ORDER BY created_at DESC', c.req.param('id'))));

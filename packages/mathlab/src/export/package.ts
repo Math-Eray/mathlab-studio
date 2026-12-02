@@ -7,6 +7,8 @@
  *    and Tectonic runs in the sandbox with secret directories unreadable.
  *  - A full package is refused if any node output came from a mock provider (outside tests).
  */
+import { verificationCertificate } from './certificate.ts';
+import { buildLedger, evidenceLabels } from './evidence.ts';
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -148,6 +150,7 @@ export async function exportPackage(engine: ResearchEngine, id: string, opts: { 
     put('lean-toolchain', `${leanRep.toolchain ?? DEFAULT_TOOLCHAIN}\n`);
     put('lakefile.toml', `name = "mathlab_proof"\nversion = "0.1.0"\ndefaultTargets = ["Proof"]\n\n[[lean_lib]]\nname = "Proof"\n`);
   }
+  if (leanRep?.ok && w.formal) put('verification-certificate.json', verificationCertificate(r, w, leanRep, cfg.trustedAxioms));
   put('formal-verification.json', leanRep ? { ...leanRep, source: undefined } : { status: 'NOT_RUN_OR_NOT_PASSED', attempts: w.formalAttempts, lastErrors: w.lastLeanErrors.slice(-2) });
 
   const finals = engine.store.all<Row>("SELECT * FROM reviews WHERE research_id = ? AND kind = 'final' AND artifact_hash = ? ORDER BY created_at", id, w.manuscript?.hash ?? '-');
@@ -176,6 +179,7 @@ export async function exportPackage(engine: ResearchEngine, id: string, opts: { 
     '## Original statement', '', r.statement, '',
     '## What was established', '', w.formal?.verified ? `- Lean 4 kernel-checked proof of the locked statement \`${w.formal.statement}\`.` : '- No formal (Lean) verification was completed.',
     `- Independent final reviews on manuscript ${w.manuscript?.hash?.slice(0, 16) ?? '—'}: ${finals.map((f) => `${f.slot}=${f.verdict}`).join(', ') || 'none'} (${policy ? `final-review policy: ${policy.join(' + ')} must all pass — ${policyPass ? 'met' : 'NOT met'}; this is not the three-model triple review` : `strict triple pass: ${strictTriple ? 'yes' : 'no'}`}).`,
+    `- Evidence labels: ${evidenceLabels(engine, id).main.labels.map((l) => `${l.label}${l.qualifier ? ` (${l.qualifier})` : ''}`).join(', ')} — meanings and the full trace in evidence-ledger.json.`,
     `- Solver strategy: ${cfg.solverStrategy}${cfg.solverStrategy === 'escalate' ? ` (switches: ${w.escalations ?? 0})` : ''}.`,
     `- Novelty audit: ${w.novelty?.classes.join(', ') ?? 'not run'}${w.novelty?.reclassification && w.novelty.reclassification !== 'NONE' ? ` → reclassified as ${w.novelty.reclassification}` : ''}.`, '',
     '## Open issues', '', ...(openIssues.length ? openIssues.map((i) => `- ${i.severity} ${i.category} @ ${i.location}: ${i.description}`) : ['- none recorded']), '',
@@ -193,12 +197,16 @@ export async function exportPackage(engine: ResearchEngine, id: string, opts: { 
   put('reproduce.sh', ['#!/bin/sh', 'set -e', '# Re-check the formal proof with the pinned toolchain (requires elan: https://lean-lang.org/install/)', 'if [ -f proof.lean ]; then', '  cp proof.lean Proof.lean', '  lean Proof.lean', 'fi', '# Rebuild the PDF', 'if [ -f paper.tex ]; then tectonic --untrusted paper.tex; fi', '# Verify artifact hashes', 'shasum -a 256 -c manifest.sha256', ''].join('\n'));
   chmodSync(join(dir, 'reproduce.sh'), 0o755);
 
+  // Phase 4a: evidence labels and the evidence ledger (traceable claims, hashed records, root hash).
+  const ledger = buildLedger(engine, id);
+  put('evidence-ledger.json', ledger);
   const files = readdirSync(dir, { recursive: true, withFileTypes: true }).filter((d) => d.isFile()).map((d) => join(d.parentPath ?? (d as any).path, d.name).slice(dir.length + 1)).sort();
   const hashes = Object.fromEntries(files.map((f) => [f, sha256(readFileSync(join(dir, f)))]));
   writeFileSync(join(dir, 'manifest.sha256'), Object.entries(hashes).map(([f, h]) => `${h}  ${f}`).join('\n') + '\n');
   const manifest = {
     researchId: id, packageType: opts.partial ? 'PARTIAL' : 'FULL', createdAt: nowIso(), state: r.state, reason: opts.reason ?? r.status_note,
     mainResultStatus: mainStatus, isMockRun: mock,
+    evidence: { labels: ledger.claims[0]!.labels.map((l) => l.qualifier ? `${l.label} (${l.qualifier})` : l.label), lemmaClaims: ledger.claims.length - 1, ledgerRootHash: ledger.rootHash, note: 'Hashes prove the records were not changed, not that their content is correct.' },
     ablations: engine.ablations(id), evaluationRun: process.env.MATHLAB_EVAL === '1',
     artifactHashes: hashes, manuscriptHash: w.manuscript?.hash ?? null,
     modelVersions: used, researchConfiguration: { ...cfg, slots: cfg.slots },

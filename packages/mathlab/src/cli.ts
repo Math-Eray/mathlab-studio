@@ -11,6 +11,7 @@
  *   mathlab serve [--port 4747]            local API + desktop UI on 127.0.0.1
  *   mathlab lean setup-mathlib | lean mathlib-status   pinned Mathlib workspace for the Lean checker
  */
+import { verifyPackage } from './export/verify.ts';
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -77,6 +78,7 @@ async function main(argv: string[]) {
     case 'skip-slot': await engine.humanAction(rest[0]!, { type: 'skip-slot', slot: rest[1]!, reason: rest[2] ?? 'skipped by user' }); return;
     case 'waive-literature': await engine.humanAction(rest[0]!, { type: 'waive-literature', reason: rest[1] ?? 'waived by user' }); return;
     case 'poll-email': console.log(JSON.stringify(await pollEmailHandoffs(engine, { resume: false }), null, 2)); return;
+    case 'verify-package': { const v = verifyPackage(rest[0]!); console.log(v.ok ? `OK — ${v.checked} files and the evidence ledger match their hashes` : `FAILED:\n${v.problems.map((p) => `  ${p}`).join('\n')}`); if (!v.ok) process.exitCode = 1; return; }
     case 'export': { const r = engine.research(rest[0]!); console.log((await exportPackage(engine, rest[0]!, { partial: r.state !== 'COMPLETED', reason: 'manual export' })).dir); return; }
     case 'serve': {
       const port = Number(flag('--port') ?? 4747);
