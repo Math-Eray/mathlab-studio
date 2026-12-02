@@ -68,7 +68,7 @@ export function Overview({ list }: { list: any[] }) {
                       <button onClick={() => go(`r/${r.id}`)} className="group w-full rounded-[14px] border bg-panel p-5 text-left transition-[border-color,box-shadow] hover:border-line-strong hover:shadow-[0_2px_10px_-4px_rgba(27,36,51,0.12)] focus-visible:outline-2 focus-visible:outline-accent" style={{ borderColor: p.tone === 'wait' ? 'color-mix(in oklab, var(--warn) 45%, var(--line))' : 'var(--line)' }}>
                         <div className="flex items-start justify-between gap-4">
                           <div className="min-w-0">
-                            <div className="truncate text-[15px] font-semibold text-ink">{r.title}</div>
+                            <div className="truncate text-[15px] font-semibold text-ink"><Tex>{r.title}</Tex></div>
                             {r.statement && <div className="mt-0.5 line-clamp-1 text-[12.5px] text-ink-3"><Tex>{r.statement}</Tex></div>}
                           </div>
                           <span className="shrink-0 text-[12px] text-ink-3">{fmtTime(r.updated_at)}</span>
@@ -101,7 +101,7 @@ export function Overview({ list }: { list: any[] }) {
                   <li key={p.key} className="rounded-[14px] border border-line bg-panel p-5">
                     <div className="flex items-start justify-between gap-4">
                       <div className="min-w-0">
-                        <div className="text-[15px] font-semibold text-ink">{p.title}</div>
+                        <div className="text-[15px] font-semibold text-ink"><Tex>{p.title}</Tex></div>
                         <div className="mt-0.5 text-[12.5px] text-ink-2">{L('猜想：', 'Conjecture: ')}<Tex>{p.conjecture}</Tex></div>
                       </div>
                       <ReadinessBadge r={p.readiness} />
@@ -116,7 +116,7 @@ export function Overview({ list }: { list: any[] }) {
                       <span><b className="text-ink-2">{p.counts.computed}</b> {L('项有限计算', 'computed')}</span>
                       {p.counts.partial > 0 && <span><b className="text-warn">{p.counts.partial}</b> {L('项部分完成', 'partial')}</span>}
                       <span><b className="text-ink-2">{p.counts.open}</b> {L('项仍开放', 'open')}</span>
-                      <span className="text-ink-2">{p.statusText}</span>
+                      <span className="text-ink-2"><Tex>{p.statusText}</Tex></span>
                     </div>
                     <div className="mt-4 border-t border-line pt-3"><ReadinessDetail r={p.readiness} /></div>
                     <div className="mt-3 flex flex-wrap gap-2">
