@@ -14,6 +14,7 @@ import { StrategyMemory } from '../engine/strategies.ts';
 import { MEMORY_SCHEMA_VERSION, mergeEntries, writeMemoryMarkdown, type MergeReport } from './markdown.ts';
 import { nowIso, sha256 } from '../util/core.ts';
 import { runProcess } from '../util/system.ts';
+import { upsertProblems, type IndexedProblem } from '../discovery/problem-index.ts';
 
 const STATE_TABLES: Array<{ table: string; by: string }> = [
   { table: 'research', by: 'id' }, { table: 'working_memory', by: 'research_id' }, { table: 'hg_nodes', by: 'research_id' }, { table: 'hg_routes', by: 'research_id' },
@@ -35,7 +36,7 @@ async function unzipTo(zip: string, dest: string): Promise<void> {
   if (t.code !== 0) throw new Error(`could not read zip: ${t.stderr.slice(-300)}`);
 }
 
-export async function exportMemoryBundle(store: MemoryStore, outZip: string, opts: { workspaceRoot?: string } = {}): Promise<{ zip: string; files: number; entries: number }> {
+export async function exportMemoryBundle(store: MemoryStore, outZip: string, opts: { workspaceRoot?: string; extraFiles?: Record<string, string> } = {}): Promise<{ zip: string; files: number; entries: number }> {
   const stage = mkdtempSync(join(tmpdir(), 'mathlab-memory-'));
   try {
     const lib = new ExperienceLibrary(store);
@@ -53,6 +54,7 @@ export async function exportMemoryBundle(store: MemoryStore, outZip: string, opt
       for (const f of ['Proof.lean', 'lean-toolchain', 'formal-verification.json']) if (existsSync(join(p.projectDir, f))) copyFileSync(join(p.projectDir, f), join(dest, f === 'formal-verification.json' ? 'certificate.json' : f));
     }
     writeFileSync(join(stage, 'sources.json'), JSON.stringify(tableExists(store, 'literature') ? store.all('SELECT id, research_id, title, doi, arxiv_id, source, verification, access_status FROM literature') : []));
+    for (const [rel, content] of Object.entries(opts.extraFiles ?? {})) { if (rel.includes('..')) continue; mkdirSync(join(stage, rel, '..'), { recursive: true }); writeFileSync(join(stage, rel), content); }
     const files = walk(stage).map((f) => relative(stage, f)).sort();
     writeFileSync(join(stage, 'BUNDLE_MANIFEST.json'), JSON.stringify({ format: 'mathlab-research-memory', schemaVersion: MEMORY_SCHEMA_VERSION, exportedAt: nowIso(), entries: md.entries, files: Object.fromEntries(files.map((f) => [f, sha256(readFileSync(join(stage, f)))])) }, null, 2));
     if (existsSync(outZip)) rmSync(outZip);
@@ -61,7 +63,7 @@ export async function exportMemoryBundle(store: MemoryStore, outZip: string, opt
   } finally { rmSync(stage, { recursive: true, force: true }); }
 }
 
-export interface ImportReport { ok: boolean; problems: string[]; experiences?: MergeReport; researchRestored: string[]; researchSkipped: string[]; downgradedNodes: number }
+export interface ImportReport { problemsIndexed?: number; ok: boolean; problems: string[]; experiences?: MergeReport; researchRestored: string[]; researchSkipped: string[]; downgradedNodes: number }
 
 export async function importMemoryBundle(store: MemoryStore, zip: string): Promise<ImportReport> {
   const stage = mkdtempSync(join(tmpdir(), 'mathlab-memory-in-'));
@@ -114,6 +116,8 @@ export async function importMemoryBundle(store: MemoryStore, zip: string): Promi
     // Experiences: merged with duplicate/conflict detection; trusted only with matching local evidence.
     const entries = (JSON.parse(readFileSync(join(stage, 'research-memory', 'experiences.json'), 'utf8')) as { entries: Array<Record<string, unknown>> }).entries.filter((e) => !e.revokedAt);
     rep.experiences = mergeEntries(store, entries as never);
+    // Open-problem index (questions only; statuses are the source's claims and are re-checked before research).
+    if (existsSync(join(stage, 'problem-index.json'))) rep.problemsIndexed = upsertProblems(store, (JSON.parse(readFileSync(join(stage, 'problem-index.json'), 'utf8')) as { problems: IndexedProblem[] }).problems).added;
     rep.ok = true;
     return rep;
   } finally { rmSync(stage, { recursive: true, force: true }); }

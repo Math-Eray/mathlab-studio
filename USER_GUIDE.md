@@ -112,3 +112,22 @@ Sidebar → **GitHub sync**.
 Milestones are created automatically when Lean passes, a counterexample is confirmed, the paper passes final review or a study completes. You can also queue one manually. A study about an OEIS sequence is filed under the repository's existing `results/oeis-<id>/` folder. The root README changes only inside a marked MathLab block.
 
 A job stops with a reason in these cases: secrets in the files, links that don't resolve, a ✅ without evidence, uncommitted changes in the clone, or a collaborator pushing first (CONFLICT, resolve it in the clone). MathLab never force-pushes and never writes to `main`.
+
+## Three ways to start research
+
+Sidebar → **New research**:
+- **Continue existing research.** Pick the repository (default `Math-Eray/001`) and branch, then click **Read repository**.
+  - Each project shows its status, results, open problems, Lean files, papers and last update.
+  - Click a project to get its recovery report: what is established and on what evidence, what is open, what failed, and what could not be recovered.
+  - Choose a direction (an open subproblem, the whole conjecture, a generalisation, Lean completion…) and click **Continue from here**.
+  - Results the repository calls proved stay “imported, unverified” until MathLab re-verifies them. **Rebuild in the sandbox** downloads the repository's own Mathlib (several GB).
+  - New results go back to the same project through GitHub sync, following your sync policy.
+- **Discover with Muse.** Set the domain (or choose automatic), difficulty and preferences, then click **Send to Muse**.
+  - With the email bridge on, MathLab waits for the reply; otherwise paste the prompt into Muse and paste its JSON back.
+  - **Check literature & prior work** searches the databases, shows how far others have got, and ranks the candidates (scores are heuristics, not probabilities).
+  - **Start research** imports that prior work as sourced leads. **Auto select** starts the best eligible candidate only if you turned it on.
+- **Custom research.** Write the statement yourself, as before.
+
+## Seed research memory
+
+`npm run mathlab -- memory seed` rebuilds the seed library from the public sources listed in `docs/memory-seed/MEMORY_SOURCE_INDEX.md`. It reads them from `~/.mathlab/seed-sources/`; Mathlib comes from MathLab's own installation. Re-running it is incremental. The zip `~/.mathlab/seed/v1/mathlab-research-memory-seed-v1.zip` can be imported on another computer, where everything starts unverified.

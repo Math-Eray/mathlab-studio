@@ -1,0 +1,97 @@
+{
+  "format": "mathlab-research-memory-seed",
+  "version": "v1",
+  "generatedAt": "2026-12-02T09:16:31.236Z",
+  "mathlib": {
+    "tag": "v4.36.0",
+    "rev": "fc4f59e577feb1a4956671bc04ac18aaaf8cd842",
+    "toolchain": "leanprover/lean4:v4.36.0"
+  },
+  "sources": [
+    {
+      "repo": "kbr-/math-research",
+      "commit": "9ef864ca288651fc55d7df2c2b5bd838ff987234",
+      "licence": [
+        "MIT",
+        "CC-BY-4.0"
+      ],
+      "decision": "partial"
+    },
+    {
+      "repo": "lisresearchgroup/math-rsi",
+      "commit": "8db0fda3c6357d7e6d132e1a67956b36a8d7ba2d",
+      "licence": [
+        "MIT"
+      ],
+      "decision": "partial"
+    },
+    {
+      "repo": "uclanlp/continual-graph-memory",
+      "commit": "23367c6568c344d9c4dbf59be3f39b39f5d54324",
+      "licence": [
+        "Apache-2.0"
+      ],
+      "decision": "partial"
+    },
+    {
+      "repo": "lean-dojo/LeanDojo",
+      "commit": "7a9f600b250a89a62e991c05ffe81ba033018e6e",
+      "licence": [
+        "MIT"
+      ],
+      "decision": "partial"
+    },
+    {
+      "repo": "lean-dojo/LeanDojo-v2",
+      "commit": "f3b01b180e7429ed5389c2409ed14ce9ede93987",
+      "licence": [
+        "MIT"
+      ],
+      "decision": "partial"
+    },
+    {
+      "repo": "leanprover-community/mathlib4",
+      "commit": "fc4f59e577feb1a4956671bc04ac18aaaf8cd842",
+      "licence": [
+        "Apache-2.0"
+      ],
+      "decision": "import"
+    },
+    {
+      "repo": "sjtuytc/ResearchMathAgent",
+      "commit": "d1fe055ea6f32a5b7e9efddc288e6bfbd25bb86a",
+      "licence": [],
+      "decision": "reject"
+    },
+    {
+      "repo": "google-deepmind/formal-conjectures",
+      "commit": "fd5737c67684dc91279cdb2d54f7627e5e924b3c",
+      "licence": [
+        "Apache-2.0"
+      ],
+      "decision": "import"
+    },
+    {
+      "repo": "nonibytes/danus",
+      "commit": "91c05d74228469cd90826845bea7a2115a0c6470",
+      "licence": [
+        "Apache-2.0"
+      ],
+      "decision": "partial"
+    }
+  ],
+  "counts": {
+    "imported": 0,
+    "verified": 396,
+    "leads": 949,
+    "quarantined": 0,
+    "problems": 5096
+  },
+  "files": {
+    "MEMORY_SOURCE_INDEX.md": "19c66b472f75f15087370400d1a8369f4f4f11604c44825590d1995ffccbd2db",
+    "LICENSE_AUDIT.md": "3819a1230436756ac65572eceee15d589b3752a18953a02358112bb98e9efecd",
+    "IMPORT_REPORT.md": "dac25121f7b55fafe77ededf35cc1bf17b309ce5c18da7e467fa4c8b85952ded",
+    "VERIFICATION_REPORT.md": "4b9609aded16f7c92f88cb6f213a30ac92b3a5bb604dc85fc24f07b738ef216b",
+    "DATA_CONTAMINATION_REPORT.md": "12ae7aeb0a7d40f073ae010d71b3be1b18ed6e90b008db19f23d528ccdf2aa57"
+  }
+}

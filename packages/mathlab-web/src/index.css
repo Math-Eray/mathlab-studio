@@ -5,9 +5,9 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
-  --font-sans: -apple-system, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
-  --font-display: "New York", ui-serif, "Songti SC", "STSong", Georgia, "Noto Serif CJK SC", serif;
-  --font-mono: "SF Mono", ui-monospace, Menlo, Consolas, monospace;
+  --font-sans: "Hanken Grotesk", ui-sans-serif, -apple-system, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", sans-serif;
+  --font-display: "Instrument Serif", "Iowan Old Style", Georgia, "Songti SC", "STSong", serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
   --color-bg: var(--bg);
   --color-panel: var(--panel);
   --color-panel-2: var(--panel-2);
@@ -19,6 +19,7 @@
   --color-accent: var(--accent);
   --color-accent-ink: var(--accent-ink);
   --color-accent-soft: var(--accent-soft);
+  --color-gold: var(--gold);
   --color-ok: var(--ok);
   --color-run: var(--run);
   --color-warn: var(--warn);
@@ -26,32 +27,44 @@
   --color-idle: var(--idle);
 }
 
-/* Proof-notebook palette: cool paper, fountain-pen ink, three meaningful marks. */
+/* Ray's portfolio palette (DESIGN.md): warm paper, ink text, one blue accent, gold only for “submitted / proved” marks,
+   hairline borders instead of stacked shadows. Dark mode is the same structure with another token set. */
 :root {
-  --bg: #f4f6f9; --panel: #ffffff; --panel-2: #eef1f5; --line: #dce2ea; --line-strong: #c3ccd8;
-  --ink: #1b2433; --ink-2: #4b5567; --ink-3: #7c8697;
-  --accent: #2346a8; --accent-ink: #ffffff; --accent-soft: #e6ecfa;
-  --ok: #1e7f4f; --run: #2346a8; --warn: #b7791f; --bad: #b4332b; --idle: #a3acba;
+  --bg: #f7f6f2; --panel: #ffffff; --panel-2: #efede7; --line: #e3e0d8; --line-strong: #d3cfc4;
+  --ink: #16181d; --ink-2: #3a3f48; --ink-3: #636874;
+  --accent: #1d4ed8; --accent-ink: #ffffff; --accent-soft: #e8eefc; --gold: #a86a00;
+  --ok: #0d7a52; --run: #1d4ed8; --warn: #c2410c; --bad: #b42318; --idle: #a8a59c;
+  --shadow: 0 1px 2px rgba(20,22,28,.04), 0 6px 24px -12px rgba(20,22,28,.12);
   color-scheme: light;
 }
 .dark {
-  --bg: #121722; --panel: #19202d; --panel-2: #212a39; --line: #2a3446; --line-strong: #3a4659;
-  --ink: #e8ecf3; --ink-2: #aeb7c6; --ink-3: #7d889b;
-  --accent: #8fa8ff; --accent-ink: #0f1830; --accent-soft: #24304d;
-  --ok: #5ccf96; --run: #8fa8ff; --warn: #e6b45c; --bad: #f08a80; --idle: #5d687b;
+  --bg: #0f1114; --panel: #171a1f; --panel-2: #14171b; --line: #262a31; --line-strong: #343944;
+  --ink: #ecebe6; --ink-2: #c9cac6; --ink-3: #9499a3;
+  --accent: #8fb0ff; --accent-ink: #0b1020; --accent-soft: #1a2440; --gold: #f0bf4c;
+  --ok: #5fd4a3; --run: #8fb0ff; --warn: #ff9466; --bad: #ff7a6e; --idle: #5d626c;
+  --shadow: 0 1px 2px rgba(0,0,0,.3), 0 10px 30px -14px rgba(0,0,0,.6);
   color-scheme: dark;
 }
 
 html, body, #root { height: 100%; }
-body { @apply bg-bg text-ink font-sans antialiased; font-size: 13.5px; line-height: 1.55; font-feature-settings: "tnum"; }
-.display { font-family: var(--font-display); letter-spacing: -0.01em; }
+body { @apply bg-bg text-ink font-sans antialiased; font-size: 14px; line-height: 1.6; font-feature-settings: "tnum"; }
+.display { font-family: var(--font-display); font-weight: 400; letter-spacing: -0.015em; }
 .graph-paper { background-image: linear-gradient(var(--line) 1px, transparent 1px), linear-gradient(90deg, var(--line) 1px, transparent 1px); background-size: 24px 24px; background-position: -1px -1px; }
-::selection { background: color-mix(in oklab, var(--accent) 35%, transparent); }
+::selection { background: color-mix(in oklab, var(--accent) 25%, transparent); }
 * { scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.dashed-rule > * + * { border-top: 1px dashed var(--line-strong); }
+.lift { transition: border-color 150ms ease, box-shadow 150ms ease, transform 150ms ease; }
+.lift:hover { border-color: var(--line-strong); box-shadow: var(--shadow); transform: translateY(-1px); }
+@keyframes drawer-in { from { transform: translateX(16px); opacity: 0; } to { transform: none; opacity: 1; } }
+.drawer-in { animation: drawer-in 180ms cubic-bezier(.2,.7,.2,1) both; }
+@keyframes breathe { 0%, 100% { opacity: 1; } 50% { opacity: .45; } }
+.breathe { animation: breathe 2.2s ease-in-out infinite; }
 
 .mono { font-family: var(--font-mono); font-feature-settings: "zero"; }
 .hairline { border-color: var(--line); }
 .katex { font-size: 1.04em; }
+.katex .base { white-space: normal; }
 .katex-display { margin: 0.4em 0; overflow-x: auto; overflow-y: hidden; }
 
 @keyframes pulse-ring { 0% { box-shadow: 0 0 0 0 color-mix(in oklab, var(--run) 45%, transparent); } 100% { box-shadow: 0 0 0 10px transparent; } }
@@ -72,4 +85,4 @@ body { @apply bg-bg text-ink font-sans antialiased; font-size: 13.5px; line-heig
 .react-flow__controls-button:hover { background: var(--panel-2); }
 .react-flow__minimap { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
 
-@media (prefers-reduced-motion: reduce) { .pulse, .pulse-warn, .rise, .route-draw, .react-flow__edge.animated path { animation: none !important; } }
+@media (prefers-reduced-motion: reduce) { .pulse, .pulse-warn, .rise, .route-draw, .drawer-in, .breathe, .react-flow__edge.animated path { animation: none !important; } .lift:hover { transform: none; } }

@@ -21,6 +21,7 @@ import { evidenceLabels } from '../export/evidence.ts';
 import { runProcess, resolveBinary, commonBinDirs } from '../util/system.ts';
 import { newId, nowIso, sha256, canonicalJson } from '../util/core.ts';
 import { updateReadme, validateReadme, type ProjectFacts, type StatusMark } from './readme.ts';
+import { recoveryLink } from '../recovery/recover.ts';
 
 export const SYNC_MODES = ['local-only', 'review-before-push', 'auto-milestone', 'auto-pr'] as const;
 export type SyncMode = (typeof SYNC_MODES)[number];
@@ -276,9 +277,11 @@ export class GitHubResearchSync {
   async prepareFiles(researchId: string, milestone: Milestone): Promise<{ projectId: string; paths: string[]; facts: ProjectFacts; evidenceSummary: string; before: string; after: string; leanSources: string[] }> {
     const c = this.cfg(); const repo = c.localClonePath;
     const r = this.engine.research(researchId);
+    // A study continued from a repository project writes back into that same project (its directory and README section).
+    const link = recoveryLink(this.engine.store, researchId);
     const oeis = /\bA\d{6}\b/.exec(`${r.title} ${r.statement}`)?.[0];
-    const projectId = oeis ?? (r.title.replace(/\[[^\]]*\]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || researchId);
-    const projectDir = oeis ? `results/oeis-${oeis.toLowerCase()}` : `results/mathlab-${projectId}`;
+    const projectId = link ? String(link.project_id) : oeis ?? (r.title.replace(/\[[^\]]*\]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || researchId);
+    const projectDir = link?.project_dir ? String(link.project_dir) : link ? `results/${String(link.anchor)}` : oeis ? `results/oeis-${oeis.toLowerCase()}` : `results/mathlab-${projectId}`;
     const sub = `${projectDir}/mathlab-${researchId.replace(/^res_/, '').slice(0, 10)}`;
     const partial = !['COMPLETED', 'REFUTED'].includes(r.state);
     const pkg = await exportPackage(this.engine, researchId, { partial, reason: `GitHub sync (${milestone})` });
@@ -296,6 +299,7 @@ export class GitHubResearchSync {
     // Lean sources present in the repository (for theorem-name validation).
     const leanSources = walkFiles(repo).filter((f) => f.endsWith('.lean') && !f.includes(`${sep}.lake${sep}`)).map((f) => readFileSync(f, 'utf8'));
     const facts = projectFacts(this.engine, researchId, projectId, sub, repo, labels, partial || milestone === 'paper-draft');
+    if (link) facts.anchor = String(link.anchor);
     writeFileSync(join(dest, 'README.md'), projectReadme(facts));
     const files = walkFiles(dest).map((f) => relative(repo, f)).sort();
     writeFileSync(join(dest, 'manifest.json'), JSON.stringify({ researchId, milestone, generatedAt: nowIso(), files: Object.fromEntries(files.map((f) => [f, sha256(readFileSync(join(repo, f)))])) }, null, 2));

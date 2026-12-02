@@ -294,7 +294,8 @@ const OK_STATES = new Set<ResearchState>(['NOVELTY_AUDIT', 'WAITING_FOR_HUMAN', 
 export async function runHarness(ctx: EvalContext, p: EvalProblem, opts: { ablations: EvalOptions['ablations']; solvers: number; solverStrategy: EvalOptions['solverStrategy']; finalReviewers?: string[]; searchPolicy?: EvalOptions['searchPolicy']; strategy?: StrategyParams; maxCalls: number; engineOptions?: ConstructorParameters<typeof ResearchEngine>[3] }): Promise<Omit<ProblemResult, 'calls' | 'tokens' | 'costUsd' | 'durationMs'>> {
   const base = { id: p.id, difficulty: p.difficulty, kind: p.acceptance.kind } as const;
   const store = new MemoryStore(join(ctx.home, 'eval.db'));
-  const engine = new ResearchEngine(store, ctx.registry, join(ctx.home, 'research-projects'), opts.engineOptions ?? {});
+  // Benchmark isolation: evaluation runs never see externally imported experience (seed, prior work).
+  const engine = new ResearchEngine(store, ctx.registry, join(ctx.home, 'research-projects'), { memoryProfile: 'clean-eval', ...(opts.engineOptions ?? {}) });
   const solverSlots = ctx.slots.filter((s) => s.role === 'solver');
   const slots = [...ctx.slots.filter((s) => s.role !== 'solver'), ...solverSlots.slice(0, Math.max(1, opts.solvers))];
   const id = engine.create({ title: `eval ${p.id}`, statement: p.statement }, {

@@ -137,14 +137,17 @@ export interface MergeReport { imported: string[]; versioned: string[]; unchange
  * keeps a trusted status only if this store holds matching evidence (an established hypergraph node with the same
  * statement identity at a sufficient level); otherwise it is imported as UNVERIFIED with its claimed status recorded.
  */
-export function mergeEntries(store: MemoryStore, entries: Array<Partial<Experience>>, lib = new ExperienceLibrary(store)): MergeReport {
+export function mergeEntries(store: MemoryStore, entries: Array<Partial<Experience>>, lib = new ExperienceLibrary(store), opts: { origin?: 'imported' | 'seed'; locallyVerified?: ReadonlySet<string> } = {}): MergeReport {
   const rep: MergeReport = { imported: [], versioned: [], unchanged: 0, conflicts: [], downgraded: [] };
   for (const raw of entries) {
     if (!raw.title || !raw.statement || !raw.category || !raw.domain) { rep.conflicts.push({ id: String(raw.id ?? '?'), reason: 'missing required fields' }); continue; }
     const claimed = (raw.verification ?? 'UNVERIFIED') as ExpStatus;
     const canonHash = raw.evidence && typeof raw.evidence.canonHash === 'string' ? raw.evidence.canonHash : null;
     const local = canonHash ? store.get<{ level: string }>("SELECT level FROM hg_nodes WHERE canon_hash = ? AND status = 'ESTABLISHED' AND id NOT IN (SELECT node_id FROM kb_revocations) ORDER BY rowid DESC LIMIT 1", canonHash) : undefined;
-    const backed = local && ((claimed === 'FORMALLY_VERIFIED' && local.level === 'FORMAL') || (claimed === 'EXACT_COMPUTATION' && ['COMPUTATIONAL', 'FORMAL'].includes(local.level)) || (claimed === 'SOURCE_BACKED' && ['SOURCE', 'FORMAL', 'GIVEN'].includes(local.level)));
+    // An entry re-verified on THIS machine during this import (e.g. a Lean kernel check of the exact declaration) keeps
+    // its status; nothing else is trusted on the source's word.
+    const checkedHere = !!(raw.key && opts.locallyVerified?.has(raw.key) && claimed === 'FORMALLY_VERIFIED');
+    const backed = checkedHere || local && ((claimed === 'FORMALLY_VERIFIED' && local.level === 'FORMAL') || (claimed === 'EXACT_COMPUTATION' && ['COMPUTATIONAL', 'FORMAL'].includes(local.level)) || (claimed === 'SOURCE_BACKED' && ['SOURCE', 'FORMAL', 'GIVEN'].includes(local.level)));
     const verification: ExpStatus = claimed === 'REFUTED' ? 'REFUTED' : backed ? claimed : 'UNVERIFIED';
     if (verification !== claimed) rep.downgraded.push(String(raw.id ?? raw.title));
     const key = raw.key ?? `import|${raw.category}|${raw.domain}|${sha256(String(raw.statement).normalize('NFC').replace(/\s+/g, ' ').trim().toLowerCase()).slice(0, 24)}`;
@@ -155,9 +158,9 @@ export function mergeEntries(store: MemoryStore, entries: Array<Partial<Experien
       key, title: raw.title, category: raw.category, domain: raw.domain, tags: raw.tags ?? [], sourceResearch: raw.sourceResearch ?? null, sourceTitle: raw.sourceTitle ?? null,
       statement: raw.statement, conditions: raw.conditions ?? '', method: raw.method ?? '', justification: raw.justification ?? '', limitations: raw.limitations ?? '',
       related: raw.related ?? [], sources: raw.sources ?? [], verification, claimedVerification: claimed, evidence: { ...(raw.evidence ?? {}), importedFrom: raw.id ?? null },
-      leanTheorem: raw.leanTheorem ?? null, origin: 'imported', nodeId: null,
+      leanTheorem: raw.leanTheorem ?? null, origin: opts.origin ?? 'imported', nodeId: null,
     };
-    const r = lib.upsert(draft);
+    const r = lib.upsert(draft, { verifiedNow: checkedHere });
     if (r.action === 'created') rep.imported.push(r.id); else if (r.action === 'versioned') rep.versioned.push(r.id); else rep.unchanged++;
   }
   return rep;

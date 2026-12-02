@@ -63,3 +63,22 @@ served, foreign `Host` → 403, form POST → 415, ad-hoc signature present.
   - uncommitted user changes and leaked-secret blocking;
   - deterministic, evidence-gated milestones;
   - README generator/validator cases.
+
+## Research entry points and seed memory
+- `test/recovery.test.ts` uses a fixture repository behind a local bare remote. It covers:
+  - discovery;
+  - reconstruction: no imported claim trusted; sorry, custom axiom, missing Lean, unreproduced computation and certificate hash mismatch detected; prompt-injection text ignored;
+  - the 9 report files;
+  - continuation with seeded unverified claims and a duplicate refusal;
+  - the recovery report reaching models as untrusted history in a full mock run;
+  - exact checkpoint resume;
+  - sync back into the original project directory and README section.
+- `test/discovery.test.ts` uses MOCK Muse replies and a test email transport. It covers:
+  - manual and email channels, timeout, unreachable Muse, invalid answers and resume after restart;
+  - literature classification (already solved, partially solved, confirmed open), the prior-work dossier and its reuse, ranking bounds and explanations;
+  - duplicate detection, auto select;
+  - the entry-point API routes.
+- `test/seed.test.ts` covers:
+  - Lean docstring extraction (unicode namespaces, private declarations), contamination quarantine, formal-conjectures indexing and licence rejection;
+  - the local-verification gate, idempotent re-import, `clean-eval` isolation and domain-only retrieval.
+- Not automated: a real Muse round trip, a real sandboxed Lean rebuild of a repository, and the full seed run. The full seed run was executed manually and its results are in `docs/memory-seed/`.

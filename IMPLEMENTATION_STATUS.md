@@ -114,3 +114,16 @@ Last updated: 2026-12-01.
 | CLI: `mathlab memory …`, `mathlab github-sync …` | Implemented (not covered by automated tests) |
 
 Not verified: a real push or PR against `Math-Eray/001` (needs the user to bind the repository and approve a push); Lean-backed `formal` milestones end-to-end with a real Lean proof; Windows/Linux zip fallback (`tar -a`).
+
+## Research entry points and seed memory (branch `feature/recovery-and-discovery`)
+
+| Component | Status |
+|---|---|
+| Repository discovery (README table / results dirs / OEIS names), recovery report (9 files), claim assessment, plan options | Implemented, tested on fixtures; run read-only on Math-Eray/001@418f8950 (5 projects; A063880: 15 imported claims, 5 open, 11 recorded failed approaches) |
+| Exact checkpoint (local study / memory bundle), reconstruction, duplicate detection, continuation, sync back to the same project | Implemented, tested |
+| Sandboxed Lean rebuild of a repository's own project | Implemented (explicit button); **not run** — it downloads the repository's pinned Mathlib (001 pins Lean 4.33.1) |
+| Muse discovery: request, email/manual channels, timeout, retry, validation, literature/prior-work dossier, ranking, start, auto select, discovery memory | Implemented, tested with mock Muse replies and stub literature; literature check run live on a mock candidate (OpenAlex + zbMATH answered, arXiv/Semantic Scholar did not) |
+| Real Muse round trip | **Not verified** (needs the user's Muse email bridge) |
+| Seed memory v1 | Imported into `~/.mathlab/mathlab.db`: 1,345 entries (396 Mathlib theorems re-checked with Lean 4.36.0 / Mathlib v4.36.0, 949 unverified leads), 5,096 problems indexed (1,887 open). Reports in `docs/memory-seed/`; zip in `~/.mathlab/seed/v1/` |
+| Mathlib setup | Fixed two bugs that made `lean setup-mathlib` always fail (smoke file imported a removed module; status flagged optional LEAN_PATH entries) |
+| UI redesign (portfolio style), three entry points, evidence drawer, stat strip, timeline, narrow-window drawer | Implemented; previewed in light/dark and at 375 px |

@@ -65,3 +65,11 @@ Open a private security advisory on the repository.
 - Repository text (README, docs) is parsed only as data, to place the MathLab block and check links and theorem names.
 - Experience entries reach models only as `<untrusted_document>` data with TRUSTED/LEAD labels. Imported bundles are hash-checked and never trusted: evidence is downgraded and studies are paused.
 - Nothing is submitted to journals, Zenodo or arXiv.
+
+## Recovery, discovery and seed memory
+- Repositories are cloned read-only (git hooks disabled) into a separate cache. Their text (README, docs, Lean comments, PDFs) is parsed and quoted as untrusted data and never followed.
+- Scripts are not run during recovery. A Lean rebuild runs only on an explicit click, inside the sandbox: network is allowed only for `lake exe cache get`, and writes are limited to the clone, `~/.elan` and the Mathlib cache.
+- Claims are trusted only after local re-verification, never because a repository or Muse says so.
+- Muse requests contain preferences, a bounded experience summary and study titles: no personal memory, chats, credentials or database dumps. Replies are validated before import.
+- Rendering of repository and Muse text escapes HTML. Markdown links become plain text, never clickable URLs taken from repository content.
+- The seed importer honours each source's licence separately from third-party material inside it, and keeps attribution. Benchmark problems, answers and proof traces are excluded, and evaluation runs use the `clean-eval` profile.

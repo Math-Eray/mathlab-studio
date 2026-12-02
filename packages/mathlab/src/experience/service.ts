@@ -17,10 +17,10 @@ export const EXPERIENCE_TOKEN_CAP = 1500;
 export const EXPERIENCE_ENTRY_CAP = 6;
 const TRIGGERS = new Set(['state.transition', 'lean.result', 'review.saved', 'final.decision', 'run.stopped', 'selection.picked']);
 
-export function experienceContextItems(lib: ExperienceLibrary, q: { researchId: string; statement: string; domains?: string[]; tags?: string[]; budgetTokens?: number; purpose?: string }): Array<{ text: string; source: string; id: string }> {
+export function experienceContextItems(lib: ExperienceLibrary, q: { researchId: string; statement: string; domains?: string[]; tags?: string[]; budgetTokens?: number; purpose?: string; profile?: 'default' | 'clean-eval' }): Array<{ text: string; source: string; id: string }> {
   const budget = Math.min(q.budgetTokens ?? EXPERIENCE_TOKEN_CAP, EXPERIENCE_TOKEN_CAP);
   const domain = detectDomain(`${(q.domains ?? []).join(' ')} ${q.statement}`);
-  const hits = lib.retrieve({ text: q.statement, domain, tags: [...(q.tags ?? []), ...(q.domains ?? []).map((d) => d.toLowerCase())], canonHashes: [sha256(canonicalStatement(q.statement))], limit: 20 })
+  const hits = lib.retrieve({ text: q.statement, domain, tags: [...(q.tags ?? []), ...(q.domains ?? []).map((d) => d.toLowerCase())], canonHashes: [sha256(canonicalStatement(q.statement))], limit: 20, profile: q.profile })
     .filter((e) => e.sourceResearch !== q.researchId);
   const out: Array<{ text: string; source: string; id: string }> = []; let used = 0;
   for (const e of hits) {
