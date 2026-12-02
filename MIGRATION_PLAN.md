@@ -1,7 +1,7 @@
 # Migration plan v1 → v2
 
 Rule (Directive §25): no big-bang rewrite. Every step keeps `npm run test:mathlab` green, adds tests for the new
-behaviour, and leaves the app runnable. Baseline: tag `mathlab-v1.0-baseline` = commit `ef0a4bd` (95 passed,
+behaviour, and leaves the app runnable. Baseline: `ef0a4bd` (branch `baseline/mathlab-v1.0`; tag `mathlab-v1.0-baseline` to be pushed by the owner) (95 passed,
 1 skipped; CI green on PR #1).
 
 ## Feature migration matrix

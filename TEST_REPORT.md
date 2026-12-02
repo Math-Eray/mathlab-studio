@@ -1,6 +1,6 @@
 # Test report
 
-## Phase 0 baseline — 2026-12-01, commit `ef0a4bd` (tag `mathlab-v1.0-baseline`)
+## Phase 0 baseline — 2026-12-01, commit `ef0a4bd` (branch `baseline/mathlab-v1.0`)
 
 | Check | Environment | Result |
 |---|---|---|
