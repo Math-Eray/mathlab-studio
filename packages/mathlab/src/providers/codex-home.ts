@@ -12,7 +12,7 @@
  *  - the only link to the account: a symlink to the user's official `auth.json`, accepted only if that is a regular
  *    file. MathLab never reads or copies its contents; only the official binary does.
  */
-import { existsSync, lstatSync, mkdirSync, readlinkSync, symlinkSync, unlinkSync, writeFileSync, readFileSync } from 'node:fs';
+import { lstatSync, mkdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { mathlabHome } from '../util/system.ts';
@@ -60,20 +60,18 @@ export function prepareRestrictedCodexHome(opts: { root?: string; authSource?: s
   const root = opts.root ?? join(mathlabHome(), 'codex');
   const codexHome = join(root, 'home'); const sealedHome = join(root, 'sealed-home');
   mkdirSync(codexHome, { recursive: true, mode: 0o700 }); mkdirSync(sealedHome, { recursive: true, mode: 0o700 });
-  const cfg = join(codexHome, 'config.toml');
-  if (!existsSync(cfg) || readFileSync(cfg, 'utf8') !== RESTRICTED_CODEX_CONFIG) writeFileSync(cfg, RESTRICTED_CODEX_CONFIG, { mode: 0o600 });
-  // Never let a user-level AGENTS.md or skills directory live in the restricted home.
-  for (const stray of ['AGENTS.md', 'AGENTS.override.md']) { const p = join(codexHome, stray); if (existsSync(p)) unlinkSync(p); }
+  // Always rewrite the config (atomically: temp file + rename), never check-then-write.
+  const cfg = join(codexHome, 'config.toml'); const tmp = `${cfg}.${process.pid}.tmp`;
+  writeFileSync(tmp, RESTRICTED_CODEX_CONFIG, { mode: 0o600 }); renameSync(tmp, cfg);
+  // Never let a user-level AGENTS.md live in the restricted home.
+  for (const stray of ['AGENTS.md', 'AGENTS.override.md']) rmSync(join(codexHome, stray), { force: true });
 
+  // The account link is recreated on every call: remove whatever is there, link only a regular-file auth.json.
   const src = opts.authSource ?? userCodexAuthPath(opts.env);
   const link = join(codexHome, 'auth.json');
+  rmSync(link, { force: true });
   let authLinked = false;
-  let srcOk = false; try { srcOk = lstatSync(src).isFile(); } catch { srcOk = false; }
-  let current: string | null = null; try { current = lstatSync(link).isSymbolicLink() ? readlinkSync(link) : '<not-a-link>'; } catch { current = null; }
-  if (srcOk) {
-    if (current !== src) { if (current !== null) unlinkSync(link); symlinkSync(src, link); }
-    authLinked = true;
-  } else if (current !== null) unlinkSync(link);
+  try { if (lstatSync(src).isFile()) { symlinkSync(src, link); authLinked = true; } } catch { authLinked = false; }
 
   const base = opts.env ?? process.env;
   const env: NodeJS.ProcessEnv = {};
