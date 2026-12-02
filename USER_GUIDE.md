@@ -69,3 +69,25 @@ MathLab never submits anything anywhere.
 
 ## CLI
 `npm run mathlab -- providers | list | new "<title>" "<statement>" [--strict] [--slots f.json] [--budget f.json] | run <id> | resume <id> | pause <id> | cancel <id> | status <id> | events <id> | import <id> <provider> <handoffId> <file> [--model "..."] | approve <id> | reject <id> | skip-slot <id> <slot> "<reason>" | export <id> | serve [--port 4747]`
+
+## MathLab 2.0 workspace
+
+New pages (all data comes from your own studies and runs; nothing is sample data):
+
+| Where | What you see |
+|---|---|
+| Study → **Hypergraph** | Statements, lemmas and proof routes (an AND route needs all its premises; several routes to one statement are alternatives). Colours: established, open, needs re-verification, refuted, superseded; dashed red = failed route. Click to highlight what a node depends on and what depends on it; the replay slider rebuilds the graph step by step; snapshots can be rolled back while the study is paused, waiting for you or finished. |
+| Study → **Evidence** | The labels of the main result (FORMALLY_VERIFIED, AI_REVIEWED, EMPIRICALLY_SUPPORTED, …) with what each means, the trace problem → statement → routes → candidates → reviews → verification, models, tool versions, budget, and the integrity check of the evidence ledger. |
+| Study → **Observatory** | Every model and tool call (who, what, state, tokens, time, input summary, truncated output) and the scheduler / routing / firewall decisions with their score terms. It shows recorded actions and outputs, not a model's hidden reasoning. |
+| **Knowledge bank** | Theorems and lemmas across studies (verified = Lean or cited source; reviewed = AI review only), strategy outcomes, failures, open statements; search, export, revoke/restore. |
+| **Benchmark arena** | Evaluation runs from `~/.mathlab/eval` with strict solve rates and 95 % intervals, a paired comparison of any two runs, and the verifier trust suite. |
+| **Strategy lab** | The production research strategy, candidates with their gate results and reports, approval (with your name) and rollback. |
+
+**Research modes** (New research): Quick Solve, Deep Solve and Formal Proof are presets of the same research kernel; the
+form updates when you pick one. Other modes from the 2.0 plan are listed as not implemented yet, with the reason.
+
+**Demo**: `sh packages/mathlab/scripts/demo.sh` serves a separate demo home (`~/.mathlab-demo`, port 4748) with
+mock-labelled data, so you can look around without spending model quota. Your real studies are not touched.
+
+**Real benchmark runs** (spend subscription quota, always with a hard limit): `npm run mathlab:eval -- --config T`
+(verifier trust suite, no model calls) and `sh packages/mathlab/scripts/arena.sh dev 40 --yes`.

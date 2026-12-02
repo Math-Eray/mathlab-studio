@@ -164,3 +164,17 @@ unrun/undecided/errors; paired comparison; trust suite has no false acceptance a
 held-out without `--final-test`, logs it, aggregates `--repeats`, `--paired` report; release: protected/unknown/invalid
 parameters refused, candidate → gates → human approval → production → `policyFrom` defaults → rollback, gate failures
 (lost problem, false acceptance, cost), mock never released, runner refuses held-out, CLI end to end (mock).
+
+## Phase 6 — workspace, 2026-12-01 (branch `mathlab-2.0/phase-6`)
+
+| Check | Result |
+|---|---|
+| `npm run test:mathlab` | 190 passed, 2 skipped |
+| `npm run typecheck`, `npm run build` | pass |
+| UI smoke (`packages/mathlab-web/scripts/ui-smoke.py`, headless Chrome against the real server on demo data) | 14/14: 9 pages without page errors; hypergraph draws; paired comparison; mode preset; knowledge revoke/restore |
+| Manual walkthrough (screenshots, light/dark, zh/en) | hypergraph selection + highlight, evidence, observatory, arena, strategy lab; create a study with Deep Solve through the form (config verified via API); snapshot rollback through the button (main ESTABLISHED → OPEN as recorded before the decision) |
+
+New tests: `workspace-api.test.ts` (4) — modes (available presets, explicit values win, unavailable refused with
+reason, no mode keeps defaults), observatory endpoints, arena listing by run id (path traversal → 404) and paired
+comparison, strategy approval/rollback refusals. Known environment-only issue: the GitHub project list on the desk
+returns 502 without a `gh` login.

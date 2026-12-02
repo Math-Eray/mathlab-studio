@@ -13,7 +13,7 @@ This file tracks phases and acceptance criteria; details live in `ARCHITECTURE_V
 | 3 Research intelligence | search policies, counterexample search, routing baselines, knowledge banks, context engine | each policy evaluated against the v1 linear policy on the same suite & budget; integrity check of compacted context (test) | **3a DONE** 2026-12-01 (context engine, lemma-level local repair with multi-strategy proof search and counterexample hunting, strategy memory); **3b DONE** 2026-12-01 (routing: static / rule-based / calibrated / Thompson from verification outcomes; knowledge banks with tiers, search, export, revoke, delete) |
 | 4 Mathematical trust | Lean proof state/LSP, semantic firewall, verification layers, evidence ledger, packages | injected-assumption / weakened-statement suites detected (tests + benchmark); ledger traceability claim → certificate (test) | **DONE** 2026-12-01 (4a firewall gates, evidence labels, evidence ledger, verify-package; 4b statement-context guard, blind back-translation, independent formalization + Lean equivalence, certificates). Lean-dependent parts verified only where Lean is installed (user's Mac) |
 | 5 Benchmark & evolution | Arena with public sets, statistics, v1 vs v2, ablations, strategy release process | reports with repeated trials and intervals; held-out test set never used for tuning | **DONE (infrastructure)** 2026-12-01: arena (miniF2F + own sets, splits, held-out lock), strict metrics + intervals + paired tests, verifier trust suite, strategy release process. **Real-model results pending** (user's Mac, D-002) |
-| 6 Product | workspace UI on real data, packaging, docs, demo | UI shows only backend data (tests); real user flow run on macOS | TODO |
+| 6 Product | workspace UI on real data, packaging, docs, demo | UI shows only backend data (tests); real user flow run on macOS | **6a DONE** 2026-12-01 (hypergraph, evidence, observatory, knowledge bank, arena, strategy lab pages; research modes; demo; UI smoke test in a real browser). Packaging re-verified only on macOS by the user; Windows/Linux not claimed |
 | 7 Final audit | performance, security, correctness, licences, reproducibility | all MASTER directive §27 items marked DONE/PARTIAL/BLOCKED with evidence | TODO |
 
 ## Phase 0 deliverables
@@ -132,9 +132,25 @@ Not done: real-model numbers (all comparisons so far are mock or scripted), Proo
 offline policy evaluation and other optimisers (start simple, Directive §16), recovery-rate and citation-validity
 metrics from real runs.
 
-## Next (Phase 6 — Product Excellence)
-Research workspace UI for the 2.0 capabilities (hypergraph view, evidence labels and ledger, scheduler and routing
-decisions, knowledge banks, strategy releases, arena reports), and onboarding for real-model arena runs.
+## Phase 6 result (2026-12-01)
+- New study tabs: Hypergraph (AND/OR routes, failed paths, evidence levels, KaTeX, dependency highlighting, replay
+  slider, snapshots + rollback), Evidence (labels with meanings, trace, models, tool versions, budget, integrity),
+  Observatory (action ledger, decisions with score terms, live output; no hidden-reasoning claims).
+- New pages: Knowledge bank (tiers, search, export, revoke/restore), Benchmark arena (strict solve rates with
+  intervals, paired comparison, trust suite), Strategy lab (gates, reports, approval by name, rollback).
+- Research modes as presets of one kernel (`src/modes.ts`, `GET /modes`): Quick Solve, Deep Solve, Formal Proof;
+  the other §23 modes are listed as not implemented with the reason.
+- Backend: `/research/:id/actions`, `/research/:id/decisions`, `/arena/*` (run ids only, no paths), `/strategies*`.
+- Demo: `scripts/demo.sh` (separate `~/.mathlab-demo`, mock-labelled, port 4748). UI smoke test
+  `packages/mathlab-web/scripts/ui-smoke.py` (real Chrome + real server): 14/14 checks pass.
+
+Not done: Mathematical Notebook, Literature Intelligence and Manuscript Studio redesigns (existing v1 tabs remain),
+full keyboard operation audit, very-large-graph performance work, packaging re-check (macOS only, on the user's Mac).
+
+## Next (Phase 7 — Final Scientific and Engineering Audit)
+Re-audit everything against the Directive's acceptance criteria (§27) and forbidden-problems list (§26): security,
+licences, originality claims vs evidence, test coverage, real-model results (if run), documentation; produce the final
+reports.
 
 ## Later (Phase 3 — Research Intelligence, remaining)
 Lemma-level actions on the graph (prove / review / formalize one open premise), multi-strategy proof search and
