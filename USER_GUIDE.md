@@ -94,7 +94,7 @@ mock-labelled data, so you can look around without spending model quota. Your re
 
 ## Experience library
 
-Sidebar → **Experience library** (经验库). Every study's verified lemmas and theorems, counterexamples, working and failed methods, typical review errors and open problems are collected automatically as the study changes state. Entries are searchable and can be filtered by category, domain, status and project.
+Sidebar → **Experience library**. Every study's verified lemmas and theorems, counterexamples, working and failed methods, typical review errors and open problems are collected automatically as the study changes state. Entries are searchable and can be filtered by category, domain, status and project.
 - **Trusted** entries (Lean-verified, exact computation, source-backed) are shown to the models as trusted background. Everything else is shown as a *lead* to re-check.
 - **Revoke** an entry if it turns out to be wrong: the history stays, entries that depend on it are flagged, and the research graph re-evaluates what it derived from it.
 - **Write Markdown** refreshes `~/.mathlab/research-memory/`, which is readable in any editor.
