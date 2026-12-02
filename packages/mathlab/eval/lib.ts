@@ -140,6 +140,7 @@ export interface EvalOptions {
   /** C: solver strategy and final-review policy of the studies (see ResearchConfig). */
   solverStrategy: 'parallel' | 'escalate';
   finalReviewers?: string[];
+  searchPolicy?: 'v1-linear' | 'best-first';
   /** Per-problem cap on C's own model-call budget (also bounded by what is left of the hard budget). */
   maxCallsPerProblem: number;
   outDir: string;
@@ -158,7 +159,7 @@ export interface ProblemResult {
 export interface RunResult {
   format: 'mathlab-eval-results/v1';
   runId: string; createdAt: string; config: EvalConfigName; suite: string; mock: boolean;
-  options: { budget: BudgetLimits; leanAttempts: number; ablations: EvalOptions['ablations']; solvers: number; solverStrategy: EvalOptions['solverStrategy']; finalReviewers: string[] | null; maxCallsPerProblem: number; slot: string | null };
+  options: { budget: BudgetLimits; leanAttempts: number; ablations: EvalOptions['ablations']; solvers: number; solverStrategy: EvalOptions['solverStrategy']; finalReviewers: string[] | null; searchPolicy: string; maxCallsPerProblem: number; slot: string | null };
   problemBankHash: string;
   budgetStop: string | null;
   totals: { problems: number; run: number; passed: number; failed: number; undecided: number; notRun: number; passRate: number | null; calls: number; tokens: number; costUsd: number; durationMs: number; humanInterventions: number };
@@ -217,14 +218,14 @@ export async function runDirect(ctx: EvalContext, p: EvalProblem, opts: { slot: 
 
 const OK_STATES = new Set<ResearchState>(['NOVELTY_AUDIT', 'WAITING_FOR_HUMAN', 'READY_FOR_EXPORT', 'COMPLETED']);
 
-export async function runHarness(ctx: EvalContext, p: EvalProblem, opts: { ablations: EvalOptions['ablations']; solvers: number; solverStrategy: EvalOptions['solverStrategy']; finalReviewers?: string[]; maxCalls: number; engineOptions?: ConstructorParameters<typeof ResearchEngine>[3] }): Promise<Omit<ProblemResult, 'calls' | 'tokens' | 'costUsd' | 'durationMs'>> {
+export async function runHarness(ctx: EvalContext, p: EvalProblem, opts: { ablations: EvalOptions['ablations']; solvers: number; solverStrategy: EvalOptions['solverStrategy']; finalReviewers?: string[]; searchPolicy?: EvalOptions['searchPolicy']; maxCalls: number; engineOptions?: ConstructorParameters<typeof ResearchEngine>[3] }): Promise<Omit<ProblemResult, 'calls' | 'tokens' | 'costUsd' | 'durationMs'>> {
   const base = { id: p.id, difficulty: p.difficulty, kind: p.acceptance.kind } as const;
   const store = new MemoryStore(join(ctx.home, 'eval.db'));
   const engine = new ResearchEngine(store, ctx.registry, join(ctx.home, 'research-projects'), opts.engineOptions ?? {});
   const solverSlots = ctx.slots.filter((s) => s.role === 'solver');
   const slots = [...ctx.slots.filter((s) => s.role !== 'solver'), ...solverSlots.slice(0, Math.max(1, opts.solvers))];
   const id = engine.create({ title: `eval ${p.id}`, statement: p.statement }, {
-    slots, mode: p.leanStatement ? 'strict-formal' : 'exploratory', requireHumanApproval: true, ablations: opts.ablations, solverStrategy: opts.solverStrategy, finalReviewers: opts.finalReviewers,
+    slots, mode: p.leanStatement ? 'strict-formal' : 'exploratory', requireHumanApproval: true, ablations: opts.ablations, solverStrategy: opts.solverStrategy, finalReviewers: opts.finalReviewers, searchPolicy: opts.searchPolicy ?? 'v1-linear',
     budget: { maxModelCalls: Math.max(1, opts.maxCalls), maxParallelSolvers: Math.max(1, opts.solvers), maxRounds: 3, maxRepairAttempts: 3, maxRuntimeMinutes: 120, stagnationThreshold: 4 },
   });
   if (p.leanStatement) {
@@ -277,7 +278,7 @@ export async function runEval(ctx: EvalContext, problems: EvalProblem[], opts: E
     let r: Omit<ProblemResult, 'calls' | 'tokens' | 'costUsd' | 'durationMs'>;
     try {
       r = opts.config === 'C'
-        ? await runHarness(ctx, p, { ablations: opts.ablations, solvers: opts.solvers, solverStrategy: opts.solverStrategy, finalReviewers: opts.finalReviewers, maxCalls: Math.min(opts.maxCallsPerProblem, opts.budget.maxCalls - ctx.guard.calls), engineOptions })
+        ? await runHarness(ctx, p, { ablations: opts.ablations, solvers: opts.solvers, solverStrategy: opts.solverStrategy, finalReviewers: opts.finalReviewers, searchPolicy: opts.searchPolicy, maxCalls: Math.min(opts.maxCallsPerProblem, opts.budget.maxCalls - ctx.guard.calls), engineOptions })
         : await runDirect(ctx, p, { slot: slot!, leanLoop: opts.config === 'B', leanAttempts: opts.leanAttempts, verify });
     } catch (e) {
       const budget = e instanceof BudgetExhausted;
@@ -292,7 +293,7 @@ export async function runEval(ctx: EvalContext, problems: EvalProblem[], opts: E
   const createdAt = new Date().toISOString();
   return {
     format: 'mathlab-eval-results/v1', runId: `${createdAt.replace(/[:.]/g, '-')}-${opts.config}-${opts.suite}${opts.mock ? '-mock' : ''}`, createdAt, config: opts.config, suite: opts.suite, mock: opts.mock,
-    options: { budget: opts.budget, leanAttempts: opts.leanAttempts, ablations: opts.ablations, solvers: opts.solvers, solverStrategy: opts.solverStrategy, finalReviewers: opts.finalReviewers ?? null, maxCallsPerProblem: opts.maxCallsPerProblem, slot: slot?.slot ?? null },
+    options: { budget: opts.budget, leanAttempts: opts.leanAttempts, ablations: opts.ablations, solvers: opts.solvers, solverStrategy: opts.solverStrategy, finalReviewers: opts.finalReviewers ?? null, searchPolicy: opts.searchPolicy ?? 'v1-linear', maxCallsPerProblem: opts.maxCallsPerProblem, slot: slot?.slot ?? null },
     problemBankHash: sha256(JSON.stringify(problems)),
     budgetStop: ctx.guard.reason,
     totals: { problems: results.length, run: run.length, passed: decided.filter((r) => r.pass).length, failed: decided.filter((r) => r.pass === false).length, undecided: run.length - decided.length, notRun: results.length - run.length, passRate: decided.length ? decided.filter((r) => r.pass).length / decided.length : null, calls: sum('calls'), tokens: sum('tokens'), costUsd: sum('costUsd'), durationMs: sum('durationMs'), humanInterventions: sum('humanInterventions') },
@@ -318,7 +319,7 @@ export function summaryMarkdown(run: RunResult, prev?: RunResult | null): string
   const lines = [
     `# MathLab evaluation — config ${run.config}, suite \`${run.suite}\`${run.mock ? ' (MOCK models — not a measurement of any real model)' : ''}`, '',
     `Run \`${run.runId}\` · ${run.createdAt}`, '',
-    `Options: hard budget ${run.options.budget.maxCalls} calls${run.options.budget.maxTokens ? `, ${run.options.budget.maxTokens} tokens` : ''}${run.options.budget.maxMinutes ? `, ${run.options.budget.maxMinutes} min` : ''}; ${run.config === 'C' ? `solvers ${run.options.solvers} (${run.options.solverStrategy}), final review ${run.options.finalReviewers?.join(' + ') ?? 'triple'}, literature ${run.options.ablations.literature ? 'on' : 'OFF'}, adversarial review ${run.options.ablations.adversarialReview ? 'on' : 'OFF'}, ≤${run.options.maxCallsPerProblem} calls/problem` : `slot ${run.options.slot}${run.config === 'B' ? `, Lean attempts ≤${run.options.leanAttempts}` : ''}`}.`,
+    `Options: hard budget ${run.options.budget.maxCalls} calls${run.options.budget.maxTokens ? `, ${run.options.budget.maxTokens} tokens` : ''}${run.options.budget.maxMinutes ? `, ${run.options.budget.maxMinutes} min` : ''}; ${run.config === 'C' ? `solvers ${run.options.solvers} (${run.options.solverStrategy}), final review ${run.options.finalReviewers?.join(' + ') ?? 'triple'}, search policy ${run.options.searchPolicy ?? 'v1-linear'}, literature ${run.options.ablations.literature ? 'on' : 'OFF'}, adversarial review ${run.options.ablations.adversarialReview ? 'on' : 'OFF'}, ≤${run.options.maxCallsPerProblem} calls/problem` : `slot ${run.options.slot}${run.config === 'B' ? `, Lean attempts ≤${run.options.leanAttempts}` : ''}`}.`,
     run.budgetStop ? `\n**Stopped by the hard budget:** ${run.budgetStop}.` : '', '',
     '| | value |', '|---|---|',
     `| pass rate (decided problems) | ${pct(t.passRate)} (${t.passed}/${t.passed + t.failed}) |`,

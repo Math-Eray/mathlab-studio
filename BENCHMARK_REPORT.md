@@ -22,6 +22,12 @@ the missing Lean toolchain.
 Phase 1 re-run (2026-12-01, branch `mathlab-2.0/phase-1`, same flags): all four rows identical — the Phase 1
 changes (own provider runtime, ActionRecord ledger, D-011) do not change the mock call counts or outcomes.
 
+## Phase 2b: search policy (mock)
+`--search-policy v1-linear` vs `best-first`, config C, suite `full`: identical results (parallel+triple 8/10 · 115 calls;
+escalate+final:claude 8/10 · 80 calls). Not evidence either way: no adversarial review fails on this suite (0/15), so the
+scheduler is never consulted. Measuring it needs failing reviews — real models, or a mock suite built from recorded real
+failures. The only measured effect so far is the scripted engine test (one repair call saved).
+
 ## Real-model baseline
 Approved by the user (D-002). Has to run on the user's Mac, where the CLIs are signed in; always with a hard limit, e.g.
 `npm run mathlab:eval -- --real --config A --suite smoke --max-calls 3 --yes`, then config C on `smoke` with

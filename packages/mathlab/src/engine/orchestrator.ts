@@ -21,6 +21,9 @@ import { ProviderError, type ExecuteResult } from '../providers/types.ts';
 import { SYSTEM } from './prompts.ts';
 import { canTransition } from './states.ts';
 import { ActionLedger, ENGINE_POLICY_VERSION } from './actions.ts';
+import { ResearchGraphRecorder } from './research-graph.ts';
+import { BestFirstPolicy, decide } from './scheduler.ts';
+import { BranchManager, BranchBudgetExceeded } from './branches.ts';
 import { runPython } from '../tools/python.ts';
 import { verifyLean, THEOREM_NAME } from '../tools/lean.ts';
 import { summarizeLeanFailure } from '../tools/lean-diagnostics.ts';
@@ -251,6 +254,7 @@ export class ResearchEngine extends EventEmitter {
     const graph = new ProofGraph(this.store, id);
     for (const d of value.definitions) graph.addEdge(w.mainNodeId, graph.addNode({ kind: 'DEFINITION', label: d.term, statement: d.meaning, status: 'SOURCE_BACKED', branchId: w.branchId, payload: { from: 'problem statement (planner reading)' } }), 'USES');
     for (const a of value.assumptions) graph.addEdge(w.mainNodeId, graph.addNode({ kind: 'ASSUMPTION', label: 'Hypothesis', statement: a, status: 'SOURCE_BACKED', branchId: w.branchId, payload: { from: 'problem statement' } }), 'DEPENDS_ON');
+    const rec = this.graph(id); rec.ensure(r, value, w.branchId); rec.plan(value, w.branchId);
     w.nextActions = ['Literature research'];
     this.store.saveWorking(id, w);
     writeFileSync(join(r.workspace, 'problem', 'research-plan.json'), JSON.stringify(value, null, 2));
@@ -437,6 +441,7 @@ export class ResearchEngine extends EventEmitter {
       if (verdict === 'PASS') {
         const ce = graph.addNode({ kind: 'COUNTEREXAMPLE', label: 'Counterexample', statement: c.counterexample ?? '', status: 'VERIFIED', branchId: w.branchId, payload: { candidate: row.id, review: reviewId, computation: 'COUNTEREXAMPLE_CONFIRMED' } });
         graph.refute(w.mainNodeId, ce);
+        this.graph(id).refuted(String(row.id), c.counterexample ?? '', reviewId);
         this.store.run('UPDATE branches SET status = ? WHERE id = ?', 'REFUTED', w.branchId);
         return 'REFUTED';
       }
@@ -447,6 +452,7 @@ export class ResearchEngine extends EventEmitter {
     if (verdict === 'PASS') {
       for (const n of graph.nodes(w.branchId)) if (n.kind === 'LEMMA' || n.kind === 'PROOF_STEP' || n.kind === 'THEOREM') if (n.status !== 'VERIFIED' && n.status !== 'SUPERSEDED') graph.setStatus(n.id, 'VERIFYING', { reviewedBy: reviewId });
       this.store.run('UPDATE candidates SET status = ? WHERE id = ?', 'REVIEW_PASSED', row.id);
+      this.graph(id).reviewPassed(String(row.id), reviewId);
       w.stagnation = 0; this.store.saveWorking(id, w); // substantive progress
       const wantLean = cfg.mode === 'strict-formal' || (!!w.formal?.aligned);
       return wantLean ? 'FORMAL_VERIFICATION' : 'MANUSCRIPT_GENERATION';
@@ -458,6 +464,7 @@ export class ResearchEngine extends EventEmitter {
       if (node) { graph.setStatus(node.id, 'ERROR', { issue: issue.id, review: reviewId }); graph.invalidateDependents(node.id); }
     }
     this.store.run('UPDATE candidates SET status = ? WHERE id = ?', `REVIEW_${verdict}`, row.id);
+    this.graph(id).reviewFailed(String(row.id), reviewId, value.issues.filter((i) => i.severity !== 'MINOR'));
     const sig = sha256(value.issues.filter((i) => i.severity !== 'MINOR').map((i) => `${i.location}|${i.category}`).sort().join(','));
     if (sig === w.lastIssueSignature) w.stagnation += 1; else w.stagnation = Math.max(0, w.stagnation - 1);
     w.lastIssueSignature = sig; this.store.saveWorking(id, w);
@@ -465,6 +472,7 @@ export class ResearchEngine extends EventEmitter {
   }
 
   private async repair(id: string, signal: AbortSignal): Promise<ResearchState> {
+    if (this.config(id).searchPolicy === 'best-first') { const next = this.scheduleAfterFailure(id); if (next) return next; }
     const w = this.working(id); const cfg = this.config(id);
     w.repairAttempts += 1; this.store.saveWorking(id, w);
     if (w.repairAttempts > cfg.budget.maxRepairAttempts) { this.event(id, 'repair.exhausted', { attempts: w.repairAttempts - 1 }); return 'PARTIAL_RESULT'; }
@@ -533,6 +541,7 @@ export class ResearchEngine extends EventEmitter {
       const vr = graph.addNode({ kind: 'VERIFICATION_RESULT', label: `Lean ${report.leanVersion.split(',')[0]}`, statement: w.formal.statement, status: 'VERIFIED', branchId: w.branchId, payload: { fileHash: report.fileHash, axioms: report.axioms, projectDir } });
       graph.addEdge(w.mainNodeId, vr, 'VERIFIED_BY');
       graph.setStatus(w.mainNodeId, 'VERIFIED', { lean: projectDir });
+      this.graph(id).formalVerified(report, projectDir);
       w.formal.verified = true; w.formal.report = { ...report, projectDir, source };
       w.verifiedLemmas += 1; w.stagnation = 0;
       this.store.addKnowledge({ scope: 'project', researchId: id, kind: 'formal', title: this.research(id).title, content: w.formal.statement, status: 'VERIFIED', source: 'lean-kernel', provenance: { fileHash: report.fileHash, axioms: report.axioms, toolchain: report.toolchain, mathlib: report.mathlib ?? null } });
@@ -782,6 +791,63 @@ export class ResearchEngine extends EventEmitter {
     if (w.toolExecutions > cfg.budget.maxToolExecutions) throw new BudgetStop('BUDGET_EXCEEDED', 'maximum tool executions reached');
     if (w.stagnation >= cfg.budget.stagnationThreshold) throw new BudgetStop('STAGNATED', `no substantive progress for ${w.stagnation} consecutive signals`);
   }
+  /**
+   * Phase 2b, `searchPolicy: best-first`: after the selected candidate's route failed review, the scheduler chooses
+   * between repairing it and reviewing an unreviewed alternative route (another solver's candidate) on a new branch.
+   * Returns the next state when it switches, `PARTIAL_RESULT` when every branch budget is used up, or null to repair.
+   */
+  private scheduleAfterFailure(id: string): ResearchState | null {
+    const w = this.working(id); const cfg = this.config(id); const r = this.research(id);
+    const rec = this.graph(id); const refs = rec.refs();
+    const failed = refs && w.selectedCandidate ? refs.candidates[w.selectedCandidate]?.route : undefined;
+    if (!failed || rec.g.route(failed)?.status !== 'FAILED') return null; // not a failed route (e.g. a final-review issue): v1 path
+    const bm = new BranchManager(this.store, id);
+    bm.adopt(w.branchId, cfg.budget.maxActionsPerBranch, rec.g);
+    const routeBranch = (route: string) => this.store.get<{ branch_id: string }>('SELECT branch_id FROM candidates WHERE id = ?', JSON.parse(rec.g.route(route)!.payload_json).candidate)?.branch_id ?? w.branchId;
+    const exhausted = bm.exhausted();
+    const ctx = { g: rec.g, failedRoute: failed, remainingCalls: cfg.budget.maxModelCalls - (this.store.counters(id).modelCalls ?? 0), exhaustedBranches: new Set<string>() };
+    // A repair is charged to the failed candidate's branch: hide it if that branch is used up.
+    const snap = rec.g.snapshot(`before scheduler decision on ${failed}`);
+    const d = decide(ctx, BestFirstPolicy);
+    const considered = d.considered.filter((a) => !(a.kind === 'REPAIR_ROUTE' && exhausted.has(routeBranch(a.route))));
+    const chosen = considered.includes(d.chosen!) ? d.chosen : BestFirstPolicy.choose(considered);
+    this.event(id, 'scheduler.decision', { snapshot: snap.id, policy: d.policy, weights: d.weightsVersion, chosen: chosen ? { kind: chosen.kind, route: chosen.route, score: chosen.score } : null, considered: d.considered.map((a) => ({ kind: a.kind, route: a.route, strategy: a.strategy, terms: a.terms, score: a.score, excluded: !considered.includes(a) })) });
+    if (!chosen) { this.event(id, 'scheduler.exhausted', { reason: 'no action within the branch budgets' }); return 'PARTIAL_RESULT'; }
+    if (chosen.kind === 'REPAIR_ROUTE') {
+      try { bm.charge(routeBranch(chosen.route)); } catch (e) { if (e instanceof BranchBudgetExceeded) return 'PARTIAL_RESULT'; throw e; }
+      return null;
+    }
+    // Review the alternative on its own branch (bounded by the branch expansion budget).
+    const alt = JSON.parse(rec.g.route(chosen.route)!.payload_json).candidate as string;
+    const branch = bm.open({ parent: w.branchId, kind: 'alternative', note: `alternative route ${chosen.route} after ${failed} failed review`, statement: r.statement, statementHash: r.statement_hash, focusRoute: chosen.route, maxActions: cfg.budget.maxActionsPerBranch, maxBranches: cfg.budget.maxBranches, g: rec.g });
+    if (!branch) { this.event(id, 'scheduler.branch_budget', { reason: 'maximum branches open; repairing instead' }); return null; }
+    bm.charge(branch);
+    this.store.run('UPDATE candidates SET status = ?, branch_id = ? WHERE id = ?', 'SELECTED', branch, alt);
+    w.selectedCandidate = alt; w.branchId = branch; w.formalAttempts = 0; w.lastLeanErrors = []; w.repairsThisSolver = 0;
+    this.store.saveWorking(id, w);
+    this.event(id, 'scheduler.switched', { from: failed, to: chosen.route, candidate: alt, branch });
+    return 'COUNTEREXAMPLE_SEARCH';
+  }
+
+  /**
+   * Roll the research hypergraph back to one of its snapshots. Allowed only while the research is not running (paused,
+   * waiting for a person, or finished); recorded as an ActionRecord like any other kernel action.
+   */
+  rollbackGraph(id: string, snapshotId: string): { restoredHash: string } {
+    const st = this.research(id).state;
+    if (!(st === 'PAUSED' || st === 'WAITING_FOR_HUMAN' || TERMINAL_STATES.has(st))) throw new Error(`rollback needs a paused, waiting or finished research (state ${st})`);
+    const aid = this.actions.begin({ researchId: id, kind: 'tool', name: 'GRAPH_ROLLBACK', statementHash: this.research(id).statement_hash, input: { snapshotId }, executor: { role: 'user' } });
+    try {
+      const out = this.graph(id).g.rollback(snapshotId);
+      this.actions.end(aid, { state: 'SUCCEEDED', output: out });
+      this.event(id, 'hypergraph.rollback', { snapshotId, ...out });
+      return out;
+    } catch (e) { this.actions.end(aid, { state: 'FAILED', failureKind: 'ROLLBACK', failure: (e as Error).message }); throw e; }
+  }
+
+  /** The research's hypergraph recorder (Phase 2a). */
+  graph(id: string): ResearchGraphRecorder { return new ResearchGraphRecorder(this.store, id, (type, payload) => this.event(id, type, payload)); }
+
   private bumpTool(id: string): void { this.store.incr(id, 'toolExecutions', 1); }
 
   /** Run one tool call as an ActionRecord (started → SUCCEEDED/FAILED/CANCELLED), with tool versions and output hash. */
@@ -860,6 +926,7 @@ export class ResearchEngine extends EventEmitter {
     for (const s of c.proofSteps) for (const d of s.dependsOn) { const a = local.get(s.id), b = local.get(d); if (a && b) { try { graph.addEdge(a, b, 'DEPENDS_ON'); } catch (e) { this.event(id, 'proof.circular', { candidate: cid, step: s.id, dep: d, error: (e as Error).message }); } } }
     for (const [, nid] of local) { try { graph.addEdge(w.mainNodeId, nid, 'DERIVED_FROM'); } catch { /* ignore */ } }
     if (graph.node(w.mainNodeId)?.status === 'NOT_STARTED') graph.setStatus(w.mainNodeId, 'UNPROVED');
+    this.graph(id).candidate(cid, c, slot.slot, parent, w.branchId);
     this.store.addKnowledge({ scope: 'project', researchId: id, kind: 'candidate-claim', title: `Candidate ${cid} (${slot.slot})`, content: `${c.verdictOnStatement}: ${c.proofLatex.slice(0, 2000)}`, status: 'MODEL_CLAIMED', source: slot.provider, provenance: { candidate: cid, model: result.reportedModel } });
     this.event(id, 'candidate.saved', { candidate: cid, slot: slot.slot, verdict: c.verdictOnStatement, lemmas: c.lemmas.length, steps: c.proofSteps.length, artifactHash });
     return cid;
