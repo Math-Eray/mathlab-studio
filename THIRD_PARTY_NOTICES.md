@@ -36,3 +36,8 @@ cezar (MIT, © 2026 Patryk Lewczuk): no cezar code is shipped or present since P
 External programs (not redistributed, invoked as processes): Lean 4 / Lake (Apache-2.0), Mathlib (Apache-2.0, fetched
 by `lake`), Python + SymPy (BSD-3-Clause) / mpmath (BSD-3-Clause) / z3-solver (MIT) via uv, Tectonic (MIT), Claude Code
 CLI, Codex CLI (Apache-2.0), Antigravity `agy` (Google terms).
+
+Datasets (redistributed, in `packages/mathlab/eval/datasets/`): miniF2F Lean 4 port — github.com/yangky11/miniF2F-lean4
+at commit 5746b7d6c47855ce1294bed87329618ff7f1bc31, MIT License, Copyright (c) Meta Platforms, Inc. and affiliates; the
+licence is kept next to the data as `minif2f-lean4.LICENSE`. Converted (theorems renamed to `mathlab_main`, split
+labels added) by `scripts/import-minif2f.mjs`.

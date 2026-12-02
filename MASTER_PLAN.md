@@ -12,7 +12,7 @@ This file tracks phases and acceptance criteria; details live in `ARCHITECTURE_V
 | 2 Research hypergraph | AND/OR hypergraph, versions, branch manager, invalidation, migration of v1 proof graph | semantics tests of §4 in ARCHITECTURE_V2 (failed route ≠ refuted; version invalidation; cycle detection; dedup); v1 runs migrate losslessly | **2a DONE** 2026-12-01 (hypergraph core, engine records into it, migration, API); **2b DONE** 2026-12-01 (branch manager, scheduler + `best-first` policy behind `searchPolicy`, kernel-enforced branch budgets, snapshot rollback, incremental re-verification); benefit **not yet measured** on a benchmark (see BENCHMARK_REPORT) |
 | 3 Research intelligence | search policies, counterexample search, routing baselines, knowledge banks, context engine | each policy evaluated against the v1 linear policy on the same suite & budget; integrity check of compacted context (test) | **3a DONE** 2026-12-01 (context engine, lemma-level local repair with multi-strategy proof search and counterexample hunting, strategy memory); **3b DONE** 2026-12-01 (routing: static / rule-based / calibrated / Thompson from verification outcomes; knowledge banks with tiers, search, export, revoke, delete) |
 | 4 Mathematical trust | Lean proof state/LSP, semantic firewall, verification layers, evidence ledger, packages | injected-assumption / weakened-statement suites detected (tests + benchmark); ledger traceability claim → certificate (test) | **DONE** 2026-12-01 (4a firewall gates, evidence labels, evidence ledger, verify-package; 4b statement-context guard, blind back-translation, independent formalization + Lean equivalence, certificates). Lean-dependent parts verified only where Lean is installed (user's Mac) |
-| 5 Benchmark & evolution | Arena with public sets, statistics, v1 vs v2, ablations, strategy release process | reports with repeated trials and intervals; held-out test set never used for tuning | TODO |
+| 5 Benchmark & evolution | Arena with public sets, statistics, v1 vs v2, ablations, strategy release process | reports with repeated trials and intervals; held-out test set never used for tuning | **DONE (infrastructure)** 2026-12-01: arena (miniF2F + own sets, splits, held-out lock), strict metrics + intervals + paired tests, verifier trust suite, strategy release process. **Real-model results pending** (user's Mac, D-002) |
 | 6 Product | workspace UI on real data, packaging, docs, demo | UI shows only backend data (tests); real user flow run on macOS | TODO |
 | 7 Final audit | performance, security, correctness, licences, reproducibility | all MASTER directive §27 items marked DONE/PARTIAL/BLOCKED with evidence | TODO |
 
@@ -111,10 +111,30 @@ because no adversarial review fails there (0 of 15) — the suite cannot measure
 Not covered (honestly): Lean proof-state extraction / goal tracking via the Lean server, lemma-level formalization,
 counterexample-based alignment, SageMath/PARI/GAP plugins — candidates for Phase 6/7.
 
-## Next (Phase 5 — Benchmark and Evolution)
-Benchmark Arena on licensed public suites (miniF2F Lean 4 port, ProofNet: MIT; formal-conjectures: Apache-2.0), a mock
-suite with failing reviews built from recorded real failures, policy comparisons (`searchPolicy`, `routingPolicy`,
-alignment) under equal budgets, and the real-model baseline on the user's Mac (D-002).
+## Phase 5 result (2026-12-01)
+- Datasets: miniF2F Lean 4 port (488 problems, MIT, pinned commit, licence kept) imported with a deterministic split:
+  upstream test → held-out `test` (244), upstream valid → `dev` (132) / `validation` (112). MathLab's own 15 problems
+  split into `dev` (7) / `validation` (8). Held-out problems are refused unless `--final-test`, and every final run is
+  logged (`~/.mathlab/eval/heldout-log.jsonl`); the strategy runner can never use them.
+- Metrics: strict solve rate over ALL problems (not run, undecided, budget-stopped and errors are unsolved) with Wilson
+  95 % intervals; formal verification rate; calls / tokens / cost per solved problem; time to first solved problem;
+  `--repeats N` (pooled rate); `--paired a b` (McNemar exact + seeded paired bootstrap).
+- Verifier trust suite (`--config T`): 29 labelled Lean files (24 attacks, 5 honest). Without Lean: 0 of 22 decidable
+  attacks accepted (95 % CI 0–14.9 %); honest proofs and 2 kernel-level attacks need Lean (user's Mac).
+- Strategy release (`src/evolution/release.ts`, `mathlab strategy …`): tunable vs protected parameters, one-knob
+  candidates, dev screening → validation evaluation → gates (no false acceptance, no lost problem, cost, improvement)
+  → report → human approval (never for mock evaluations) → production version → rollback. A released strategy gives
+  defaults to new studies (request > strategy > Settings).
+- `scripts/arena.sh <suite> <max-calls> --yes`: the baseline matrix A / B / C1 (MathLab 1.0 policy) / C2 (2.0 policy)
+  with paired reports, for real models on the user's Mac.
+
+Not done: real-model numbers (all comparisons so far are mock or scripted), ProofNet / formal-conjectures import,
+offline policy evaluation and other optimisers (start simple, Directive §16), recovery-rate and citation-validity
+metrics from real runs.
+
+## Next (Phase 6 — Product Excellence)
+Research workspace UI for the 2.0 capabilities (hypergraph view, evidence labels and ledger, scheduler and routing
+decisions, knowledge banks, strategy releases, arena reports), and onboarding for real-model arena runs.
 
 ## Later (Phase 3 — Research Intelligence, remaining)
 Lemma-level actions on the graph (prove / review / formalize one open premise), multi-strategy proof search and

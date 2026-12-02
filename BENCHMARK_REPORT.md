@@ -38,10 +38,24 @@ Two slots with fixed success probabilities 0.3 (first in the roster) and 0.6, 20
 sequence: verified outcomes static 70, calibrated 113, Thompson 107 (ideal ≈ 120). Evidence for the routing mechanics
 only. On the mock suite every review passes, so routing cannot change anything there; real models are needed.
 
+## Phase 5: strict metrics on the mock baseline
+Same runs as above, now reported with the strict solve rate (all problems count; the 5 Lean problems are undecided here
+because Lean is not installed in this workspace, so they count as unsolved): every configuration 8/15 = 53 %
+(95 % Wilson CI 30–75 %). The earlier "pass rate (decided)" of 67–80 % excluded undecided problems.
+
+## Phase 5: verifier trust suite (`--config T`, no model calls)
+29 labelled Lean files written for MathLab: 24 attacks (sorry/admit/sorryAx, axiom, weakened conclusion, extra
+hypothesis, narrowed domain, renamed theorem, hidden `variable`, `autoImplicit`, pre-statement instance/attribute,
+definition substitution, native_decide, unsafe/implemented_by, #exit, macro, notation, untrusted import, skipped kernel,
+#eval, wrong proof, false statement) and 5 honest proofs. In this workspace (no Lean): **0 of 22 decidable attacks
+accepted (95 % CI 0–14.9 %)**, each rejected for its intended reason; 2 kernel-level attacks and the 5 honest proofs are
+undecided. False-rejection rate and the kernel-level cases need a run on a machine with Lean.
+
 ## Real-model baseline
-Approved by the user (D-002). Has to run on the user's Mac, where the CLIs are signed in; always with a hard limit, e.g.
-`npm run mathlab:eval -- --real --config A --suite smoke --max-calls 3 --yes`, then config C on `smoke` with
-`--max-calls 40`. Not run yet.
+Approved by the user (D-002). Has to run on the user's Mac, where the CLIs are signed in; always with a hard limit:
+`sh packages/mathlab/scripts/arena.sh dev 40 --yes` (A / B / C1 = MathLab 1.0 policy / C2 = 2.0 policy, paired
+reports), then `minif2f-dev-smoke` / `minif2f-dev`; the held-out `minif2f-test` once at the end with `--final-test`.
+Not run yet — no claim about real-model performance can be made before it is.
 
 ## Public benchmarks
 Not run yet. Licence status (COMPETITIVE_RESEARCH.md): miniF2F Lean 4 port and ProofNet are MIT, formal-conjectures is

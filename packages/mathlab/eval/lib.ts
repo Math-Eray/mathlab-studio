@@ -26,6 +26,9 @@ import { summarizeLeanFailure } from '../src/tools/lean-diagnostics.ts';
 import { ResearchEngine } from '../src/engine/orchestrator.ts';
 import { MemoryStore, type Row } from '../src/memory/db.ts';
 import { extractJson, parseWith, sha256 } from '../src/util/core.ts';
+import { mathlibStatus } from '../src/tools/mathlib.ts';
+import type { StrategyParams } from '../src/evolution/release.ts';
+import { wilson, mcnemarExact, bootstrapDiff, type Proportion } from './stats.ts';
 import type { AgentSlot, ResearchState } from '../src/types.ts';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -38,7 +41,12 @@ export const Acceptance = z.discriminatedUnion('kind', [
 ]);
 export const EvalProblem = z.object({
   id: z.string().regex(/^[a-z0-9-]+$/),
-  difficulty: z.enum(['intro', 'medium', 'lean', 'hard']),
+  difficulty: z.enum(['intro', 'medium', 'lean', 'hard', 'competition']),
+  /** Phase 5: dev (screening) / validation (release decisions) / test (held out: never for tuning). */
+  split: z.enum(['dev', 'validation', 'test']).optional(),
+  source: z.object({ dataset: z.string(), upstreamSplit: z.string().optional(), name: z.string().optional() }).optional(),
+  /** Lines that must precede the theorem (imports, options, `open`), e.g. for Mathlib-based public sets. */
+  leanPreamble: z.string().optional(),
   statement: z.string().min(1),
   leanStatement: z.string().startsWith('theorem mathlab_main').optional(),
   acceptance: Acceptance,
@@ -46,20 +54,40 @@ export const EvalProblem = z.object({
   reference: z.object({ answer: z.string().optional(), leanProof: z.string().optional() }).default({}),
 }).refine((p) => p.acceptance.kind !== 'lean' || !!p.leanStatement, { message: 'a Lean problem needs leanStatement' });
 export type EvalProblem = z.infer<typeof EvalProblem>;
-export const ProblemBank = z.object({ format: z.literal('mathlab-eval-problems/v1'), note: z.string().optional(), problems: z.array(EvalProblem), suites: z.record(z.string(), z.array(z.string())) });
+export const ProblemBank = z.object({ format: z.literal('mathlab-eval-problems/v1'), note: z.string().optional(), provenance: z.record(z.string(), z.unknown()).optional(), problems: z.array(EvalProblem), suites: z.record(z.string(), z.array(z.string())) });
 export type ProblemBank = z.infer<typeof ProblemBank>;
 
-export function loadBank(path = join(HERE, 'problems.json')): ProblemBank {
-  const bank = ProblemBank.parse(JSON.parse(readFileSync(path, 'utf8')));
+/** One bank file, or (default) MathLab's own bank merged with every imported dataset in eval/datasets/. */
+export function loadBank(path?: string): ProblemBank {
+  const files = path ? [path] : [join(HERE, 'problems.json'), ...(existsSync(join(HERE, 'datasets')) ? readdirSync(join(HERE, 'datasets')).filter((f) => f.endsWith('.json')).sort().map((f) => join(HERE, 'datasets', f)) : [])];
+  const parts = files.map((f) => ProblemBank.parse(JSON.parse(readFileSync(f, 'utf8'))));
+  const bank: ProblemBank = { format: 'mathlab-eval-problems/v1', note: parts.map((b) => b.note).filter(Boolean).join(' | ') || undefined, problems: parts.flatMap((b) => b.problems), suites: Object.assign({}, ...parts.map((b) => b.suites)) };
   const ids = new Set<string>();
   for (const p of bank.problems) { if (ids.has(p.id)) throw new Error(`duplicate problem id ${p.id}`); ids.add(p.id); }
   for (const [name, list] of Object.entries(bank.suites)) for (const id of list) if (!ids.has(id)) throw new Error(`suite ${name} references unknown problem ${id}`);
   return bank;
 }
-export function suiteProblems(bank: ProblemBank, suite: string): EvalProblem[] {
+export class HeldOutError extends Error {}
+/**
+ * Problems of a suite. A suite that contains held-out test problems is refused unless `allowHeldOut` is set (the
+ * `--final-test` flag of a final evaluation); tuning code never sets it.
+ */
+export function suiteProblems(bank: ProblemBank, suite: string, opts: { allowHeldOut?: boolean } = {}): EvalProblem[] {
   const ids = bank.suites[suite];
   if (!ids) throw new Error(`unknown suite "${suite}" (available: ${Object.keys(bank.suites).join(', ')})`);
-  return ids.map((id) => bank.problems.find((p) => p.id === id)!);
+  const problems = ids.map((id) => bank.problems.find((p) => p.id === id)!);
+  const held = problems.filter((p) => p.split === 'test').length;
+  if (held && !opts.allowHeldOut) throw new HeldOutError(`suite "${suite}" contains ${held} held-out test problem(s); they are only for a final evaluation (--final-test) and never for tuning`);
+  return problems;
+}
+
+/** Mathlib-based problems need the Mathlib environment for the Lean check. */
+export const needsMathlib = (p: EvalProblem) => /\bimport\s+Mathlib\b/.test(p.leanPreamble ?? '') || /\bimport\s+Mathlib\b/.test(p.leanStatement ?? '');
+/** The checked file: the problem's own preamble, then the model's file without its own imports/options/opens. */
+export function assembleLeanFile(p: EvalProblem, file: string): string {
+  if (!p.leanPreamble) return file;
+  const body = file.split('\n').filter((l) => !/^\s*(import|open|set_option)\b/.test(l)).join('\n').trim();
+  return `${p.leanPreamble}\n\n${body}\n`;
 }
 
 // ─── Answer matching ──────────────────────────────────────────────────────────
@@ -141,6 +169,8 @@ export interface EvalOptions {
   solverStrategy: 'parallel' | 'escalate';
   finalReviewers?: string[];
   searchPolicy?: 'v1-linear' | 'best-first';
+  /** Phase 5b: a strategy version's parameters (applied to config C studies; overrides searchPolicy/solverStrategy). */
+  strategy?: StrategyParams;
   /** Per-problem cap on C's own model-call budget (also bounded by what is left of the hard budget). */
   maxCallsPerProblem: number;
   outDir: string;
@@ -163,7 +193,50 @@ export interface RunResult {
   problemBankHash: string;
   budgetStop: string | null;
   totals: { problems: number; run: number; passed: number; failed: number; undecided: number; notRun: number; passRate: number | null; calls: number; tokens: number; costUsd: number; durationMs: number; humanInterventions: number };
+  /** Phase 5 metrics: every problem of the suite counts — not run, undecided, budget-stopped and errors are not solved. */
+  metrics?: RunMetrics;
+  heldOut?: boolean;
   results: ProblemResult[];
+}
+export interface RunMetrics {
+  strictSolveRate: Proportion; decidedSolveRate: Proportion; formalVerificationRate: Proportion;
+  callsPerVerified: number | null; tokensPerVerified: number | null; costPerVerifiedUsd: number | null; timeToFirstVerifiedMs: number | null;
+  notSolved: { failed: number; undecided: number; notRun: number; budgetStopped: number; errors: number };
+}
+export function computeMetrics(results: ProblemResult[]): RunMetrics {
+  const passed = results.filter((r) => r.pass === true);
+  const decided = results.filter((r) => r.pass !== null);
+  const lean = results.filter((r) => r.kind === 'lean');
+  const sum = (k: 'calls' | 'tokens' | 'costUsd') => results.reduce((a, r) => a + r[k], 0);
+  let t = 0; let first: number | null = null;
+  for (const r of results) { t += r.durationMs; if (r.pass === true) { first = t; break; } }
+  const per = (x: number) => (passed.length ? Math.round((x / passed.length) * 100) / 100 : null);
+  return {
+    strictSolveRate: wilson(passed.length, results.length), decidedSolveRate: wilson(passed.length, decided.length), formalVerificationRate: wilson(lean.filter((r) => r.pass === true).length, lean.length),
+    callsPerVerified: per(sum('calls')), tokensPerVerified: per(sum('tokens')), costPerVerifiedUsd: per(sum('costUsd')), timeToFirstVerifiedMs: first,
+    notSolved: { failed: results.filter((r) => r.pass === false && r.status !== 'ERROR').length, undecided: results.filter((r) => r.pass === null && r.status !== 'NOT_RUN_BUDGET' && r.status !== 'BUDGET_STOPPED').length, notRun: results.filter((r) => r.status === 'NOT_RUN_BUDGET').length, budgetStopped: results.filter((r) => r.status === 'BUDGET_STOPPED').length, errors: results.filter((r) => r.status === 'ERROR').length },
+  };
+}
+
+/** Paired comparison of two runs on the same problems (McNemar exact test + paired bootstrap of the solve-rate gap). */
+export function comparePaired(a: RunResult, b: RunResult): { n: number; both: number; onlyA: number; onlyB: number; neither: number; mcnemarP: number; diff: number; ci95: [number, number]; sameProblems: boolean; missing: string[] } {
+  const ids = a.results.map((r) => r.id).filter((id) => b.results.some((x) => x.id === id));
+  const missing = [...a.results, ...b.results].map((r) => r.id).filter((id) => !ids.includes(id));
+  const pa = ids.map((id) => (a.results.find((r) => r.id === id)!.pass === true ? 1 : 0));
+  const pb = ids.map((id) => (b.results.find((r) => r.id === id)!.pass === true ? 1 : 0));
+  let both = 0, onlyA = 0, onlyB = 0, neither = 0;
+  for (let i = 0; i < ids.length; i++) { if (pa[i] && pb[i]) both++; else if (pa[i]) onlyA++; else if (pb[i]) onlyB++; else neither++; }
+  const boot = ids.length ? bootstrapDiff(pa, pb) : { diff: 0, ci95: [0, 0] as [number, number] };
+  return { n: ids.length, both, onlyA, onlyB, neither, mcnemarP: Math.round(mcnemarExact(onlyA, onlyB) * 1e4) / 1e4, diff: boot.diff, ci95: boot.ci95, sameProblems: missing.length === 0 && a.problemBankHash === b.problemBankHash, missing: [...new Set(missing)] };
+}
+export function pairedMarkdown(a: RunResult, b: RunResult): string {
+  const c = comparePaired(a, b);
+  return [`# Paired comparison`, '', `A: \`${a.runId}\` (${a.config}${a.options.searchPolicy ? `, ${a.options.searchPolicy}` : ''})`, `B: \`${b.runId}\` (${b.config}${b.options.searchPolicy ? `, ${b.options.searchPolicy}` : ''})`, '',
+    '| | value |', '|---|---|', `| paired problems | ${c.n} |`, `| both solved | ${c.both} |`, `| only A | ${c.onlyA} |`, `| only B | ${c.onlyB} |`, `| neither | ${c.neither} |`,
+    `| solve-rate difference B − A | ${(100 * c.diff).toFixed(1)} pp (95 % paired bootstrap: ${(100 * c.ci95[0]).toFixed(1)} … ${(100 * c.ci95[1]).toFixed(1)}) |`, `| McNemar exact p | ${c.mcnemarP} |`, '',
+    c.sameProblems ? '' : `_Warning: the runs do not cover the same problems (${c.missing.length} unpaired) or the problem set changed; only paired problems are compared._`,
+    a.mock || b.mock ? '_At least one run used MOCK models: this compares harness behaviour, not model ability._' : '',
+  ].filter((l, i, arr) => !(l === '' && arr[i - 1] === '')).join('\n') + '\n';
 }
 
 export interface EvalContext {
@@ -206,7 +279,7 @@ export async function runDirect(ctx: EvalContext, p: EvalProblem, opts: { slot: 
   for (let i = 1; i <= attempts; i++) {
     const a = await callDirect(ctx, opts.slot, prompt);
     const dir = join(ctx.home, 'lean', `${p.id}-${Date.now()}-${i}`);
-    last = await opts.verify(dir, a.leanProof, p.leanStatement!, { trustedAxioms: ['propext', 'Classical.choice', 'Quot.sound'] });
+    last = await opts.verify(dir, assembleLeanFile(p, a.leanProof), p.leanStatement!, { trustedAxioms: ['propext', 'Classical.choice', 'Quot.sound'], ...(needsMathlib(p) ? { allowMathlib: true, mathlib: mathlibStatus() } : {}) });
     if (last.ok) return { ...base, pass: true, status: 'LEAN_PASSED', detail: `kernel check passed on attempt ${i} (axioms: ${last.axioms.join(', ') || 'none'})`, leanAttempts: i };
     if (last.stage === 'toolchain') return { ...base, pass: null, status: 'LEAN_UNAVAILABLE', detail: last.compileOutput.slice(0, 200), leanAttempts: i };
     prompt = `${promptFor(p)}\n\nYour previous Lean file failed.\n${leanFeedback(last, a.leanProof)}\nFix it and answer again.`;
@@ -218,19 +291,20 @@ export async function runDirect(ctx: EvalContext, p: EvalProblem, opts: { slot: 
 
 const OK_STATES = new Set<ResearchState>(['NOVELTY_AUDIT', 'WAITING_FOR_HUMAN', 'READY_FOR_EXPORT', 'COMPLETED']);
 
-export async function runHarness(ctx: EvalContext, p: EvalProblem, opts: { ablations: EvalOptions['ablations']; solvers: number; solverStrategy: EvalOptions['solverStrategy']; finalReviewers?: string[]; searchPolicy?: EvalOptions['searchPolicy']; maxCalls: number; engineOptions?: ConstructorParameters<typeof ResearchEngine>[3] }): Promise<Omit<ProblemResult, 'calls' | 'tokens' | 'costUsd' | 'durationMs'>> {
+export async function runHarness(ctx: EvalContext, p: EvalProblem, opts: { ablations: EvalOptions['ablations']; solvers: number; solverStrategy: EvalOptions['solverStrategy']; finalReviewers?: string[]; searchPolicy?: EvalOptions['searchPolicy']; strategy?: StrategyParams; maxCalls: number; engineOptions?: ConstructorParameters<typeof ResearchEngine>[3] }): Promise<Omit<ProblemResult, 'calls' | 'tokens' | 'costUsd' | 'durationMs'>> {
   const base = { id: p.id, difficulty: p.difficulty, kind: p.acceptance.kind } as const;
   const store = new MemoryStore(join(ctx.home, 'eval.db'));
   const engine = new ResearchEngine(store, ctx.registry, join(ctx.home, 'research-projects'), opts.engineOptions ?? {});
   const solverSlots = ctx.slots.filter((s) => s.role === 'solver');
   const slots = [...ctx.slots.filter((s) => s.role !== 'solver'), ...solverSlots.slice(0, Math.max(1, opts.solvers))];
   const id = engine.create({ title: `eval ${p.id}`, statement: p.statement }, {
-    slots, mode: p.leanStatement ? 'strict-formal' : 'exploratory', requireHumanApproval: true, ablations: opts.ablations, solverStrategy: opts.solverStrategy, finalReviewers: opts.finalReviewers, searchPolicy: opts.searchPolicy ?? 'v1-linear',
-    budget: { maxModelCalls: Math.max(1, opts.maxCalls), maxParallelSolvers: Math.max(1, opts.solvers), maxRounds: 3, maxRepairAttempts: 3, maxRuntimeMinutes: 120, stagnationThreshold: 4 },
+    slots, mode: p.leanStatement ? 'strict-formal' : 'exploratory', requireHumanApproval: true, ablations: opts.ablations, solverStrategy: opts.strategy?.solverStrategy ?? opts.solverStrategy, finalReviewers: opts.finalReviewers, searchPolicy: opts.strategy?.searchPolicy ?? opts.searchPolicy ?? 'v1-linear',
+    ...(opts.strategy?.routingPolicy ? { routingPolicy: opts.strategy.routingPolicy } : {}), ...(opts.strategy?.formalAlignment ? { formalAlignment: opts.strategy.formalAlignment } : {}),
+    budget: { maxModelCalls: Math.max(1, opts.maxCalls), maxParallelSolvers: Math.max(1, opts.solvers), maxRounds: 3, maxRepairAttempts: 3, maxRuntimeMinutes: 120, stagnationThreshold: 4, ...(opts.strategy?.maxLemmaAttempts ? { maxLemmaAttempts: opts.strategy.maxLemmaAttempts } : {}) },
   });
   if (p.leanStatement) {
     // The suite supplies the locked statement (as a user would by confirming it); no formalization call is made.
-    const w = engine.working(id); w.formal = { statement: p.leanStatement, hash: sha256(p.leanStatement), aligned: true, usesMathlib: false }; store.saveWorking(id, w);
+    const w = engine.working(id); w.formal = { statement: p.leanStatement, hash: sha256(p.leanStatement), aligned: true, usesMathlib: needsMathlib(p) }; store.saveWorking(id, w);
   }
   let interventions = 0; let state: ResearchState = engine.research(id).state; let detail = '';
   try {
@@ -278,7 +352,7 @@ export async function runEval(ctx: EvalContext, problems: EvalProblem[], opts: E
     let r: Omit<ProblemResult, 'calls' | 'tokens' | 'costUsd' | 'durationMs'>;
     try {
       r = opts.config === 'C'
-        ? await runHarness(ctx, p, { ablations: opts.ablations, solvers: opts.solvers, solverStrategy: opts.solverStrategy, finalReviewers: opts.finalReviewers, searchPolicy: opts.searchPolicy, maxCalls: Math.min(opts.maxCallsPerProblem, opts.budget.maxCalls - ctx.guard.calls), engineOptions })
+        ? await runHarness(ctx, p, { ablations: opts.ablations, solvers: opts.solvers, solverStrategy: opts.solverStrategy, finalReviewers: opts.finalReviewers, searchPolicy: opts.searchPolicy, strategy: opts.strategy, maxCalls: Math.min(opts.maxCallsPerProblem, opts.budget.maxCalls - ctx.guard.calls), engineOptions })
         : await runDirect(ctx, p, { slot: slot!, leanLoop: opts.config === 'B', leanAttempts: opts.leanAttempts, verify });
     } catch (e) {
       const budget = e instanceof BudgetExhausted;
@@ -296,6 +370,7 @@ export async function runEval(ctx: EvalContext, problems: EvalProblem[], opts: E
     options: { budget: opts.budget, leanAttempts: opts.leanAttempts, ablations: opts.ablations, solvers: opts.solvers, solverStrategy: opts.solverStrategy, finalReviewers: opts.finalReviewers ?? null, searchPolicy: opts.searchPolicy ?? 'v1-linear', maxCallsPerProblem: opts.maxCallsPerProblem, slot: slot?.slot ?? null },
     problemBankHash: sha256(JSON.stringify(problems)),
     budgetStop: ctx.guard.reason,
+    metrics: computeMetrics(results),
     totals: { problems: results.length, run: run.length, passed: decided.filter((r) => r.pass).length, failed: decided.filter((r) => r.pass === false).length, undecided: run.length - decided.length, notRun: results.length - run.length, passRate: decided.length ? decided.filter((r) => r.pass).length / decided.length : null, calls: sum('calls'), tokens: sum('tokens'), costUsd: sum('costUsd'), durationMs: sum('durationMs'), humanInterventions: sum('humanInterventions') },
     results,
   };
@@ -322,6 +397,7 @@ export function summaryMarkdown(run: RunResult, prev?: RunResult | null): string
     `Options: hard budget ${run.options.budget.maxCalls} calls${run.options.budget.maxTokens ? `, ${run.options.budget.maxTokens} tokens` : ''}${run.options.budget.maxMinutes ? `, ${run.options.budget.maxMinutes} min` : ''}; ${run.config === 'C' ? `solvers ${run.options.solvers} (${run.options.solverStrategy}), final review ${run.options.finalReviewers?.join(' + ') ?? 'triple'}, search policy ${run.options.searchPolicy ?? 'v1-linear'}, literature ${run.options.ablations.literature ? 'on' : 'OFF'}, adversarial review ${run.options.ablations.adversarialReview ? 'on' : 'OFF'}, ≤${run.options.maxCallsPerProblem} calls/problem` : `slot ${run.options.slot}${run.config === 'B' ? `, Lean attempts ≤${run.options.leanAttempts}` : ''}`}.`,
     run.budgetStop ? `\n**Stopped by the hard budget:** ${run.budgetStop}.` : '', '',
     '| | value |', '|---|---|',
+    ...(run.metrics ? [`| **strict solve rate (all problems; not run / undecided / errors count as unsolved)** | ${pct(run.metrics.strictSolveRate.rate)} (${t.passed}/${t.problems}; 95 % CI ${run.metrics.strictSolveRate.ci95 ? `${pct(run.metrics.strictSolveRate.ci95[0])}–${pct(run.metrics.strictSolveRate.ci95[1])}` : '—'}) |`, `| formal verification rate (Lean problems) | ${pct(run.metrics.formalVerificationRate.rate)} (${run.metrics.formalVerificationRate.k}/${run.metrics.formalVerificationRate.n}) |`, `| calls / tokens / cost per solved problem | ${run.metrics.callsPerVerified ?? '—'} / ${run.metrics.tokensPerVerified ?? '—'} / ${run.metrics.costPerVerifiedUsd ?? '—'} |`, `| time to first solved problem | ${run.metrics.timeToFirstVerifiedMs === null ? '—' : sec(run.metrics.timeToFirstVerifiedMs)} |`] : []),
     `| pass rate (decided problems) | ${pct(t.passRate)} (${t.passed}/${t.passed + t.failed}) |`,
     `| undecided (e.g. Lean not installed) | ${t.undecided} |`, `| not run (budget) | ${t.notRun} |`,
     `| model calls | ${t.calls} |`, `| tokens | ${t.tokens} |`, `| API cost (USD) | ${t.costUsd.toFixed(2)} |`, `| wall time | ${sec(t.durationMs)} |`, `| human interventions | ${t.humanInterventions} |`, '',

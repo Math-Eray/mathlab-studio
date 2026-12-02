@@ -2,29 +2,274 @@
   "format": "mathlab-eval-problems/v1",
   "note": "All problems were written for MathLab Studio's evaluation harness (2026-12-01). They are standard textbook-level facts or new competition-style exercises; no text was copied from miniF2F, AoPS, AMC/AIME or other collections. `reference` is used ONLY by the offline mock models and is never shown to a real model.",
   "problems": [
-    { "id": "intro-01", "difficulty": "intro", "statement": "Compute the sum of the first 100 positive integers.", "acceptance": { "kind": "answer", "answer": "5050", "match": "integer" }, "reference": { "answer": "5050" } },
-    { "id": "intro-02", "difficulty": "intro", "statement": "How many positive divisors does 360 have?", "acceptance": { "kind": "answer", "answer": "24", "match": "integer" }, "reference": { "answer": "24" } },
-    { "id": "intro-03", "difficulty": "intro", "statement": "Compute gcd(1071, 462).", "acceptance": { "kind": "answer", "answer": "21", "match": "integer" }, "reference": { "answer": "21" } },
-    { "id": "intro-04", "difficulty": "intro", "statement": "In how many ways can 3 books be chosen from a shelf of 10 different books (order does not matter)?", "acceptance": { "kind": "answer", "answer": "120", "match": "integer" }, "reference": { "answer": "120" } },
-    { "id": "intro-05", "difficulty": "intro", "statement": "Find the remainder when 2^100 is divided by 7.", "acceptance": { "kind": "answer", "answer": "2", "match": "integer" }, "reference": { "answer": "2" } },
-
-    { "id": "med-01", "difficulty": "medium", "statement": "Find the number of ordered pairs (a, b) of positive integers with a * b = 432.", "acceptance": { "kind": "answer", "answer": "20", "match": "integer" }, "reference": { "answer": "20" } },
-    { "id": "med-02", "difficulty": "medium", "statement": "Find the smallest positive integer n such that n leaves remainder 2 when divided by 3, remainder 3 when divided by 5, and remainder 2 when divided by 7.", "acceptance": { "kind": "answer", "answer": "23", "match": "integer" }, "reference": { "answer": "23" } },
-    { "id": "med-03", "difficulty": "medium", "statement": "Find the sum of all integers n with 1 <= n <= 100 and gcd(n, 100) = 1.", "acceptance": { "kind": "answer", "answer": "2000", "match": "integer" }, "reference": { "answer": "2000" } },
-    { "id": "med-04", "difficulty": "medium", "statement": "How many ordered pairs of integers (x, y) satisfy x^2 + y^2 = 25?", "acceptance": { "kind": "answer", "answer": "12", "match": "integer" }, "reference": { "answer": "12" } },
-    { "id": "med-05", "difficulty": "medium", "statement": "Find the last two digits of 7^2026 (that is, 7^2026 mod 100).", "acceptance": { "kind": "answer", "answer": "49", "match": "integer" }, "reference": { "answer": "49" } },
-
-    { "id": "lean-01", "difficulty": "lean", "statement": "Prove that for every natural number n, 2n = n + n.", "leanStatement": "theorem mathlab_main (n : Nat) : 2 * n = n + n", "acceptance": { "kind": "lean" }, "reference": { "leanProof": "theorem mathlab_main (n : Nat) : 2 * n = n + n := by\n  omega\n" } },
-    { "id": "lean-02", "difficulty": "lean", "statement": "Prove that if a natural number n is odd, then n + 1 is even.", "leanStatement": "theorem mathlab_main (n : Nat) (h : n % 2 = 1) : (n + 1) % 2 = 0", "acceptance": { "kind": "lean" }, "reference": { "leanProof": "theorem mathlab_main (n : Nat) (h : n % 2 = 1) : (n + 1) % 2 = 0 := by\n  omega\n" } },
-    { "id": "lean-03", "difficulty": "lean", "statement": "Prove that every natural number n < 10 satisfies n^2 < 100.", "leanStatement": "theorem mathlab_main : ∀ n : Nat, n < 10 → n * n < 100", "acceptance": { "kind": "lean" }, "reference": { "leanProof": "theorem mathlab_main : ∀ n : Nat, n < 10 → n * n < 100 := by\n  decide\n" } },
-    { "id": "lean-04", "difficulty": "lean", "statement": "Prove that for natural numbers a <= b we have a^2 <= b^2.", "leanStatement": "theorem mathlab_main (a b : Nat) (h : a ≤ b) : a * a ≤ b * b", "acceptance": { "kind": "lean" }, "reference": { "leanProof": "theorem mathlab_main (a b : Nat) (h : a ≤ b) : a * a ≤ b * b :=\n  Nat.mul_le_mul h h\n" } },
-    { "id": "lean-05", "difficulty": "lean", "statement": "Prove that the length of the concatenation of two lists is the sum of their lengths.", "leanStatement": "theorem mathlab_main (xs ys : List Nat) : (xs ++ ys).length = xs.length + ys.length", "acceptance": { "kind": "lean" }, "reference": { "leanProof": "theorem mathlab_main (xs ys : List Nat) : (xs ++ ys).length = xs.length + ys.length := by\n  simp\n" } }
+    {
+      "id": "intro-01",
+      "difficulty": "intro",
+      "statement": "Compute the sum of the first 100 positive integers.",
+      "acceptance": {
+        "kind": "answer",
+        "answer": "5050",
+        "match": "integer"
+      },
+      "reference": {
+        "answer": "5050"
+      },
+      "split": "dev"
+    },
+    {
+      "id": "intro-02",
+      "difficulty": "intro",
+      "statement": "How many positive divisors does 360 have?",
+      "acceptance": {
+        "kind": "answer",
+        "answer": "24",
+        "match": "integer"
+      },
+      "reference": {
+        "answer": "24"
+      },
+      "split": "dev"
+    },
+    {
+      "id": "intro-03",
+      "difficulty": "intro",
+      "statement": "Compute gcd(1071, 462).",
+      "acceptance": {
+        "kind": "answer",
+        "answer": "21",
+        "match": "integer"
+      },
+      "reference": {
+        "answer": "21"
+      },
+      "split": "dev"
+    },
+    {
+      "id": "intro-04",
+      "difficulty": "intro",
+      "statement": "In how many ways can 3 books be chosen from a shelf of 10 different books (order does not matter)?",
+      "acceptance": {
+        "kind": "answer",
+        "answer": "120",
+        "match": "integer"
+      },
+      "reference": {
+        "answer": "120"
+      },
+      "split": "validation"
+    },
+    {
+      "id": "intro-05",
+      "difficulty": "intro",
+      "statement": "Find the remainder when 2^100 is divided by 7.",
+      "acceptance": {
+        "kind": "answer",
+        "answer": "2",
+        "match": "integer"
+      },
+      "reference": {
+        "answer": "2"
+      },
+      "split": "validation"
+    },
+    {
+      "id": "med-01",
+      "difficulty": "medium",
+      "statement": "Find the number of ordered pairs (a, b) of positive integers with a * b = 432.",
+      "acceptance": {
+        "kind": "answer",
+        "answer": "20",
+        "match": "integer"
+      },
+      "reference": {
+        "answer": "20"
+      },
+      "split": "dev"
+    },
+    {
+      "id": "med-02",
+      "difficulty": "medium",
+      "statement": "Find the smallest positive integer n such that n leaves remainder 2 when divided by 3, remainder 3 when divided by 5, and remainder 2 when divided by 7.",
+      "acceptance": {
+        "kind": "answer",
+        "answer": "23",
+        "match": "integer"
+      },
+      "reference": {
+        "answer": "23"
+      },
+      "split": "dev"
+    },
+    {
+      "id": "med-03",
+      "difficulty": "medium",
+      "statement": "Find the sum of all integers n with 1 <= n <= 100 and gcd(n, 100) = 1.",
+      "acceptance": {
+        "kind": "answer",
+        "answer": "2000",
+        "match": "integer"
+      },
+      "reference": {
+        "answer": "2000"
+      },
+      "split": "validation"
+    },
+    {
+      "id": "med-04",
+      "difficulty": "medium",
+      "statement": "How many ordered pairs of integers (x, y) satisfy x^2 + y^2 = 25?",
+      "acceptance": {
+        "kind": "answer",
+        "answer": "12",
+        "match": "integer"
+      },
+      "reference": {
+        "answer": "12"
+      },
+      "split": "validation"
+    },
+    {
+      "id": "med-05",
+      "difficulty": "medium",
+      "statement": "Find the last two digits of 7^2026 (that is, 7^2026 mod 100).",
+      "acceptance": {
+        "kind": "answer",
+        "answer": "49",
+        "match": "integer"
+      },
+      "reference": {
+        "answer": "49"
+      },
+      "split": "validation"
+    },
+    {
+      "id": "lean-01",
+      "difficulty": "lean",
+      "statement": "Prove that for every natural number n, 2n = n + n.",
+      "leanStatement": "theorem mathlab_main (n : Nat) : 2 * n = n + n",
+      "acceptance": {
+        "kind": "lean"
+      },
+      "reference": {
+        "leanProof": "theorem mathlab_main (n : Nat) : 2 * n = n + n := by\n  omega\n"
+      },
+      "split": "dev"
+    },
+    {
+      "id": "lean-02",
+      "difficulty": "lean",
+      "statement": "Prove that if a natural number n is odd, then n + 1 is even.",
+      "leanStatement": "theorem mathlab_main (n : Nat) (h : n % 2 = 1) : (n + 1) % 2 = 0",
+      "acceptance": {
+        "kind": "lean"
+      },
+      "reference": {
+        "leanProof": "theorem mathlab_main (n : Nat) (h : n % 2 = 1) : (n + 1) % 2 = 0 := by\n  omega\n"
+      },
+      "split": "dev"
+    },
+    {
+      "id": "lean-03",
+      "difficulty": "lean",
+      "statement": "Prove that every natural number n < 10 satisfies n^2 < 100.",
+      "leanStatement": "theorem mathlab_main : ∀ n : Nat, n < 10 → n * n < 100",
+      "acceptance": {
+        "kind": "lean"
+      },
+      "reference": {
+        "leanProof": "theorem mathlab_main : ∀ n : Nat, n < 10 → n * n < 100 := by\n  decide\n"
+      },
+      "split": "validation"
+    },
+    {
+      "id": "lean-04",
+      "difficulty": "lean",
+      "statement": "Prove that for natural numbers a <= b we have a^2 <= b^2.",
+      "leanStatement": "theorem mathlab_main (a b : Nat) (h : a ≤ b) : a * a ≤ b * b",
+      "acceptance": {
+        "kind": "lean"
+      },
+      "reference": {
+        "leanProof": "theorem mathlab_main (a b : Nat) (h : a ≤ b) : a * a ≤ b * b :=\n  Nat.mul_le_mul h h\n"
+      },
+      "split": "validation"
+    },
+    {
+      "id": "lean-05",
+      "difficulty": "lean",
+      "statement": "Prove that the length of the concatenation of two lists is the sum of their lengths.",
+      "leanStatement": "theorem mathlab_main (xs ys : List Nat) : (xs ++ ys).length = xs.length + ys.length",
+      "acceptance": {
+        "kind": "lean"
+      },
+      "reference": {
+        "leanProof": "theorem mathlab_main (xs ys : List Nat) : (xs ++ ys).length = xs.length + ys.length := by\n  simp\n"
+      },
+      "split": "validation"
+    }
   ],
   "suites": {
-    "smoke": ["intro-01", "med-02", "lean-01"],
-    "intro": ["intro-01", "intro-02", "intro-03", "intro-04", "intro-05"],
-    "medium": ["med-01", "med-02", "med-03", "med-04", "med-05"],
-    "lean": ["lean-01", "lean-02", "lean-03", "lean-04", "lean-05"],
-    "full": ["intro-01", "intro-02", "intro-03", "intro-04", "intro-05", "med-01", "med-02", "med-03", "med-04", "med-05", "lean-01", "lean-02", "lean-03", "lean-04", "lean-05"]
+    "smoke": [
+      "intro-01",
+      "med-02",
+      "lean-01"
+    ],
+    "intro": [
+      "intro-01",
+      "intro-02",
+      "intro-03",
+      "intro-04",
+      "intro-05"
+    ],
+    "medium": [
+      "med-01",
+      "med-02",
+      "med-03",
+      "med-04",
+      "med-05"
+    ],
+    "lean": [
+      "lean-01",
+      "lean-02",
+      "lean-03",
+      "lean-04",
+      "lean-05"
+    ],
+    "full": [
+      "intro-01",
+      "intro-02",
+      "intro-03",
+      "intro-04",
+      "intro-05",
+      "med-01",
+      "med-02",
+      "med-03",
+      "med-04",
+      "med-05",
+      "lean-01",
+      "lean-02",
+      "lean-03",
+      "lean-04",
+      "lean-05"
+    ],
+    "dev": [
+      "intro-01",
+      "intro-02",
+      "intro-03",
+      "med-01",
+      "med-02",
+      "lean-01",
+      "lean-02"
+    ],
+    "validation": [
+      "intro-04",
+      "intro-05",
+      "med-03",
+      "med-04",
+      "med-05",
+      "lean-03",
+      "lean-04",
+      "lean-05"
+    ]
   }
 }

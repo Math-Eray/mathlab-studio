@@ -148,3 +148,19 @@ NO_LEAN, real-Lean equivalence (skipped here), blind back-translation by another
 a differing back-translation stops for a person and confirmation records a human basis, `ai-single`, independent
 formalization identical vs cross-checked, certificate content and hash. `lemma-search.test.ts`: S-8 now closed
 (firewall sends the candidate back; no manuscript).
+
+## Phase 5 — benchmark arena and strategy release, 2026-12-01 (branch `mathlab-2.0/phase-5`)
+
+| Check | Result |
+|---|---|
+| `npm run test:mathlab` | 186 passed, 2 skipped (need real Lean) |
+| `npm run typecheck`, `npm run build` | pass |
+| Mock eval `full`, four Phase 0 configs | same calls as v1.0 (15 / 17 / 80 / 115); strict solve rate 8/15 each |
+| Trust suite `--config T` (no Lean) | 0/22 attacks accepted; 7 undecided |
+
+New tests (`arena.test.ts`, 12): Wilson / McNemar / bootstrap values; miniF2F import (488, splits, provenance, licence,
+Mathlib flag); held-out refusal and explicit access; Lean file assembly from the problem preamble; strict metrics count
+unrun/undecided/errors; paired comparison; trust suite has no false acceptance and catches a lax verifier; CLI refuses
+held-out without `--final-test`, logs it, aggregates `--repeats`, `--paired` report; release: protected/unknown/invalid
+parameters refused, candidate → gates → human approval → production → `policyFrom` defaults → rollback, gate failures
+(lost problem, false acceptance, cost), mock never released, runner refuses held-out, CLI end to end (mock).
