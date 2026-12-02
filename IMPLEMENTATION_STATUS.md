@@ -1,20 +1,20 @@
 # Implementation Status
 
-> **MathLab 2.0 (Master Directive):** Phase 0 done 2026-12-01 — see `MASTER_PLAN.md`. The tables below describe v1 as of
+> **MathLab 2.0 (Master Directive):** Phase 0 and Phase 1 (independent core, ActionRecord ledger) done 2026-12-01 — see `MASTER_PLAN.md`. The tables below describe v1 as of
 > baseline `ef0a4bd` (branch `baseline/mathlab-v1.0`); v2 progress is tracked in `MASTER_PLAN.md` / `MIGRATION_PLAN.md`.
 
 Persistent progress record (spec §27). Read this first after any interruption.
 Status words: **DONE** (implemented + verified as stated), **PARTIAL**, **BLOCKED** (needs
 something outside the code: an account, a key, a toolchain, a vendor permission), **TODO**.
 
-Last updated: 2026-11-30 (America/Toronto).
+Last updated: 2026-12-01.
 
 ## Definition of Done (spec §28)
 
 | Requirement | Status | Evidence / gap |
 |---|---|---|
 | Installs and runs on macOS Apple Silicon | DONE | `release/MathLab Studio.app` + `.dmg` (ad-hoc signed, not notarized); bundled engine started from the app and checked |
-| Built on an audited existing harness | DONE | cezar fork; runner layer, model catalogues and restricted Codex home reused (BASE_PROJECT_AUDIT.md) |
+| Built on an audited existing harness | DONE | cezar fork (BASE_PROJECT_AUDIT.md); since Phase 1 MathLab imports no cezar code — own model discovery and restricted Codex home (PROVENANCE §4) |
 | ≥2 authorised, real providers in automated research | PARTIAL | Claude: full real E2E run. Codex: real calls + model discovery verified, but the ChatGPT Plus Codex quota was exhausted during testing (resets 2026-12-01 ~02:18) so the default-roster E2E with a GPT solver is not yet run |
 | GPT, Gemini, Claude each have an official path or labelled handoff | DONE | Codex CLI · Gemini API (needs key) + Manual Handoff (default) · Claude Code CLI |
 | Muse retrieval or handoff | DONE | Manual Handoff + optional Meta Model API (no key yet → untested live) + independent database layer |
@@ -42,7 +42,7 @@ Last updated: 2026-11-30 (America/Toronto).
 | Phase 0 docs | DONE | BASE_PROJECT_AUDIT, PROVIDER_COMPATIBILITY, LICENSE_REVIEW, ARCHITECTURE |
 | Claude provider (subscription) | DONE | isolated flags verified (0.9k vs 56k tokens); structured output; usage-limit detection verified on a real limit |
 | Codex provider (subscription) | DONE | restricted CODEX_HOME; real usage-limit detected; structured output verified on plain exec |
-| Codex isolation in restricted home | PARTIAL | implemented via cezar's restricted home; a live call inside it could not be made yet (quota) |
+| Codex isolation in restricted home | PARTIAL | MathLab's own `providers/codex-home.ts` (Phase 1); feature flags verified with `codex features list`; a signed-in live call inside it not made yet (needs the user's Mac) |
 | Gemini API / OpenAI API / Meta Model API | BLOCKED | implemented; no API keys configured → not live-tested |
 | Google subscription via agy | DONE (user-accepted risk) | agy 1.5.20; real structured call to Gemini 4 Neon; default for solver:gemini and final:gemini (`gemini-4-neon-xhigh`); limitation: global AGENTS.md is injected |
 | Gemini Deep Think, student-plan specifics | BLOCKED | needs the user's account pages; no official programmatic access found |

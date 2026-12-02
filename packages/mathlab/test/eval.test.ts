@@ -130,6 +130,11 @@ describe('configurations A/B/C (mock models)', () => {
     expect(full.totals.humanInterventions).toBe(0);
   });
 
+  it('C refuses a --final-reviewers value that names no final-reviewer slot, instead of reporting failures', async () => {
+    const dir = out();
+    await expect(main(['--config', 'C', '--suite', 'smoke', '--final-reviewers', 'claude', '--out', dir], quiet)).rejects.toThrow(/unknown slot\(s\) claude/);
+  });
+
   it('writes results.json and a one-page summary, and compares with the previous run of the same suite/config', async () => {
     const dir = out();
     await main(['--config', 'A', '--suite', 'smoke', '--out', dir], quiet);

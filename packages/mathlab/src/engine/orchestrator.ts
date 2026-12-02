@@ -20,6 +20,7 @@ import { ManualHandoffProvider } from '../providers/handoff.ts';
 import { ProviderError, type ExecuteResult } from '../providers/types.ts';
 import { SYSTEM } from './prompts.ts';
 import { canTransition } from './states.ts';
+import { ActionLedger, ENGINE_POLICY_VERSION } from './actions.ts';
 import { runPython } from '../tools/python.ts';
 import { verifyLean, THEOREM_NAME } from '../tools/lean.ts';
 import { summarizeLeanFailure } from '../tools/lean-diagnostics.ts';
@@ -77,7 +78,9 @@ export class ResearchEngine extends EventEmitter {
   constructor(readonly store: MemoryStore, readonly registry: ProviderRegistry, readonly workspaceRoot: string, readonly opts: EngineOptions = {}) {
     super();
     this.retriever = new Retriever(store);
+    this.actions = new ActionLedger(store);
   }
+  readonly actions: ActionLedger;
 
   // ─── Lifecycle ────────────────────────────────────────────────────────────────
   create(problemIn: z.input<typeof ProblemInput>, configIn: z.input<typeof ResearchConfig>): string {
@@ -261,7 +264,7 @@ export class ResearchEngine extends EventEmitter {
     const key = this.idemKey(id, 'LITERATURE_DB', canonicalJson(queries));
     let report = this.cachedOutput<Awaited<ReturnType<typeof searchAll>>>(key);
     if (!report) {
-      report = await (this.opts.search ?? searchAll)(queries, { perSource: 5, signal });
+      report = await this.tool(id, 'LITERATURE_DB', { queries }, () => (this.opts.search ?? searchAll)(queries, { perSource: 5, signal }));
       this.recordToolRun(id, 'LITERATURE_DB', key, report);
       for (const rec of report.records) this.store.addLiterature(id, rec, rec);
     }
@@ -386,7 +389,7 @@ export class ResearchEngine extends EventEmitter {
     for (const comp of c.computationsRequested.slice(0, 6)) {
       const key = this.idemKey(id, 'SYMPY', `${row.id}|${sha256(comp.sympy)}`);
       let run = this.cachedOutput<Awaited<ReturnType<typeof runPython>>>(key);
-      if (!run) { this.bumpTool(id); run = await runPython(comp.sympy, { timeoutMs: 60_000, signal }); this.recordToolRun(id, 'SYMPY', key, run); }
+      if (!run) { this.bumpTool(id); run = await this.tool(id, 'SYMPY', { codeHash: sha256(comp.sympy), purpose: comp.purpose }, () => runPython(comp.sympy, { timeoutMs: 60_000, signal }), { versions: (x) => x.versions, output: ({ ok, stdout, stderr, code, timedOut, codeHash, isolation }) => ({ ok, stdout, stderr, code, timedOut, codeHash, isolation }), ok: (x) => x.ok, evidence: 'computational' }); this.recordToolRun(id, 'SYMPY', key, run); }
       evidence.push({ purpose: comp.purpose, ok: run.ok, stdout: run.stdout.slice(0, 4000), isolation: run.isolation, codeHash: run.codeHash });
     }
     writeFileSync(join(this.research(id).workspace, 'experiments', `${row.id}.json`), JSON.stringify(evidence, null, 2));
@@ -421,10 +424,10 @@ export class ResearchEngine extends EventEmitter {
       : 'Referee this candidate proof of the ORIGINAL statement. Find every error.');
     ctx.add('dependencies', { text: `Candidate ${row.id} (artifact hash ${row.artifact_hash}):\n${JSON.stringify({ lemmas: c.lemmas, proofSteps: c.proofSteps, assumptions: c.assumptions, counterexample: c.counterexample, unresolvedObligations: c.unresolvedObligations, proofLatex: c.proofLatex }, null, 1)}`, source: String(row.id), untrusted: true });
     if (existsSync(evidencePath)) ctx.add('dependencies', { text: `Sandboxed computation results (exact, but only evidence for the computed cases):\n${readFileSync(evidencePath, 'utf8').slice(0, 6000)}`, source: 'experiments' });
-    const resolved = this.resolvedIssues(id, 'adversarial');
-    this.addResolvedIssues(ctx, resolved);
+    // D-011: the adversarial referee is the correctness gate — a re-raised objection keeps blocking, so no
+    // resolved-issue dedup here (it applies to final review only).
     const { value: raw, result } = await this.callModel(id, 'ADVERSARIAL_REVIEW', this.slot(id, 'reviewer'), SYSTEM.reviewer!, ctx, ReviewOutput, signal, { freshSession: true });
-    const ruled = applyReviewRules(raw, { resolved, mechanicalVerified: false, sim: Retriever.similarity });
+    const ruled = applyReviewRules(raw, { resolved: [], mechanicalVerified: false, sim: Retriever.similarity });
     const verdict = ruled.verdict;
     const value = { ...raw, issues: ruled.issues.filter((i) => !i.duplicateOf) };
     const reviewId = this.saveReview(id, 'adversarial', this.slot(id, 'reviewer'), result, 'candidate', String(row.id), String(row.artifact_hash), verdict, raw, ruled.issues, ruled.adjustments);
@@ -511,14 +514,14 @@ export class ResearchEngine extends EventEmitter {
     const projectDir = join(this.research(id).workspace, 'formalization', `attempt-${w.formalAttempts}`);
     const allowMathlib = w.formal.usesMathlib || value.usesMathlib;
     const leanOpts = { trustedAxioms: cfg.trustedAxioms, allowMathlib, mathlib, signal };
-    let report = await verifyLean(projectDir, value.leanProof, w.formal.statement, leanOpts);
+    let report = await this.tool(id, 'LEAN_VERIFY', { fileHash: sha256(value.leanProof), statementHash: sha256(w.formal!.statement) }, () => verifyLean(projectDir, value.leanProof, w.formal!.statement, leanOpts), { versions: (x) => ({ lean: x.leanVersion, toolchain: x.toolchain, mathlib: x.mathlib ?? null }), output: ({ durationMs: _d, verifiedAt: _v, ...rest }) => rest, ok: (x) => x.ok, evidence: 'formal' });
     let source = value.leanProof;
     mkdirSync(projectDir, { recursive: true }); // verifyLean returns before creating it when the guard or the toolchain check fails
     // A compile failure first gets the automatic tactics (no model call); only then is the model asked again.
     let automationNote = '';
     if (!report.ok && report.stage === 'compile') {
       this.bumpTool(id);
-      const auto = await tryLeanAutomation(projectDir, value.leanProof, w.formal.statement, leanOpts);
+      const auto = await this.tool(id, 'LEAN_AUTOMATION', { fileHash: sha256(value.leanProof) }, () => tryLeanAutomation(projectDir, value.leanProof, w.formal!.statement, leanOpts), { versions: (x) => (x.ok ? { lean: x.report.leanVersion, toolchain: x.report.toolchain } : null), output: (x) => ({ ok: x.ok, attempts: x.attempts.map((a) => ({ tactic: a.tactic, outcome: a.outcome })), proofHash: x.ok ? sha256(x.proof) : null }), ok: (x) => x.ok, evidence: 'formal' });
       this.event(id, 'lean.automation', { attempt: w.formalAttempts, ok: auto.ok, attempts: auto.attempts.map((a) => ({ tactic: a.tactic, outcome: a.outcome })) });
       writeFileSync(join(projectDir, 'automation.json'), JSON.stringify(auto, null, 2));
       if (auto.ok) { report = auto.report; source = auto.proof; } else automationNote = automationSummary(auto.attempts);
@@ -567,7 +570,7 @@ export class ResearchEngine extends EventEmitter {
       const { value } = await this.callModel(id, 'MANUSCRIPT_GENERATION', this.slot(id, 'writer'), SYSTEM.writer!, ctx, ManuscriptOutput, signal, { salt: `${prevVersion}-${attempt}` });
       const problems = manuscriptProblems(value.latexBody);
       if (problems.length) { this.event(id, 'manuscript.rejected', { problems }); ctx.add('issues', `Your previous manuscript was rejected by the structural gate: ${problems.join('; ')}.`); continue; }
-      citations = await (this.opts.verifyCitations ?? verifyCitations)(value.bibtex, signal).catch((e) => [{ key: '*', status: 'ERROR' as const, detail: (e as Error).message }]);
+      citations = await this.tool(id, 'CITATION_CHECK', { bibtexHash: sha256(value.bibtex) }, () => (this.opts.verifyCitations ?? verifyCitations)(value.bibtex, signal)).catch((e) => [{ key: '*', status: 'ERROR' as const, detail: (e as Error).message }]);
       const tex = renderManuscriptTex(this, id, value, citations);
       const mech = this.mechanicsInput(id, tex);
       const generated = generatedSectionProblems(mech);
@@ -575,7 +578,7 @@ export class ResearchEngine extends EventEmitter {
       const quoted = quotedStatementProblems(mech);
       if (quoted.length) { this.event(id, 'manuscript.rejected', { problems: quoted }); ctx.add('issues', `Your previous manuscript was rejected by the mechanical statement check (Lean code quoted in the paper must match the Lean file verbatim; quote it exactly or not at all): ${quoted.join('; ')}.`); continue; }
       version += 1;
-      m = await writeManuscript(this, id, version, value, citations, tex);
+      m = await this.tool(id, 'MANUSCRIPT_BUILD', { version, texHash: sha256(tex) }, () => writeManuscript(this, id, version, value, citations, tex), { output: (x) => ({ hash: x.hash, pdf: x.pdf, pdfAttempted: x.pdfAttempted, infraFailure: x.infraFailure ?? false }), ok: (x) => x.pdf || !x.pdfAttempted });
       if (m.pdf || !m.pdfAttempted) break;
       if (m.infraFailure) { this.event(id, 'manuscript.pdf_infra_failure', { version, log: m.log.slice(-800) }); break; }
       this.event(id, 'manuscript.compile_failed', { version, log: m.log.slice(-1500) });
@@ -595,7 +598,7 @@ export class ResearchEngine extends EventEmitter {
     const tex = readFileSync(join(m.dir, 'paper.tex'), 'utf8');
     if (sha256(tex) !== m.hash) throw new Error('frozen manuscript changed on disk — refusing to review a different artefact');
     if (!m.pdf && !existsSync(join(m.dir, 'paper.pdf'))) {
-      const c = await compilePdf(m.dir); // same .tex, same hash
+      const c = await this.tool(id, 'LATEX_COMPILE', { hash: m.hash }, () => compilePdf(m.dir), { output: (x) => ({ pdf: x.pdf }), ok: (x) => !!x.pdf }); // same .tex, same hash
       if (c.pdf) { m.pdf = true; w.manuscript = m; this.store.saveWorking(id, w); this.event(id, 'manuscript.pdf_rebuilt', { version: m.version, hash: m.hash }); }
     }
     // Mechanical gate: no reviewer is called on a manuscript whose generated sections or quoted Lean statements do not match the Lean run.
@@ -661,7 +664,7 @@ export class ResearchEngine extends EventEmitter {
     const queries = [r.title, ...(w.plan?.searchQueries ?? []).slice(0, 2)];
     const key = this.idemKey(id, 'NOVELTY_DB', canonicalJson(queries));
     let report = this.cachedOutput<Awaited<ReturnType<typeof searchAll>>>(key);
-    if (!report) { report = await (this.opts.search ?? searchAll)(queries, { perSource: 6, signal }); this.recordToolRun(id, 'NOVELTY_DB', key, report); for (const rec of report.records) this.store.addLiterature(id, rec, rec); }
+    if (!report) { report = await this.tool(id, 'NOVELTY_DB', { queries }, () => (this.opts.search ?? searchAll)(queries, { perSource: 6, signal })); this.recordToolRun(id, 'NOVELTY_DB', key, report); for (const rec of report.records) this.store.addLiterature(id, rec, rec); }
     const tex = readFileSync(join(w.manuscript!.dir, 'paper.tex'), 'utf8');
     const ctx = new ContextBuilder(cfg.budget.maxContextTokens)
       .add('statement', r.statement)
@@ -712,6 +715,7 @@ export class ResearchEngine extends EventEmitter {
       this.store.incr(id, 'modelCalls', 1);
       this.store.run('UPDATE node_runs SET attempt = ?, status = ? WHERE id = ?', attempt, 'RUNNING', rid);
       this.event(id, 'node.started', { node, slot: slot.slot, provider: slot.provider, model: slot.model, effort: slot.effort, attempt, contextTokens: built.tokens, omitted: built.omitted.length }, node);
+      const aid = this.actions.begin({ researchId: id, kind: 'model', name: node, statementHash: this.research(id).statement_hash, executor: { slot: slot.slot, role: slot.role, provider: slot.provider }, model: slot.model ?? null, policyVersion: `${ENGINE_POLICY_VERSION}+system:${sha256(system).slice(0, 12)}`, contextHash: sha256(`${system}\n${prompt}`), idemKey: key, attempt, input: { tag: `${node}-${slot.slot}`, effort: slot.effort ?? null, contextTokens: built.tokens, omitted: built.omitted.length } });
       try {
         const result = await provider.execute({ system, prompt, jsonSchema, model: slot.model, effort: slot.effort, timeoutMs: 45 * 60_000, signal, researchId: id, tag: `${node}-${slot.slot}`, onEvent: (e) => this.emit('agent', { researchId: id, node, slot: slot.slot, event: e }) });
         this.store.recordUsage({ researchId: id, provider: slot.provider, model: result.reportedModel ?? slot.model, slot: slot.slot, tokens: result.tokens, costUsd: result.costUsd, limitStatus: result.usage?.state, billing: slot.billing });
@@ -720,17 +724,22 @@ export class ResearchEngine extends EventEmitter {
         let raw: unknown = result.json;
         if (raw === undefined) { try { raw = extractJson(result.text); } catch (e) { raw = undefined; lastErr = (e as Error).message; } }
         const parsed = raw === undefined ? { ok: false as const, error: lastErr } : parseWith(schema, raw);
+        const resources = { tokens: result.tokens, costUsd: result.costUsd, durationMs: result.durationMs };
         if (!parsed.ok) {
           lastErr = parsed.error;
+          this.actions.end(aid, { state: 'FAILED', output: { rawText: result.text.slice(0, 20_000) }, reportedModel: result.reportedModel ?? null, resources, failureKind: 'SCHEMA', failure: lastErr });
           this.event(id, 'node.invalid_output', { node, slot: slot.slot, attempt, error: lastErr }, node);
           if (opts.lenient && raw && typeof raw === 'object') { /* fallthrough to retry */ }
           prompt = `${built.prompt}\n\n## FORMAT CORRECTION\nYour previous answer did not match the required JSON schema (${lastErr}). Answer again with one valid JSON object only.`;
           continue;
         }
         this.store.run('UPDATE node_runs SET status = ?, output_json = ?, finished_at = ?, tokens = ?, cost_usd = ?, session_id = ?, model = ?, duration_ms = ? WHERE id = ?', 'SUCCEEDED', JSON.stringify({ value: parsed.value, result: { ...result, text: result.text.slice(0, 2000) } }), nowIso(), result.tokens, result.costUsd, result.sessionId ?? null, result.reportedModel ?? slot.model ?? null, result.durationMs, rid);
+        this.actions.end(aid, { state: 'SUCCEEDED', output: parsed.value, reportedModel: result.reportedModel ?? slot.model ?? null, resources, evidenceLevel: 'model-claim' });
         this.event(id, 'node.succeeded', { node, slot: slot.slot, reportedModel: result.reportedModel, tokens: result.tokens, durationMs: result.durationMs, provenance: result.provenance, sessionId: result.sessionId }, node);
         return { value: parsed.value, result };
       } catch (e) {
+        const pe0 = e instanceof ProviderError ? e : null;
+        this.actions.end(aid, { state: e instanceof BudgetStop ? 'BLOCKED' : pe0?.kind === 'CANCELLED' ? 'CANCELLED' : pe0 && ['USAGE_LIMIT', 'AUTH', 'POLICY', 'NOT_INSTALLED', 'CONFIG', 'HANDOFF_PENDING'].includes(pe0.kind) ? 'BLOCKED' : 'FAILED', failureKind: e instanceof BudgetStop ? e.state : pe0?.kind ?? 'UNKNOWN', failure: (e as Error).message });
         if (e instanceof BudgetStop) throw e;
         const pe = e instanceof ProviderError ? e : new ProviderError('UNKNOWN', (e as Error).message);
         this.store.run('UPDATE node_runs SET status = ?, error_class = ?, error = ?, finished_at = ? WHERE id = ?', 'FAILED', pe.kind, pe.message.slice(0, 2000), nowIso(), rid);
@@ -774,6 +783,22 @@ export class ResearchEngine extends EventEmitter {
     if (w.stagnation >= cfg.budget.stagnationThreshold) throw new BudgetStop('STAGNATED', `no substantive progress for ${w.stagnation} consecutive signals`);
   }
   private bumpTool(id: string): void { this.store.incr(id, 'toolExecutions', 1); }
+
+  /** Run one tool call as an ActionRecord (started → SUCCEEDED/FAILED/CANCELLED), with tool versions and output hash. */
+  private async tool<T>(id: string, name: string, input: unknown, fn: () => Promise<T>, o: { versions?: (r: T) => unknown; output?: (r: T) => unknown; ok?: (r: T) => boolean; evidence?: string } = {}): Promise<T> {
+    const aid = this.actions.begin({ researchId: id, kind: 'tool', name, statementHash: this.research(id).statement_hash, input, executor: { role: 'tool' } });
+    const t0 = Date.now();
+    try {
+      const r = await fn();
+      const ok = o.ok ? o.ok(r) : true;
+      this.actions.end(aid, { state: ok ? 'SUCCEEDED' : 'FAILED', output: o.output ? o.output(r) : r, toolVersions: o.versions?.(r), resources: { durationMs: Date.now() - t0 }, evidenceLevel: o.evidence, verificationStatus: o.evidence ? (ok ? 'passed' : 'failed') : undefined, failureKind: ok ? undefined : 'TOOL_RESULT' });
+      return r;
+    } catch (e) {
+      const cancelled = (e as Error).name === 'AbortError' || /abort|cancel/i.test((e as Error).message);
+      this.actions.end(aid, { state: cancelled ? 'CANCELLED' : 'FAILED', failureKind: cancelled ? 'CANCELLED' : 'TOOL_ERROR', failure: (e as Error).message, resources: { durationMs: Date.now() - t0 } });
+      throw e;
+    }
+  }
 
   /**
    * Escalating solver strategy: move to the next solver slot (roster order, cyclic). Only mathematical

@@ -265,6 +265,11 @@ export async function runEval(ctx: EvalContext, problems: EvalProblem[], opts: E
   const verify = opts.verify ?? verifyLean;
   const slot = opts.slot ? ctx.slots.find((s) => s.slot === opts.slot) : ctx.slots.find((s) => s.role === 'solver');
   if (!slot && opts.config !== 'C') throw new Error(`no slot ${opts.slot ?? '(first solver)'} in the roster`);
+  if (opts.config === 'C' && opts.finalReviewers) {
+    const finals = ctx.slots.filter((s) => s.role === 'final-reviewer').map((s) => s.slot);
+    const unknown = opts.finalReviewers.filter((x) => !finals.includes(x));
+    if (unknown.length) throw new Error(`--final-reviewers: unknown slot(s) ${unknown.join(', ')} (final reviewers in the roster: ${finals.join(', ')})`);
+  }
   for (const p of problems) {
     const stop = ctx.guard.check();
     if (stop) { ctx.guard.reason = stop; results.push({ id: p.id, difficulty: p.difficulty, kind: p.acceptance.kind, pass: null, status: 'NOT_RUN_BUDGET', detail: stop, calls: 0, tokens: 0, costUsd: 0, durationMs: 0, humanInterventions: 0 }); continue; }

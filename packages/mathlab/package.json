@@ -2,7 +2,7 @@
   "name": "@mathlab/engine",
   "version": "0.1.0",
   "private": true,
-  "description": "MathLab Studio research engine: deterministic research state machine, provider gateway, mathematical memory, proof graph, Lean/SymPy tools, literature verification and research-package export. Built on cezar's runner layer.",
+  "description": "MathLab Studio research engine: deterministic research state machine, provider gateway, mathematical memory, proof graph, Lean/SymPy tools, literature verification and research-package export. Independent of cezar at runtime (Phase 1a).",
   "license": "MIT",
   "type": "module",
   "bin": {
@@ -12,7 +12,7 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "cli": "node --no-warnings --import tsx src/cli.ts",
-    "smoke": "node --no-warnings --import tsx scripts/smoke-cezar-runners.ts",
+    "smoke": "node --no-warnings --import tsx scripts/smoke-discovery.ts",
     "eval": "node --no-warnings --import tsx eval/run.ts"
   },
   "dependencies": {

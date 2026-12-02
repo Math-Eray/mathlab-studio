@@ -26,7 +26,7 @@ benchmark version, budget and success criterion match. No row here is evidence t
 | AIProver | autoformalization with certificate-driven evolving harness | arXiv:2610.05367 | not checked (no repository identified) | ideas only |
 | Harness² (Google Research) | recursive harness optimisation (propose / probe / compose) | `google-research/harness2` README (arXiv id 2610.14224 seen only in secondary sources — verify) | Apache-2.0 | reusable with notice |
 | MechMath Agent Team (MMAT) | control / execution / augmentation "harness architecture" for math research | arXiv:2607.04394 | not checked | ideas only |
-| "Open Math Harness" | — | **not found** under this name; closest match is MMAT's harness architecture | — | — |
+| Open Math Harness (Open Math OS) | Rust capability-microkernel runtime: agents on open models, "Ultramath" parallel exploration, Lean-checked proof-search tree, project memory | `openmathmodel/open-math-harness` README (read 2026-12-01) | Apache-2.0 (LICENSE read 2026-12-01); full runtime needs the Open Math OS deployment (Linux + bubblewrap) | ideas + Apache-2.0 code with notice; not runnable standalone on macOS |
 | Lean tooling: `lean-lsp-mcp`, `lean4-skills` | Lean LSP over MCP; Lean workflow skills | GitHub | MIT / MIT | reusable with notice |
 | Mathlib 4 | Lean library | GitHub | Apache-2.0 | already used (pinned v4.36.0) |
 | Benchmarks: miniF2F (Lean 4 port), ProofNet, PutnamBench, formal-conjectures | evaluation sets | GitHub | miniF2F-lean4 (`yangky11`): MIT · ProofNet: MIT · formal-conjectures: Apache-2.0 · PutnamBench, `openai/miniF2F`: **no LICENSE file found at root** | MIT/Apache sets usable with attribution; others blocked until verified |
@@ -113,6 +113,22 @@ benchmark version, budget and success criterion match. No row here is evidence t
 - **Borrow.** Verified-proof retrieval memory (OProver); certificates as the optimisation signal and hooks as budget
   enforcement (AIProver); plane separation (MMAT) — all map to MathLab Phase 3–5.
 
+### Open Math Harness (Open Math OS)
+- **Source.** `github.com/openmathmodel/open-math-harness` README; Apache-2.0. First generation "Nucleus", Rust.
+- **Core technique.** Capability-based microkernel: every agent is a confined process holding only granted
+  capabilities; model output, tool results and repository content are untrusted and cannot approve actions or decide
+  verification. *Ultramath*: several agents register directions (model-based duplicate check), share lemmas /
+  counterexamples / failed approaches on a common board, a coordinator reviews reports. *Proof search*: a tree of saved
+  candidate workspaces for a fixed Lean statement, an exploration policy picks branches, workers run in parallel; a
+  proof counts only if it verifies against the original statement. Per-project memory consolidated into `MEMORY.md`
+  with citation history.
+- **Limits stated.** The full runtime depends on the Open Math OS deployment; Linux only (bubblewrap); no standalone
+  local setup yet.
+- **Borrow.** Capabilities as the permission model (MathLab Phase 7 security); shared board of lemmas/counterexamples/
+  failed directions across branches (= MathLab negative knowledge, direction B); direction dedup before exploring;
+  verification "against the original statement" only (MathLab already enforces the statement lock).
+- **Fair comparison.** Not runnable on the user's macOS; compare designs, not numbers.
+
 ### Harness² (Google Research)
 - **Source.** `google-research/harness2` README (Apache-2.0); paper "Harness²: Recursive Agent Harnessing for an Open World" (arXiv id not yet verified from a primary source).
 - **Core technique.** Propose harness edits → probe candidates on the same task → compose; keeps model weights fixed.
@@ -133,7 +149,6 @@ benchmark version, budget and success criterion match. No row here is evidence t
 ## Open items
 - Verify licences where no LICENSE file was found (LeanAgent, numina-lean-agent, OpenGauss, PutnamBench, openai/miniF2F).
 - Read the full Harness², AIProver and OProver papers before implementing anything inspired by them (Phase 5).
-- "Open Math Harness": ask the user what was meant.
 
 ## Sources
 - AI Scientist-v2: https://arxiv.org/abs/2504.08066 · https://github.com/SakanaAI/AI-Scientist-v2
