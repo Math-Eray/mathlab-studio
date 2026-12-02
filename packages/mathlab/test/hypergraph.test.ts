@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { join } from 'node:path';
 import { MemoryStore } from '../src/memory/db.ts';
-import { ResearchHypergraph, HypergraphError } from '../src/memory/hypergraph.ts';
+import { ResearchHypergraph, HypergraphError, EVIDENCE_LEVELS, rank } from '../src/memory/hypergraph.ts';
 import { tempHome } from './testkit.ts';
 
 const fresh = (rid = 'res_a') => { const store = new MemoryStore(join(tempHome(), 'hg.db')); return { store, g: new ResearchHypergraph(store, rid) }; };
@@ -187,5 +187,51 @@ describe('local repair and rollback', () => {
     expect(g.isEstablished(T)).toBe(true); // the restored graph is live, not a copy
     expect(g.rollback(s2.id).restoredHash).toBe(s2.hash);
     expect(() => new ResearchHypergraph(fresh('res_other').store, 'res_other').rollback(s1.id)).toThrow(/unknown snapshot/);
+  });
+});
+
+describe('incremental propagation (Phase 7 performance rewrite)', () => {
+  // Differential check: after every random operation, each node's stored level equals a from-scratch evaluation of
+  // level = max(direct, max over live routes of min(step, premises)) over the whole graph.
+  it('matches a from-scratch fixpoint on random DAGs under random evidence, step, failure and refutation events', () => {
+    let seed = 7; const rnd = (k: number) => { seed = (seed * 1103515245 + 12345) % 2 ** 31; return seed % k; };
+    for (let trial = 0; trial < 8; trial++) {
+      const { g } = fresh(`res_rand${trial}`);
+      const ids: string[] = []; const routes: string[] = [];
+      for (let i = 0; i < 30; i++) ids.push(S(g, `s${trial}-${i}`));
+      for (let i = 0; i < 45; i++) {
+        const t = 1 + rnd(29); const prem = [...new Set(Array.from({ length: 1 + rnd(3) }, () => t + 1 + rnd(30 - t - 1 || 1)).filter((p) => p < 30))];
+        if (prem.length) routes.push(g.addRoute({ target: ids[t]!, premises: prem.map((p) => ids[p]!), label: `r${i}`, step: { level: EVIDENCE_LEVELS[rnd(7)]! } }));
+      }
+      const scratch = () => {
+        const memo = new Map<string, number>();
+        const lv = (id: string): number => {
+          if (memo.has(id)) return memo.get(id)!;
+          const n = g.node(id)!; if (n.status === 'REFUTED' || n.status === 'SUPERSEDED') { memo.set(id, 0); return 0; }
+          let best = rank(n.direct_level);
+          for (const r of g.routes(id)) if (r.status !== 'FAILED' && r.status !== 'STALE') best = Math.max(best, Math.min(rank(r.step_level), ...r.premises.map(lv)));
+          memo.set(id, best); return best;
+        };
+        return ids.map((id) => { const n = g.node(id)!; return n.status === 'REFUTED' || n.status === 'SUPERSEDED' ? -1 : lv(id); });
+      };
+      const stored = () => ids.map((id) => { const n = g.node(id)!; return n.status === 'REFUTED' || n.status === 'SUPERSEDED' ? -1 : rank(n.level); });
+      for (let step = 0; step < 40; step++) {
+        const op = rnd(10); const id = ids[rnd(30)]!;
+        const live = g.node(id)!.status !== 'REFUTED';
+        if (op < 6 && live) g.setDirectEvidence(id, EVIDENCE_LEVELS[rnd(7)]!);
+        else if (op < 8) { const r = g.route(routes[rnd(routes.length)]!)!; if (r.status !== 'FAILED' && r.status !== 'STALE') g.setStepEvidence(r.id, EVIDENCE_LEVELS[rnd(7)]!); }
+        else if (op < 9) { const r = g.route(routes[rnd(routes.length)]!)!; if (r.status !== 'FAILED' && r.status !== 'STALE') g.failRoute(r.id, 'random failure'); }
+        else if (live) g.refute(id, { statement: `cx ${trial}-${step}`, level: 'COMPUTATIONAL' });
+        expect(stored()).toEqual(scratch());
+      }
+    }
+  });
+  it('adding a premise route to a long chain does not walk the whole chain (scales linearly)', () => {
+    const { g } = fresh();
+    const ids = [S(g, 'root', 'Theorem')]; const t0 = Date.now();
+    for (let i = 1; i <= 400; i++) { ids.push(S(g, `c${i}`)); g.addRoute({ target: ids[i - 1]!, premises: [ids[i]!], label: `${i}`, step: { level: 'FORMAL' } }); }
+    g.setDirectEvidence(ids[400]!, 'FORMAL');
+    expect(g.isEstablished(ids[0]!)).toBe(true);
+    expect(Date.now() - t0).toBeLessThan(20_000); // quadratic before the Phase 7 rewrite (13 s for 500 nodes in scripts/perf.ts)
   });
 });

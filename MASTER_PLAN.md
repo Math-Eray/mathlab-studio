@@ -14,7 +14,7 @@ This file tracks phases and acceptance criteria; details live in `ARCHITECTURE_V
 | 4 Mathematical trust | Lean proof state/LSP, semantic firewall, verification layers, evidence ledger, packages | injected-assumption / weakened-statement suites detected (tests + benchmark); ledger traceability claim → certificate (test) | **DONE** 2026-12-01 (4a firewall gates, evidence labels, evidence ledger, verify-package; 4b statement-context guard, blind back-translation, independent formalization + Lean equivalence, certificates). Lean-dependent parts verified only where Lean is installed (user's Mac) |
 | 5 Benchmark & evolution | Arena with public sets, statistics, v1 vs v2, ablations, strategy release process | reports with repeated trials and intervals; held-out test set never used for tuning | **DONE (infrastructure)** 2026-12-01: arena (miniF2F + own sets, splits, held-out lock), strict metrics + intervals + paired tests, verifier trust suite, strategy release process. **Real-model results pending** (user's Mac, D-002) |
 | 6 Product | workspace UI on real data, packaging, docs, demo | UI shows only backend data (tests); real user flow run on macOS | **6a DONE** 2026-12-01 (hypergraph, evidence, observatory, knowledge bank, arena, strategy lab pages; research modes; demo; UI smoke test in a real browser). Packaging re-verified only on macOS by the user; Windows/Linux not claimed |
-| 7 Final audit | performance, security, correctness, licences, reproducibility | all MASTER directive §27 items marked DONE/PARTIAL/BLOCKED with evidence | TODO |
+| 7 Final audit | performance, security, correctness, licences, reproducibility | all MASTER directive §27 items marked DONE/PARTIAL/BLOCKED with evidence | **DONE** 2026-12-01 (FINAL_AUDIT.md): 12 DONE, 5 PARTIAL, 2 TODO, #10 split (mechanics DONE, effectiveness TODO) — the open ones need real-model runs on the user's Mac |
 
 ## Phase 0 deliverables
 `COMPETITIVE_RESEARCH.md`, `ARCHITECTURE_V2.md`, `INDEPENDENT_ARCHITECTURE.md`, `MIGRATION_PLAN.md`,
@@ -147,10 +147,9 @@ metrics from real runs.
 Not done: Mathematical Notebook, Literature Intelligence and Manuscript Studio redesigns (existing v1 tabs remain),
 full keyboard operation audit, very-large-graph performance work, packaging re-check (macOS only, on the user's Mac).
 
-## Next (Phase 7 — Final Scientific and Engineering Audit)
-Re-audit everything against the Directive's acceptance criteria (§27) and forbidden-problems list (§26): security,
-licences, originality claims vs evidence, test coverage, real-model results (if run), documentation; produce the final
-reports.
+## Phase 7 — Final Scientific and Engineering Audit: DONE 2026-12-01 (FINAL_AUDIT.md)
+Audit found and fixed: trivial Lean equivalences (D-025), quadratic hypergraph propagation (D-026), vulnerable
+dependencies (S-11). Remaining PARTIAL/TODO criteria need real-model runs on the user's Mac (FINAL_AUDIT §5–6).
 
 ## Later (Phase 3 — Research Intelligence, remaining)
 Lemma-level actions on the graph (prove / review / formalize one open premise), multi-strategy proof search and
