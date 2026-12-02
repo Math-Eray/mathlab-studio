@@ -1,6 +1,6 @@
 #!/bin/sh
 # Build a self-contained, ad-hoc-signed "MathLab Studio.app" and a .dmg (macOS arm64).
-# Bundles: engine (esbuild, single ESM file; no cezar code since Phase 1), web UI, skills, Node runtime.
+# Bundles: engine (esbuild, single ESM file), web UI, skills, Node runtime.
 set -eu
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"

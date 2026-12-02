@@ -31,7 +31,7 @@ each installed package's `package.json` (read from `node_modules`, 2026-12-01). 
 | typescript | 7.0.2 | Apache-2.0 | mathlab-web (dev) |
 | vite | 8.1.4 | MIT | mathlab-web (dev) |
 
-cezar-derived code used at runtime: see `PROVENANCE.md` §3 (MIT, © 2026 Patryk Lewczuk; notice in `LICENSE`/`NOTICE`).
+cezar (MIT, © 2026 Patryk Lewczuk): no cezar code is shipped or present since Phase 1c; the project's origin is acknowledged in `NOTICE`, licence text in `docs/upstream/cezar-LICENSE`.
 
 External programs (not redistributed, invoked as processes): Lean 4 / Lake (Apache-2.0), Mathlib (Apache-2.0, fetched
 by `lake`), Python + SymPy (BSD-3-Clause) / mpmath (BSD-3-Clause) / z3-solver (MIT) via uv, Tectonic (MIT), Claude Code

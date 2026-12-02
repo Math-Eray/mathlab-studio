@@ -1,7 +1,7 @@
 # MathLab Studio — Architecture
 
-MathLab Studio is a compound AI system for mathematical research, built on a fork of
-[cezar](https://github.com/open-mercato/cezar) (MIT). It is *not* a new model: the unified
+MathLab Studio is a compound AI system for mathematical research, that began as a fork of
+[cezar](https://github.com/open-mercato/cezar) (MIT) and is standalone since MathLab 2.0 Phase 1c. It is *not* a new model: the unified
 interface `mathlab-research-v1` is a software layer that orchestrates third-party models and
 local tools under a deterministic state machine.
 
@@ -15,11 +15,13 @@ local tools under a deterministic state machine.
 ┌───────────────┴──────────── packages/mathlab ────────────────┐
 │ server/app.ts      /api/v1  (research lifecycle, events, data views)
 │ engine/            orchestrator.ts  deterministic state machine
+│                    actions.ts       ActionRecord ledger (every model/tool call)
 │                    states.ts        transition table (refuses unearned moves)
 │                    prompts.ts       role prompts
 │ providers/         Unified Model Gateway (Provider interface §3.5)
 │   claude-cli.ts    official Claude Code CLI, isolated (no user CLAUDE.md/MCP/tools)
-│   codex-cli.ts     official Codex CLI in cezar's restricted CODEX_HOME
+│   codex-cli.ts     official Codex CLI in MathLab's restricted CODEX_HOME (codex-home.ts)
+│   cli-discovery.ts live model lists from the Claude and Codex CLIs (no model call)
 │   api-providers.ts Gemini API · OpenAI API · Meta Model API (Muse) — API mode only
 │   handoff.ts       Manual Handoff (Gemini subscription, personal Muse agent)
 │   registry.ts      run-mode enforcement, policy-gated Antigravity, defaults
@@ -34,11 +36,6 @@ local tools under a deterministic state machine.
 │ literature/        arXiv · OpenAlex · zbMATH Open · Semantic Scholar · OEIS · Crossref
 │ export/package.ts  frozen manuscripts, full/partial research packages
 │ skills.ts + skills/ 20 default skills (guidance only, no permissions)
-└───────────────▲──────────────────────────────────────────────┘
-                │ reuses (imports) cezar's runner layer
-┌───────────────┴──────────── packages/cezar (upstream) ───────┐
-│ core/runner-factory.ts, codex-restricted-home.ts, *-model-catalog.ts,
-│ antigravity-runner.ts …  (process supervision, model discovery, isolation)
 └──────────────────────────────────────────────────────────────┘
 ```
 
@@ -100,11 +97,11 @@ atomic counters · append-only events · cancellation (AbortSignal → SIGTERM/S
 ## Decisions
 
 - **Own engine, not cezar's workflow engine**: cezar workflows are git-diff/worktree centric;
-  research needs typed artefacts, isolation rules and a proof graph. The runner layer is reused.
+  research needs typed artefacts, isolation rules and a proof graph. (v1 reused cezar's runner layer;
+  replaced by MathLab's own provider runtime in 2.0 Phase 1a, and the cezar packages removed in Phase 1c.)
 - **Own Claude adapter**: cezar's runner appends to Claude Code's default system prompt, which
   loads the user's personal CLAUDE.md into context (measured ~56k tokens vs ~0.9k isolated).
-- **cezar server left unmodified**: mounting MathLab into it would pull sources outside cezar's
-  `rootDir` and break its build; MathLab runs its own loopback server. Upstream merges stay clean.
+- **Own loopback server** (`server/app.ts`), not cezar's server (v1 decision; cezar is gone since Phase 1c).
 - **SQLite via `node:sqlite`**: no native module to rebuild for Electron/Tauri/Windows.
 - **Packaging**: self-contained `.app`: a small native Swift/Cocoa shell owns the engine process (embedded Node +
   esbuild bundle) and opens the UI in the user's Edge (user preference over an embedded web view). Tauri remains an

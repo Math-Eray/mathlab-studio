@@ -7,16 +7,9 @@ on:
     branches:
       - main
       - develop
-    # The docs-only set of scripts/ci-scope.mjs (ci-scope.test.ts keeps them equal). Safe at the
-    # trigger: no required check here.
     paths-ignore:
-      - '.ai/specs/**'
-      - '.ai/plans/**'
-      - '.ai/analysis/**'
-      - '.ai/runs/**'
-      - 'docs/adr/**'
-      - 'docs/mockups/**'
-      - 'docs/screenshots/**'
+      - '**/*.md'
+      - 'docs/**'
   push:
     branches:
       - main
@@ -70,8 +63,7 @@ jobs:
               - '**/*.test.ts'
               - '**/*.test.tsx'
               - '**/*.e2e.ts'
-              - packages/web/e2e
-              - packages/cezar/test
+              - packages/mathlab/test
 
       - name: Perform CodeQL analysis
         uses: github/codeql-action/analyze@2892aa5e19bbd11bc0cff5427e3b750a04d9e3c2 # v4.38.2

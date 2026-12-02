@@ -15,7 +15,7 @@ import { BaseProvider, ProviderError, detectUsageLimit, type ExecuteRequest, typ
 import { ensureDir, mathlabHome, resolveBinary, runProcess } from '../util/system.ts';
 
 const CANDIDATES = [
-  process.env.MATHLAB_CODEX_BIN ?? '', process.env.CEZ_CODEX_BIN ?? '',
+  process.env.MATHLAB_CODEX_BIN ?? '',
   '/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex',
   '/Applications/Codex.app/Contents/Resources/codex',
 ];

@@ -32,7 +32,7 @@ export class AntigravityCliProvider extends BaseProvider {
   constructor(private readonly acknowledgedAt: () => string | undefined) { super(); }
 
   private async binary(): Promise<string> {
-    this.bin ??= await resolveBinary(['agy'], [process.env.MATHLAB_AGY_BIN ?? '', process.env.CEZ_AGY_BIN ?? '', join(homedir(), '.local/bin/agy')]);
+    this.bin ??= await resolveBinary(['agy'], [process.env.MATHLAB_AGY_BIN ?? '', join(homedir(), '.local/bin/agy')]);
     if (!this.bin) throw new ProviderError('NOT_INSTALLED', 'Antigravity CLI (agy) not found', { remedy: 'Install it: curl -fsSL https://antigravity.google/cli/install.sh | bash — then run `agy` once to sign in.' });
     return this.bin;
   }

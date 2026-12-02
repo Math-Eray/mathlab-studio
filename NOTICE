@@ -1,6 +1,8 @@
 MathLab Studio
 Copyright (c) 2026 Ray Tian and Eric Zuo
 
-This product is a fork of cezar (https://github.com/open-mercato/cezar),
-Copyright (c) 2026 Patryk Lewczuk, released under the MIT License (see LICENSE).
-The original cezar documentation is preserved under docs/upstream/.
+MathLab Studio began as a fork of cezar (https://github.com/open-mercato/cezar),
+Copyright (c) 2026 Patryk Lewczuk, released under the MIT License. Since MathLab 2.0
+Phase 1c this repository contains no cezar source; cezar's licence text and original
+documentation are kept under docs/upstream/, and the full fork history (including the
+last commit with cezar's packages, 1983406) remains in this repository's git history.

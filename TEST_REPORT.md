@@ -48,3 +48,17 @@ New tests:
 
 Not verified here: the restricted home with a signed-in Codex account and a real `codex exec` call (needs the user's
 Mac); real-model baselines (D-002).
+
+## Phase 1c — standalone repository, 2026-12-01 (branch `mathlab-2.0/phase-1c`)
+
+Tree after removing cezar: 2 workspaces (`packages/mathlab`, `packages/mathlab-web`), 203 installed packages.
+
+| Check | Result |
+|---|---|
+| `npm ci` from an empty `node_modules` | pass (lockfile pruned of the removed workspaces) |
+| `npm run typecheck` (engine + web) | pass |
+| `npm run test:mathlab` and root `npm test` | 111 passed, 1 skipped |
+| `npm run build` (web UI) | pass |
+| esbuild engine bundle (as `package-macos.sh`) + `node mathlab.mjs providers` | builds and runs |
+
+The new `.github/workflows/ci.yml` runs the same steps on every PR to `main`; CodeQL kept.

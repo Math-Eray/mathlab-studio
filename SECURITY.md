@@ -5,7 +5,7 @@ Upstream cezar's policy is preserved in `docs/upstream/cezar-SECURITY.md`. This 
 ## Credentials
 - Subscription logins (ChatGPT/Codex, Claude Code, Antigravity) are performed by the vendors'
   official CLIs in the user's own terminal. MathLab never reads, copies, forwards or logs them.
-  Codex runs in cezar's restricted `CODEX_HOME`, whose only link to the account is a verified
+  Codex runs in MathLab's restricted `CODEX_HOME` (`providers/codex-home.ts`), whose only link to the account is a verified
   **symlink** to the official `auth.json`, read by the official binary alone.
 - API keys (Gemini, OpenAI, Meta) are stored in the macOS Keychain (`security`, service
   "MathLab Studio"). On Windows set `MATHLAB_<NAME>` environment variables through the OS until
