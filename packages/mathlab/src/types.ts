@@ -91,6 +91,19 @@ export const ResearchConfig = z.object({
    * a paid API slot and never routes around a usage limit (the research blocks as before).
    */
   routingPolicy: z.enum(['static', 'rule-based', 'calibrated', 'thompson']).default('static'),
+  /**
+   * Formal statement alignment (Phase 4b). `ai-reverse` (default): besides the AI comparison, a different model
+   * translates the Lean statement back into mathematics WITHOUT seeing the original, and that back-translation is
+   * compared with the original; both must say EQUIVALENT, else a person decides. `ai-single`: v1 (one comparison).
+   * Either way the result is an AI judgement, labelled as such — never presented as a proof of equivalence.
+   */
+  formalAlignment: z.enum(['ai-single', 'ai-reverse']).default('ai-reverse'),
+  /**
+   * Phase 4b: a second, independent formalization by a different provider. Identical statements, or a Lean-checked
+   * proof that the two are equivalent, strengthen the alignment; otherwise an AI cross-check decides and a mismatch
+   * goes to a person. Off by default (one extra call, plus Lean time).
+   */
+  independentFormalization: z.boolean().default(false),
   /** For `rule-based`: domain (as named by the planner) → preferred solver slots, in order. */
   routingRules: z.record(z.string(), z.array(z.string())).default({}),
   /**
@@ -194,6 +207,14 @@ export const FormalizationOutput = z.object({
   usesMathlib: z.boolean(),
 });
 export type FormalizationOutput = z.infer<typeof FormalizationOutput>;
+
+/** Phase 4b: blind back-translation of a Lean statement (the translator never sees the original statement). */
+export const ReverseTranslationOutput = z.object({
+  translation: z.string(),
+  quantifiers: z.array(z.string()),
+  hypotheses: z.array(z.string()),
+  conclusion: z.string(),
+});
 
 export const AlignmentOutput = z.object({
   aligned: z.boolean(),

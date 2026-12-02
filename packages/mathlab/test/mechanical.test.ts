@@ -148,6 +148,8 @@ const formalRouter = (over: Partial<Record<string, Router>> = {}): Router => (no
     case 'PLANNING': return { ...plan, needsLean: true };
     case 'FORMALIZE_STATEMENT': return { leanStatement: lockedStatement, usesMathlib: false, notes: '' };
     case 'STATEMENT_ALIGNMENT': return { aligned: true, differences: [], strengthRelation: 'EQUIVALENT' };
+    case 'REVERSE_TRANSLATION': return { translation: 'the same statement', quantifiers: [], hypotheses: [], conclusion: 'same' };
+    case 'REVERSE_ALIGNMENT': return { aligned: true, differences: [], strengthRelation: 'EQUIVALENT' };
     case 'FORMAL_VERIFICATION': return { leanStatement: lockedStatement, leanProof, alignmentNotes: '', usesMathlib: false };
     case 'MANUSCRIPT_GENERATION': return { ...manuscript, latexBody: `${manuscript.latexBody}${goodQuote}` };
     default: return defaultRouter(node, slot, call, prompt);

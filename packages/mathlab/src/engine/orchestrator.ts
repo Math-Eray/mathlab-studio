@@ -26,6 +26,9 @@ import { BestFirstPolicy, decide } from './scheduler.ts';
 import { BranchManager, BranchBudgetExceeded } from './branches.ts';
 import { StrategyMemory, suspectsFalse, COUNTEREXAMPLE_STRATEGY } from './strategies.ts';
 import { ModelOutcomes, route, type RoutingTask, type ModelOutcome } from './routing.ts';
+import { candidateGateIssues, originalSolvedGate } from './firewall.ts';
+import { checkEquivalence } from '../tools/lean-equivalence.ts';
+import { verificationCertificate } from '../export/certificate.ts';
 import { buildNodeContext, ContextOverflow } from '../context/math-context.ts';
 import { canonicalStatement } from '../memory/hypergraph.ts';
 import { runPython } from '../tools/python.ts';
@@ -39,7 +42,7 @@ import { verifyCitations } from '../literature/citations.ts';
 import { writeManuscript, exportPackage, manuscriptProblems, compilePdf, renderManuscriptTex, manuscriptLeanFacts } from '../export/package.ts';
 import { applyReviewRules, checkManuscriptMechanics, generatedSectionProblems, quotedStatementProblems, MechanicalCheckError, MECHANICAL_REVIEW_RULE, RESOLVED_ISSUE_RULE, type AdjustedIssue, type ResolvedIssue } from './mechanical.ts';
 import {
-  AlignmentOutput, CandidateOutput, FormalizationOutput, LemmaAttemptOutput, LiteratureRecord, ManuscriptOutput, NoveltyOutput, PlanOutput, ProblemInput, ResearchConfig, ReviewOutput,
+  AlignmentOutput, ReverseTranslationOutput, CandidateOutput, FormalizationOutput, LemmaAttemptOutput, LiteratureRecord, ManuscriptOutput, NoveltyOutput, PlanOutput, ProblemInput, ResearchConfig, ReviewOutput,
   TERMINAL_STATES, type AgentSlot, type ResearchState,
 } from '../types.ts';
 import { canonicalJson, extractJson, newId, nowIso, parseWith, sha256 } from '../util/core.ts';
@@ -49,7 +52,7 @@ export interface Working {
   plan?: z.infer<typeof PlanOutput>;
   candidatesThisRound: string[]; selectedCandidate?: string;
   repairAttempts: number; formalAttempts: number; stagnation: number; lastLeanErrors: string[];
-  formal?: { statement: string; hash: string; aligned: boolean; usesMathlib: boolean; verified?: boolean; report?: unknown };
+  formal?: { statement: string; hash: string; aligned: boolean; usesMathlib: boolean; verified?: boolean; report?: unknown; alignment?: { checks: Array<{ check: string; equivalent: boolean; detail: string }>; basis: string } };
   manuscript?: { version: number; hash: string; dir: string; citationProblems: number; pdf?: boolean };
   novelty?: { classes: string[]; reclassification: string };
   skippedSlots: Record<string, string>;
@@ -229,8 +232,9 @@ export class ResearchEngine extends EventEmitter {
     if (a.type === 'skip-slot') { w.skippedSlots[a.slot] = a.reason; this.store.saveWorking(id, w); return; }
     if (a.type === 'waive-literature') { w.literatureWaived = true; this.store.saveWorking(id, w); return; }
     if (a.type === 'confirm-statement') {
-      if (a.leanStatement && w.formal) { w.formal = { ...w.formal, statement: a.leanStatement, hash: sha256(a.leanStatement), aligned: true }; }
-      else if (w.formal) w.formal.aligned = true;
+      const human = { checks: [...(w.formal?.alignment?.checks ?? []), { check: 'human-confirmation', equivalent: true, detail: `confirmed at ${nowIso()}` }], basis: 'confirmed by a person' };
+      if (a.leanStatement && w.formal) { w.formal = { ...w.formal, statement: a.leanStatement, hash: sha256(a.leanStatement), aligned: true, alignment: human }; }
+      else if (w.formal) { w.formal.aligned = true; w.formal.alignment = human; }
       this.store.saveWorking(id, w); return;
     }
     if (r.state !== 'WAITING_FOR_HUMAN' || w.waiting?.kind !== 'approval') throw new Error('nothing is waiting for approval');
@@ -330,12 +334,44 @@ export class ResearchEngine extends EventEmitter {
       .add('statement', this.research(id).statement)
       .add('task', `Compare the natural-language statement above with this Lean 4 statement and decide whether they are mathematically equivalent:\n\n\`\`\`lean\n${statement}\n\`\`\``);
     const { value: al } = await this.callModel(id, 'STATEMENT_ALIGNMENT', aligner, SYSTEM.aligner!, actx, AlignmentOutput, signal);
-    const aligned = al.aligned && al.strengthRelation === 'EQUIVALENT';
-    w.formal = { statement, hash: sha256(statement), aligned, usesMathlib: value.usesMathlib };
+    const checks: Array<{ check: string; equivalent: boolean; detail: string }> = [{ check: 'ai-comparison', equivalent: al.aligned && al.strengthRelation === 'EQUIVALENT', detail: `${al.strengthRelation}${al.differences.length ? `: ${al.differences.join('; ')}` : ''}` }];
+    const other = (avoid: string[]) => this.slotsFor(id, 'solver').find((s) => !avoid.includes(s.provider)) ?? this.slotsFor(id, 'solver')[0] ?? formalizer;
+    // Phase 4b: blind back-translation by a different model, compared with the original.
+    let reverse: z.infer<typeof ReverseTranslationOutput> | undefined;
+    if (cfg.formalAlignment === 'ai-reverse' && checks[0]!.equivalent) {
+      const translator = other([formalizer.provider, aligner.provider]);
+      const rctx = new ContextBuilder(cfg.budget.maxContextTokens).add('task', `Translate this Lean 4 statement into precise mathematics:\n\n\`\`\`lean\n${statement}\n\`\`\``);
+      reverse = (await this.callModel(id, 'REVERSE_TRANSLATION', translator, SYSTEM['reverse-translator']!, rctx, ReverseTranslationOutput, signal, { freshSession: true })).value;
+      const cctx = new ContextBuilder(cfg.budget.maxContextTokens).add('statement', this.research(id).statement)
+        .add('task', `A reviewer who saw ONLY the Lean statement translated it as follows. Decide whether this translation states the same mathematics as the ORIGINAL STATEMENT above (quantifier domains, hypotheses, conclusion).\n\nTranslation: ${reverse.translation}\nQuantifiers: ${reverse.quantifiers.join('; ')}\nHypotheses: ${reverse.hypotheses.join('; ')}\nConclusion: ${reverse.conclusion}`);
+      const { value: ra } = await this.callModel(id, 'REVERSE_ALIGNMENT', aligner, SYSTEM.aligner!, cctx, AlignmentOutput, signal, { freshSession: true });
+      checks.push({ check: 'blind-back-translation', equivalent: ra.aligned && ra.strengthRelation === 'EQUIVALENT', detail: `${ra.strengthRelation}${ra.differences.length ? `: ${ra.differences.join('; ')}` : ''}` });
+    }
+    // Phase 4b: independent second formalization; identical or Lean-proved equivalent strengthens, else an AI cross-check.
+    let independent: { statement: string; status: string; tactic?: string } | undefined;
+    if (cfg.independentFormalization && checks.every((c) => c.equivalent)) {
+      const second = other([formalizer.provider]);
+      const { value: v2 } = await this.callModel(id, 'FORMALIZE_STATEMENT_2', second, SYSTEM.formalizer!, ctx, StatementOnly, signal, { freshSession: true });
+      const statement2 = v2.leanStatement.replace(/\s*:=[\s\S]*$/, '').trim();
+      const ml = mathlibStatus(); const useMl = (value.usesMathlib || v2.usesMathlib) && ml.ready;
+      this.bumpTool(id);
+      const eq = await this.tool(id, 'LEAN_EQUIVALENCE', { a: sha256(statement), b: sha256(statement2) }, () => checkEquivalence(statement, statement2, { workDir: join(this.research(id).workspace, 'formalization', 'equivalence'), trustedAxioms: cfg.trustedAxioms, allowMathlib: useMl, mathlib: ml, signal, imports: useMl ? 'import Mathlib' : undefined }), { output: (x) => ({ status: x.status, tactic: x.tactic ?? null }), ok: (x) => x.status === 'IDENTICAL' || x.status === 'PROVED_EQUIVALENT', evidence: 'formal' });
+      independent = { statement: statement2, status: eq.status, tactic: eq.tactic };
+      if (eq.status === 'IDENTICAL' || eq.status === 'PROVED_EQUIVALENT') checks.push({ check: 'independent-formalization', equivalent: true, detail: eq.status === 'IDENTICAL' ? 'identical statement' : `Lean proved the two statements equivalent (${eq.tactic})` });
+      else {
+        const xctx = new ContextBuilder(cfg.budget.maxContextTokens).add('statement', this.research(id).statement).add('task', `Two formalizations of the ORIGINAL STATEMENT were written independently. Decide whether the two Lean statements are mathematically equivalent.\n\nA:\n\`\`\`lean\n${statement}\n\`\`\`\nB:\n\`\`\`lean\n${statement2}\n\`\`\``);
+        const { value: xa } = await this.callModel(id, 'FORMAL_CROSS_CHECK', aligner, SYSTEM.aligner!, xctx, AlignmentOutput, signal, { freshSession: true });
+        checks.push({ check: 'independent-formalization', equivalent: xa.aligned && xa.strengthRelation === 'EQUIVALENT', detail: `Lean: ${eq.status}; AI cross-check: ${xa.strengthRelation}${xa.differences.length ? `: ${xa.differences.join('; ')}` : ''}` });
+      }
+    }
+    const aligned = checks.every((c) => c.equivalent);
+    w.formal = { statement, hash: sha256(statement), aligned, usesMathlib: value.usesMathlib, alignment: { checks, basis: 'AI judgement (no person has confirmed the formal statement)' } };
     this.store.saveWorking(id, w);
-    writeFileSync(join(this.research(id).workspace, 'formalization', 'statement.json'), JSON.stringify({ statement, alignment: al, lockedAt: aligned ? nowIso() : null }, null, 2));
+    writeFileSync(join(this.research(id).workspace, 'formalization', 'statement.json'), JSON.stringify({ statement, alignment: al, checks, reverseTranslation: reverse ?? null, independent: independent ?? null, lockedAt: aligned ? nowIso() : null }, null, 2));
+    this.event(id, 'formal.alignment', { aligned, checks });
     if (!aligned) {
-      throw new NodeBlocked('handoff', `Formal statement may not match the original (${al.strengthRelation}): ${al.differences.join('; ')}`, { remedy: 'Inspect the Lean statement in Verification Center, edit or confirm it (confirm-statement), then resume.' });
+      const failed = checks.filter((c) => !c.equivalent);
+      throw new NodeBlocked('handoff', `Formal statement may not match the original — ${failed.map((c) => `${c.check}: ${c.detail}`).join(' | ')}`, { remedy: 'Inspect the Lean statement in Verification Center, edit or confirm it (confirm-statement), then resume.' });
     }
     return 'PARALLEL_PROVING';
   }
@@ -453,6 +489,13 @@ export class ResearchEngine extends EventEmitter {
     // resolved-issue dedup here (it applies to final review only).
     const { value: raw, result } = await this.callModel(id, 'ADVERSARIAL_REVIEW', this.slot(id, 'reviewer'), SYSTEM.reviewer!, ctx, ReviewOutput, signal, { freshSession: true });
     const ruled = applyReviewRules(raw, { resolved: [], mechanicalVerified: false, sim: Retriever.similarity });
+    // Phase 4a semantic firewall: the research graph must agree before a PROVED candidate is accepted (closes S-8).
+    const fw = c.verdictOnStatement === 'PROVED' ? candidateGateIssues(this.graph(id), String(row.id)) : [];
+    if (fw.length) {
+      ruled.issues.push(...fw); ruled.adjustments.push(`semantic firewall: ${fw.map((i) => `${i.category} at ${i.location}`).join('; ')}`);
+      if (ruled.verdict === 'PASS') ruled.verdict = 'REVISE';
+      this.event(id, 'firewall.blocked', { candidate: row.id, issues: fw.map((i) => ({ category: i.category, location: i.location, description: i.description })) });
+    }
     const verdict = ruled.verdict;
     const value = { ...raw, issues: ruled.issues.filter((i) => !i.duplicateOf) };
     const reviewId = this.saveReview(id, 'adversarial', this.slot(id, 'reviewer'), result, 'candidate', String(row.id), String(row.artifact_hash), verdict, raw, ruled.issues, ruled.adjustments);
@@ -566,6 +609,7 @@ export class ResearchEngine extends EventEmitter {
       graph.addEdge(w.mainNodeId, vr, 'VERIFIED_BY');
       graph.setStatus(w.mainNodeId, 'VERIFIED', { lean: projectDir });
       this.graph(id).formalVerified(report, projectDir);
+      writeFileSync(join(projectDir, 'verification-certificate.json'), JSON.stringify(verificationCertificate(this.research(id), w, report, cfg.trustedAxioms), null, 2));
       w.formal.verified = true; w.formal.report = { ...report, projectDir, source };
       w.verifiedLemmas += 1; w.stagnation = 0;
       this.store.addKnowledge({ scope: 'project', researchId: id, kind: 'formal', title: this.research(id).title, content: w.formal.statement, status: 'VERIFIED', source: 'lean-kernel', provenance: { fileHash: report.fileHash, axioms: report.axioms, toolchain: report.toolchain, mathlib: report.mathlib ?? null } });
@@ -589,6 +633,13 @@ export class ResearchEngine extends EventEmitter {
   private async manuscript(id: string, signal: AbortSignal): Promise<ResearchState> {
     const w = this.working(id); const r = this.research(id);
     const row = this.store.get<Row>('SELECT * FROM candidates WHERE id = ?', w.selectedCandidate)!;
+    if ((JSON.parse(String(row.json)) as z.infer<typeof CandidateOutput>).verdictOnStatement === 'PROVED') {
+      const gate = originalSolvedGate(this.graph(id));
+      // Evaluation-only ablation without adversarial review: nothing can establish the route, so the gate is recorded as
+      // skipped (ablations are honoured only under MATHLAB_EVAL=1 and cannot be used by a normal research).
+      if (!gate.ok && !this.ablations(id).adversarialReview) this.event(id, 'firewall.final_gate_skipped', { reason: gate.reason, ablation: 'adversarialReview' });
+      else if (!gate.ok) { this.event(id, 'firewall.final_gate', { candidate: row.id, reason: gate.reason }); throw new NodeBlocked('blocked', `Semantic firewall: ${gate.reason}`, { remedy: 'Inspect the research graph (Verification Center); repair the proof or record the result as partial.' }); }
+    }
     const ctx = this.baseContext(id, 'Write the paper body for the reviewed result. State the verification status exactly as given. Do not add results that are not in the candidate.');
     ctx.add('dependencies', { text: String(row.json).slice(0, 30_000), source: String(row.id), untrusted: true });
     ctx.add('verified', `Formal verification: ${w.formal?.verified ? `PASSED (Lean, statement hash ${w.formal.hash.slice(0, 12)})` : 'NOT COMPLETED — the result is UNFORMALIZED'}`);

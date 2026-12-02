@@ -131,3 +131,20 @@ with more evidence; synthetic two-arm simulation (static 70 / calibrated 113 / T
 calibrated starts with the better-recorded solver and records the review outcome, static logs no routing; knowledge
 banks: tiers, frontier, exact-first search, revoke hides from search and reuse (and unrevoke restores), strategy list /
 delete / export through the API.
+
+## Phase 4 — mathematical trust, 2026-12-01 (branch `mathlab-2.0/phase-4`)
+
+| Check | Result |
+|---|---|
+| `npm run test:mathlab` (with and without uv) | 174 passed, 2 skipped (real Mathlib; real-Lean equivalence — run on the user's Mac) |
+| `npm run typecheck`, `npm run build` | pass |
+| Mock eval `full`, four Phase 0 configs | identical to v1.0 (15 / 17 / 80 / 115 calls); the eval supplies the locked statement, so alignment adds no calls there |
+
+New tests: `evidence.test.ts` (4) — labels for a reviewed/approved run, ledger trace and record hashes (immutable
+reviews, edited candidate detected), package export + `verifyPackage` detects edited, unlisted and forged files,
+labels follow invalidation, REFUTED and FORMALLY_VERIFIED (AI-aligned qualifier), evidence API. `formal-trust.test.ts`
+(11, 1 needs Lean) — statement-context guard rules, guard stops verifyLean before Lean, theorem→proposition, IDENTICAL /
+NO_LEAN, real-Lean equivalence (skipped here), blind back-translation by another provider without the original,
+a differing back-translation stops for a person and confirmation records a human basis, `ai-single`, independent
+formalization identical vs cross-checked, certificate content and hash. `lemma-search.test.ts`: S-8 now closed
+(firewall sends the candidate back; no manuscript).

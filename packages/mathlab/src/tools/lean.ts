@@ -72,6 +72,34 @@ export function guardLeanSource(src: string, opts: { allowMathlib: boolean }): L
   return issues;
 }
 
+/**
+ * Statement-context check (Directive §11/§12, Phase 4b): the locked statement can be made to mean something else by what
+ * comes before it in the same file. Rejected before the theorem: `variable` (becomes a hidden hypothesis),
+ * `set_option autoImplicit`/`relaxedAutoImplicit` (unbound names silently become variables), `instance` / `attribute`
+ * (changes how the statement elaborates), and any definition of a name the statement uses (definition substitution).
+ * After the theorem, redefining a name the statement uses is also rejected (it cannot change the checked statement, but
+ * it makes the file misleading to read).
+ */
+export function statementContextIssues(src: string, lockedStatement: string): LeanGuardIssue[] {
+  const code = stripComments(src);
+  const header = new RegExp(`theorem\\s+${THEOREM_NAME}\\b`).exec(code);
+  const before = header ? code.slice(0, header.index) : code;
+  const issues: LeanGuardIssue[] = [];
+  const pre: Array<[string, RegExp, string]> = [
+    ['hidden-variable', /(?:^|\n)\s*variable\b/, '`variable` before the theorem can add hypotheses to the statement'],
+    ['auto-implicit', /set_option\s+(?:relaxedAutoImplicit|autoImplicit)\s+true/, 'autoImplicit lets unbound names become variables of the statement'],
+    ['pre-statement-instance', /(?:^|\n)\s*(?:@\[[^\]]*\]\s*)?(?:(?:private|protected|noncomputable|local|scoped)\s+)*instance\b/, 'an instance before the theorem changes how the statement elaborates'],
+    ['pre-statement-attribute', /(?:^|\n)\s*attribute\s*\[/, 'an attribute change before the theorem can change how the statement elaborates'],
+  ];
+  for (const [rule, re, detail] of pre) if (re.test(before)) issues.push({ rule, detail });
+  const used = new Set((norm(lockedStatement).replace(new RegExp(`^theorem\\s+${THEOREM_NAME}`), '').match(/[A-Za-z_][A-Za-z0-9_'.]*/g) ?? []).flatMap((n) => [n, n.split('.').at(-1)!]));
+  for (const m of code.matchAll(/(?:^|\n)\s*(?:@\[[^\]]*\]\s*)?(?:(?:private|protected|noncomputable|partial|local|scoped)\s+)*(?:def|abbrev|structure|inductive|class|theorem|lemma)\s+([A-Za-z_][A-Za-z0-9_'.]*)/g)) {
+    const name = m[1]!; if (name === THEOREM_NAME) continue;
+    if (used.has(name) || used.has(name.split('.').at(-1)!)) issues.push({ rule: 'definition-substitution', detail: `the file defines \`${name}\`, which the locked statement uses` });
+  }
+  return issues;
+}
+
 /** The locked statement must appear verbatim (modulo whitespace) as `theorem mathlab_main …`. */
 export function statementLocked(src: string, lockedStatement: string): boolean {
   const s = norm(stripComments(src));
@@ -104,6 +132,8 @@ export async function verifyLean(projectDir: string, source: string, lockedState
 
   const guardIssues = guardLeanSource(source, { allowMathlib: !!opts.allowMathlib });
   if (guardIssues.length) return done({ stage: 'guard', guardIssues });
+  const ctxIssues = statementContextIssues(source, lockedStatement);
+  if (ctxIssues.length) return done({ stage: 'guard', guardIssues: ctxIssues, statementLocked: statementLocked(source, lockedStatement) });
   if (!statementLocked(source, lockedStatement)) return done({ stage: 'statement-lock', guardIssues, statementLocked: false, compileOutput: 'the locked formal statement was not found verbatim — the goal may have been changed or weakened' });
 
   const lean = await leanBinary();

@@ -173,6 +173,8 @@ describe('engine integration', () => {
         case 'PLANNING': return { ...plan, needsLean: true };
         case 'FORMALIZE_STATEMENT': return { leanStatement: STMT, usesMathlib: false, notes: '' };
         case 'STATEMENT_ALIGNMENT': return { aligned: true, differences: [], strengthRelation: 'EQUIVALENT' };
+        case 'REVERSE_TRANSLATION': return { translation: 'the same statement', quantifiers: [], hypotheses: [], conclusion: 'same' };
+        case 'REVERSE_ALIGNMENT': return { aligned: true, differences: [], strengthRelation: 'EQUIVALENT' };
         case 'FORMAL_VERIFICATION': return formal(++n, prompt);
         case 'MANUSCRIPT_GENERATION': return manuscript;
         default: return defaultRouter(node, slot, call, prompt);
