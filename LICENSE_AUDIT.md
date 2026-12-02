@@ -4,8 +4,8 @@ Builds on `LICENSE_REVIEW.md` (v1). Date 2026-12-01.
 
 | Item | Licence | Evidence | Obligation | Status |
 |---|---|---|---|---|
-| Repository base (cezar fork) | MIT © 2026 Patryk Lewczuk | `LICENSE` | keep notice in copies | OK — kept; `NOTICE` attributes |
-| cezar code bundled in the engine (33 files) | MIT | `PROVENANCE.md` §3 | keep notice in the app bundle | OK — `package-macos.sh` copies `LICENSE` and `NOTICE` into `Contents/Resources`; moot after Phase 1a |
+| Repository base (cezar fork) | MIT © 2026 Patryk Lewczuk | `docs/upstream/cezar-LICENSE` | keep notice | OK — cezar's source removed in Phase 1c; licence text kept, `NOTICE` attributes the origin; root `LICENSE` is now MathLab's (Ray Tian and Eric Zuo) |
+| cezar code bundled in the engine (33 files) | MIT | `PROVENANCE.md` §3 | keep notice in the app bundle | OK — `package-macos.sh` copies `LICENSE` and `NOTICE` into `Contents/Resources`; moot after Phase 1a (closure empty) and Phase 1c (packages removed) |
 | MathLab code | MIT | `packages/mathlab/LICENSE` | — | L-1 resolved 2026-12-01: holder is Ray Tian and Eric Zuo (D-012) in `packages/mathlab/LICENSE` and `NOTICE`; cezar's MIT notice for the base stays in the root `LICENSE` |
 | npm dependencies (direct) | MIT, MIT-0, ISC, Apache-2.0 | `THIRD_PARTY_NOTICES.md` | notices | OK; transitive report TODO (Phase 7) |
 | Lean 4, Mathlib | Apache-2.0 | upstream repos | none for invocation; notice if vendored (not vendored) | OK |

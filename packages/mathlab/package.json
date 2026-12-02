@@ -2,7 +2,7 @@
   "name": "@mathlab/engine",
   "version": "0.1.0",
   "private": true,
-  "description": "MathLab Studio research engine: deterministic research state machine, provider gateway, mathematical memory, proof graph, Lean/SymPy tools, literature verification and research-package export. Independent of cezar at runtime (Phase 1a).",
+  "description": "MathLab Studio research engine: deterministic research state machine, provider gateway, mathematical memory, proof graph, Lean/SymPy tools, literature verification and research-package export. Standalone (no cezar code since MathLab 2.0 Phase 1c).",
   "license": "MIT",
   "type": "module",
   "bin": {

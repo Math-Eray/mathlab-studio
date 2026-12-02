@@ -5,7 +5,7 @@
 | D-001 | 2026-12-01 | v2 work starts from PR #1 head `ef0a4bd` (incl. Gemini's commits), on branch `mathlab-2.0/phase-0`; PR #1 is not modified | user instruction ("use Gemini's new PR as the base"); avoid conflicts with the concurrent Gemini session | done |
 | D-002 | 2026-12-01 | Real-model baselines | user approved 2026-12-01 ("可以，一直都可以"). Must run on the user's Mac (the cloud workspace has no signed-in CLIs); every run still uses an explicit hard `--max-calls` (Directive §5.3) | approved — pending a run on the Mac |
 | D-003 | 2026-12-01 | Keep TypeScript/React stack; no Rust rewrite | Directive §20; no measured need | done |
-| D-004 | 2026-12-01 | How to end the cezar fork layout (keep packages in repo vs standalone MathLab repo) | removing ~570k lines of cezar is destructive; history + MIT notice must be kept; user did not answer → keep the fork layout for now | **OPEN — revisit after Phase 1b** |
+| D-004 | 2026-12-01 | How to end the cezar fork layout (keep packages in repo vs standalone MathLab repo) | user chose a standalone repository (2026-12-01, "独立仓库"). Done in place: `Math-Eray/mathlab-studio` is not a GitHub fork, so the cezar packages and tooling were removed from it (Phase 1c); git history, cezar's licence (`docs/upstream/cezar-LICENSE`) and the attribution in `NOTICE` are kept | done (Phase 1c) |
 | D-005 | 2026-12-01 | Independence = re-implement the 3 imported cezar capabilities from public CLI behaviour, never by copying/renaming cezar source | Directive §1 items 1–5 | planned (Phase 1a) |
 | D-006 | 2026-12-01 | v1 linear flow is kept as a selectable baseline policy | Directive §18 requires MathLab 1.0 as a baseline | planned |
 | D-007 | 2026-12-01 | External code reuse only from repos with a verified permissive licence (MIT/Apache/BSD); repos with no LICENSE file are treated as not reusable | Directive §1, §2 | in force |
@@ -18,4 +18,4 @@
 | D-013 | 2026-12-01 | "Open Math Harness" = `openmathmodel/open-math-harness` (Apache-2.0, Rust) | found by search | done (COMPETITIVE_RESEARCH) |
 
 ## Open questions for the user
-1. D-004: after Phase 1b, keep the fork layout or move MathLab into its own repository? (unanswered 2026-12-01; fork layout kept meanwhile)
+None.

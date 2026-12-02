@@ -40,9 +40,13 @@ module takes over.
    recorded fixtures. Do **not** copy cezar source. `PROVENANCE.md` records what was replaced and how it was written.
 2. **Phase 1b (build independence).** `packages/mathlab` builds and tests without `packages/cezar` present
    (CI job that deletes it in a temp checkout and runs `test:mathlab`). The macOS bundle no longer contains cezar code.
+   — DONE with Phase 1 (2026-12-01).
 3. **Phase 1c (repository).** Decide with the user (DECISION_LOG D-004): keep the fork layout, or move MathLab to a
    standalone repository/workspace with cezar removed from the build. Removing cezar packages is destructive and is
    not done without explicit approval; git history and the MIT notice are kept either way.
+   — DONE 2026-12-01: user chose standalone; cezar packages (`cezar`, `contract`, `api-client`, `web`, `desktop`,
+   `mobile`), their scripts, e2e tooling, workflows and docs removed in place (D-004). The last commit containing them
+   is `1983406`.
 
 ## Rollback
 

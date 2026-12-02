@@ -8,7 +8,8 @@ memory, adversarial review, formal verification and reproducible research packag
 It does not generate "guaranteed original" papers. It labels every result by how it was
 established — kernel-checked, AI-reviewed, or unverified — and stops honestly when it cannot do better.
 
-- Fork of [cezar](https://github.com/open-mercato/cezar) (MIT) — reuses its agent-runner layer.
+- Began as a fork of [cezar](https://github.com/open-mercato/cezar) (MIT); standalone since MathLab 2.0 Phase 1c (see `NOTICE`).
+- MathLab 2.0 progress: [MASTER_PLAN](MASTER_PLAN.md) · [DECISION_LOG](DECISION_LOG.md) · [TEST_REPORT](TEST_REPORT.md) · [BENCHMARK_REPORT](BENCHMARK_REPORT.md)
 - Docs: [USER_GUIDE](USER_GUIDE.md) · [ARCHITECTURE](ARCHITECTURE.md) · [IMPLEMENTATION_STATUS](IMPLEMENTATION_STATUS.md) ·
   [PROVIDER_COMPATIBILITY](PROVIDER_COMPATIBILITY.md) · [SECURITY](SECURITY.md) · [TESTING](TESTING.md) ·
   [BASE_PROJECT_AUDIT](BASE_PROJECT_AUDIT.md) · [LICENSE_REVIEW](LICENSE_REVIEW.md)

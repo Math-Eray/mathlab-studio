@@ -34,7 +34,7 @@ no ground truth), quantitative metrics (False Proof Acceptance Rate etc.) — se
 PASS with axioms listed; SymPy in Seatbelt; network blocked; reading `~/.codex` blocked.
 
 ## Real-provider runs
-- `scripts/smoke-cezar-runners.ts`: real Codex (`gpt-6.2-sol`) and Claude calls via cezar runners.
+- `npm run smoke -w @mathlab/engine` (`scripts/smoke-discovery.ts`): live model lists from the installed Claude and Codex CLIs, no model call. (v1 used `smoke-cezar-runners.ts` for real calls through cezar's runners; removed in Phase 1a.)
 - End-to-end research with real models: see IMPLEMENTATION_STATUS.md "Verification log".
 
 ## Packaging
