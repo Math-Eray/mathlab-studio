@@ -3,7 +3,7 @@ import { ANTIGRAVITY_POLICY_NOTE } from '../src/providers/antigravity-cli.ts';
 const s = loadSettings();
 if (!s.antigravityPolicyAcknowledgedAt) {
   s.antigravityPolicyAcknowledgedAt = new Date().toISOString();
-  s.antigravityPolicyAcknowledgement = `User accepted the risk in chat ("我自己承担风险，用agy"). Policy shown: ${ANTIGRAVITY_POLICY_NOTE}`;
+  s.antigravityPolicyAcknowledgement = `User accepted the risk in chat ("I take the risk myself, use agy"). Policy shown: ${ANTIGRAVITY_POLICY_NOTE}`;
   saveSettings(s);
 }
 const reg = new ProviderRegistry(loadSettings());

@@ -187,3 +187,10 @@ returns 502 without a `gh` login.
   fixpoint) and a chain-scaling test.
 - Fixed: "no Lean" tests now use the code's Lean resolver, so they cannot run against a real Lean in `~/.elan/bin`.
 - UI smoke (real Chrome + demo server): OK. Trust suite with real Lean: FAR 0/24, FRR 0/5. Details: FINAL_AUDIT.md.
+
+## English-only interface, 2026-12-02 (branch `english-only`)
+- `test/english-ui.test.ts`: no Chinese text in the web UI sources, the engine (outside the four input parsers) or the macOS app;
+  the input parsers use Chinese only inside regular expressions.
+- Real browser on demo data: all 25 routes (12 pages + 13 study tabs) scanned for Chinese in visible text, titles, labels,
+  placeholders and options — none found. UI smoke: OK (its "new research" step now opens `#/new/custom`, the page that
+  moved in PR #13).

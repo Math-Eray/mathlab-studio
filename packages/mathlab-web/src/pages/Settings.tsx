@@ -3,8 +3,7 @@ import { KeyRound, Mail, RefreshCw, ShieldAlert, Terminal } from 'lucide-react';
 import { api, useResource } from '../api';
 import { Badge, Button, Dot, Panel, Code, cn } from '../ui';
 import { RosterEditor, type Slot } from '../components/RosterEditor';
-import { L } from '../progress';
-import { t, stateLabel, getLang } from '../i18n';
+import { t, stateLabel } from '../i18n';
 
 export function Settings() {
   const { data: providers, reload, loading } = useResource<any[]>('/providers');
@@ -94,10 +93,7 @@ function AntigravityPanel({ settings, onChange }: { settings: any; onChange: () 
   const ack = settings?.antigravityPolicyAcknowledgedAt;
   return (
     <Panel title={<span className="flex items-center gap-1.5"><ShieldAlert size={13} className={ack ? 'text-warn' : 'text-bad'} /> {t('Gemini via Antigravity CLI (agy)')}</span>} sub={ack ? t('risk accepted {d}', { d: new Date(ack).toLocaleString() }) : t('off')} bodyClass="flex flex-col gap-2 p-3 text-[12px]">
-      {getLang() === 'zh' ? (<>
-        <p className="text-ink-2">Google 的 Antigravity FAQ 写明：无头模式的 <span className="mono">agy</span> 是给你自己的脚本和 CI 用的，把它包进第三方应用里在<b>个人订阅下不受支持</b>，这样使用可能导致账号被停用。只有你接受这个风险后，MathLab 才会调用它。</p>
-        <p className="text-[11.5px] text-ink-3">已知限制：agy 每次都会注入你的全局 <span className="mono">~/.gemini/AGENTS.md</span>（ctxport 个人档案）。MathLab 会要求模型忽略它；想要干净的上下文，可以在 ctxport 里去掉 antigravity 目标。</p>
-      </>) : (<>
+      {(<>
         <p className="text-ink-2">Google's Antigravity FAQ says headless <span className="mono">agy</span> is for your own scripts and CI, and that wrapping it inside third-party applications is <b>not supported on consumer plans</b>; using it this way can lead to account suspension. MathLab only runs it after you accept this risk.</p>
         <p className="text-[11.5px] text-ink-3">Known limitation: agy always injects your global <span className="mono">~/.gemini/AGENTS.md</span> (your ctxport profile). MathLab tells the model to ignore it; exclude the antigravity target in ctxport for clean contexts.</p>
       </>)}
@@ -117,9 +113,7 @@ function MuseEmailPanel({ settings, onChange }: { settings: any; onChange: () =>
   const input = 'h-[28px] rounded-[7px] border border-line bg-panel-2 px-2 text-[12px] outline-none focus:border-accent';
   return (
     <Panel title={<span className="flex items-center gap-1.5"><Mail size={13} /> {t('Muse by email')}</span>} sub={cur.enabled ? t('on') : t('off — manual handoff')} bodyClass="flex flex-col gap-2 p-3 text-[12px]">
-      {getLang() === 'zh'
-        ? <p className="text-ink-3 text-[11.5px]">MathLab 会把每次文献检索和原创性审核请求<b>从你的邮箱</b>发到你的 Muse 专属 <span className="mono">@muse.ai</span> 地址，并自动导入它的回信。请先在 Muse 里验证你的邮箱，它才会把你的邮件当作指令。</p>
-        : <p className="text-ink-3 text-[11.5px]">MathLab emails each literature / novelty request <b>from your address</b> to your Muse's <span className="mono">@muse.ai</span> address and imports its reply automatically. Verify your address with Muse first so it treats your mail as instructions.</p>}
+      {<p className="text-ink-3 text-[11.5px]">MathLab emails each literature / novelty request <b>from your address</b> to your Muse's <span className="mono">@muse.ai</span> address and imports its reply automatically. Verify your address with Muse first so it treats your mail as instructions.</p>}
       <div className="grid grid-cols-[120px_1fr] items-center gap-2">
         <span className="text-ink-3">{t('Muse address')}</span><input className={input} placeholder="yourmuse@muse.ai" value={f.museAddress} onChange={(e) => setForm({ ...f, museAddress: e.target.value })} />
         <span className="text-ink-3">{t('Your address')}</span><input className={input} placeholder="you@gmail.com" value={f.userAddress} onChange={(e) => setForm({ ...f, userAddress: e.target.value })} />
@@ -138,10 +132,10 @@ function MuseEmailPanel({ settings, onChange }: { settings: any; onChange: () =>
   );
 }
 
-const FINAL_CHOICES: Array<{ key: string; slots: string[]; zh: string; en: string }> = [
-  { key: 'claude', slots: ['final:claude'], zh: '只用 Claude', en: 'Claude only' },
-  { key: 'claude+muse', slots: ['final:claude', 'final:muse'], zh: 'Claude + Muse（都要通过）', en: 'Claude + Muse (both must pass)' },
-  { key: 'triple', slots: ['final:gpt', 'final:gemini', 'final:claude'], zh: '三方：GPT + Gemini + Claude（都要通过）', en: 'GPT + Gemini + Claude (all must pass)' },
+const FINAL_CHOICES: Array<{ key: string; slots: string[]; en: string }> = [
+  { key: 'claude', slots: ['final:claude'], en: 'Claude only' },
+  { key: 'claude+muse', slots: ['final:claude', 'final:muse'], en: 'Claude + Muse (both must pass)' },
+  { key: 'triple', slots: ['final:gpt', 'final:gemini', 'final:claude'], en: 'GPT + Gemini + Claude (all must pass)' },
 ];
 
 function DefaultRoster({ settings, onSaved }: { settings: any; onSaved: () => void }) {
@@ -156,20 +150,20 @@ function DefaultRoster({ settings, onSaved }: { settings: any; onSaved: () => vo
   const dirty = !!slots || !!strategy || !!finals;
   const field = 'h-[32px] rounded-[8px] border border-line bg-panel px-2 text-[12.5px] text-ink outline-none focus:border-accent';
   return (
-    <Panel title={L('默认分工与推理程度', 'Default roles and reasoning level')} sub={L('新建研究时会用这里的设置', 'Used for new studies')} actions={<Button size="sm" variant="primary" disabled={!dirty} onClick={async () => { await api('/settings', { method: 'PUT', json: { defaultSlots: cur, solverStrategy: curStrategy, finalReviewers: curFinals } }); setSlots(null); setStrategy(null); setFinals(null); setMsg(L('已保存', 'Saved')); onSaved(); }}>{L('保存', 'Save')}</Button>}>
+    <Panel title={'Default roles and reasoning level'} sub={'Used for new studies'} actions={<Button size="sm" variant="primary" disabled={!dirty} onClick={async () => { await api('/settings', { method: 'PUT', json: { defaultSlots: cur, solverStrategy: curStrategy, finalReviewers: curFinals } }); setSlots(null); setStrategy(null); setFinals(null); setMsg('Saved'); onSaved(); }}>{'Save'}</Button>}>
       <div className="grid grid-cols-1 gap-2 border-b border-line px-4 py-3 sm:grid-cols-2">
-        <label className="text-[12.5px] text-ink-2">{L('求证方式', 'Proving')}
-          <select aria-label={L('求证方式', 'Proving')} className={`${field} mt-1 w-full`} value={curStrategy} onChange={(e) => setStrategy(e.target.value as 'parallel' | 'escalate')}>
-            <option value="escalate">{L('一次只用一个模型，卡壳时换下一个', 'One model at a time; switch when stuck')}</option>
-            <option value="parallel">{L('所有求证模型同时独立求证', 'All provers in parallel')}</option>
+        <label className="text-[12.5px] text-ink-2">{'Proving'}
+          <select aria-label={'Proving'} className={`${field} mt-1 w-full`} value={curStrategy} onChange={(e) => setStrategy(e.target.value as 'parallel' | 'escalate')}>
+            <option value="escalate">{'One model at a time; switch when stuck'}</option>
+            <option value="parallel">{'All provers in parallel'}</option>
           </select>
         </label>
-        <label className="text-[12.5px] text-ink-2">{L('终审', 'Final review')}
-          <select aria-label={L('终审', 'Final review')} className={`${field} mt-1 w-full`} value={finalKey} onChange={(e) => setFinals(FINAL_CHOICES.find((c) => c.key === e.target.value)!.slots)}>
-            {FINAL_CHOICES.map((c) => <option key={c.key} value={c.key}>{L(c.zh, c.en)}</option>)}
+        <label className="text-[12.5px] text-ink-2">{'Final review'}
+          <select aria-label={'Final review'} className={`${field} mt-1 w-full`} value={finalKey} onChange={(e) => setFinals(FINAL_CHOICES.find((c) => c.key === e.target.value)!.slots)}>
+            {FINAL_CHOICES.map((c) => <option key={c.key} value={c.key}>{c.en}</option>)}
           </select>
         </label>
-        <p className="text-[11.5px] text-ink-3 sm:col-span-2">{L('“卡壳”指这一轮没有可用的证明，或证明修了几次仍未通过审稿；额度用完、登录失效不会触发切换。终审不投票：选中的终审都要通过；结果包里会写明用了哪种终审。', '“Stuck” = no usable proof this round, or the proof still fails review after several repairs; usage limits or sign-in problems never switch models. Final review is not a vote: every selected reviewer must pass, and the package states which policy was used.')}</p>
+        <p className="text-[11.5px] text-ink-3 sm:col-span-2">{'“Stuck” = no usable proof this round, or the proof still fails review after several repairs; usage limits or sign-in problems never switch models. Final review is not a vote: every selected reviewer must pass, and the package states which policy was used.'}</p>
       </div>
       <RosterEditor slots={cur} onChange={setSlots} policy={{ solverStrategy: curStrategy, finalReviewers: curFinals }} />
       {msg && <p className="px-4 pb-3 text-[12px] text-ok">{msg}</p>}

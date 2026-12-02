@@ -18,7 +18,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         DispatchQueue.global().async {
             for _ in 0..<60 { if self.healthy() { break }; Thread.sleep(forTimeInterval: 0.25) }
             DispatchQueue.main.async {
-                if self.healthy() { self.openUI() } else { self.fail("引擎没有启动成功 / The engine did not start. Log: \(self.logURL.path)") }
+                if self.healthy() { self.openUI() } else { self.fail("The engine did not start. Log: \(self.logURL.path)") }
             }
         }
     }
@@ -49,7 +49,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         p.terminationHandler = { proc in
             DispatchQueue.main.async { if proc.terminationReason == .uncaughtSignal || proc.terminationStatus != 0 { NSLog("MathLab engine exited (\(proc.terminationStatus))") } }
         }
-        do { try p.run(); engine = p } catch { fail("无法启动引擎 / Cannot start engine: \(error.localizedDescription)") }
+        do { try p.run(); engine = p } catch { fail("Cannot start the engine: \(error.localizedDescription)") }
     }
 
     /// GUI apps get a minimal PATH; ask the login shell (5 s max) and add the usual CLI locations.
@@ -92,22 +92,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let main = NSMenu()
         let appItem = NSMenuItem(); main.addItem(appItem)
         let m = NSMenu(title: "MathLab Studio")
-        m.addItem(withTitle: "在 Edge 中打开 MathLab", action: #selector(openUI), keyEquivalent: "o")
-        m.addItem(withTitle: "打开数据文件夹", action: #selector(openData), keyEquivalent: "")
-        m.addItem(withTitle: "查看引擎日志", action: #selector(openLog), keyEquivalent: "l")
+        m.addItem(withTitle: "Open MathLab in Edge", action: #selector(openUI), keyEquivalent: "o")
+        m.addItem(withTitle: "Open data folder", action: #selector(openData), keyEquivalent: "")
+        m.addItem(withTitle: "Show engine log", action: #selector(openLog), keyEquivalent: "l")
         m.addItem(.separator())
-        m.addItem(withTitle: "退出 MathLab Studio（同时关闭引擎）", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        m.addItem(withTitle: "Quit MathLab Studio (stops the engine)", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = m
         NSApp.mainMenu = main
     }
     func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
         let m = NSMenu()
-        m.addItem(withTitle: "在 Edge 中打开 MathLab", action: #selector(openUI), keyEquivalent: "")
-        m.addItem(withTitle: "查看引擎日志", action: #selector(openLog), keyEquivalent: "")
+        m.addItem(withTitle: "Open MathLab in Edge", action: #selector(openUI), keyEquivalent: "")
+        m.addItem(withTitle: "Show engine log", action: #selector(openLog), keyEquivalent: "")
         return m
     }
     private func fail(_ msg: String) {
-        let a = NSAlert(); a.messageText = "MathLab Studio"; a.informativeText = msg; a.addButton(withTitle: "查看日志"); a.addButton(withTitle: "好")
+        let a = NSAlert(); a.messageText = "MathLab Studio"; a.informativeText = msg; a.addButton(withTitle: "Show log"); a.addButton(withTitle: "OK")
         if a.runModal() == .alertFirstButtonReturn { openLog() }
     }
 }

@@ -35,14 +35,14 @@ with sync_playwright() as p:
     rows = pg.locator('tbody tr')
     if rows.count() >= 2: rows.nth(0).click(); rows.nth(1).click(); pg.wait_for_timeout(1500)
     check('arena paired comparison', 'McNemar' in pg.inner_text('main'))
-    pg.goto(f'{BASE}/#/new'); pg.wait_for_timeout(1500); pg.locator('button[aria-pressed]').nth(1).click(); pg.wait_for_timeout(300)
+    pg.goto(f'{BASE}/#/new/custom'); pg.wait_for_timeout(1500); pg.locator('button[aria-pressed]').nth(1).click(); pg.wait_for_timeout(300)
     check('mode preset selectable', pg.locator('button[aria-pressed=true]').count() == 1)
     pg.goto(f'{BASE}/#/knowledge'); pg.wait_for_timeout(1500)
-    revoke = pg.locator('main button', has_text='撤销').or_(pg.locator('main button', has_text='Revoke'))
+    revoke = pg.locator('main button', has_text='Revoke')
     if revoke.count():
-        revoke.first.click(); pg.locator('main input').nth(1).fill('ui smoke'); pg.locator('main button', has_text='确认撤销').or_(pg.locator('main button', has_text='Revoke').last).first.click(); pg.wait_for_timeout(1000)
+        revoke.first.click(); pg.locator('main input').nth(1).fill('ui smoke'); pg.locator('main button', has_text='Revoke').last.click(); pg.wait_for_timeout(1000)
         revoked = len([x for x in get('/knowledge/banks/theorem') if x.get('revoked')]) > 0
-        restore = pg.locator('main button', has_text='恢复').or_(pg.locator('main button', has_text='Restore')); restore.first.click(); pg.wait_for_timeout(1000)
+        restore = pg.locator('main button', has_text='Restore'); restore.first.click(); pg.wait_for_timeout(1000)
         check('knowledge revoke and restore', revoked and not any(x.get('revoked') for x in get('/knowledge/banks/theorem')))
     else: check('knowledge bank has an entry to revoke', False)
     check('no page errors during flows', not errs, '; '.join(errs)[:200])
