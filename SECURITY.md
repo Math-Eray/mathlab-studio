@@ -55,3 +55,13 @@ Upstream cezar's policy is preserved in `docs/upstream/cezar-SECURITY.md`. This 
 
 ## Reporting
 Open a private security advisory on the repository.
+
+## Experience library and GitHub sync
+- No GitHub token is read, printed, stored or committed. Authentication is whatever `gh` and `git` already have (`GIT_TERMINAL_PROMPT=0`). The only API calls are `user`, `repos/<repo>` (permission check) and `gh pr list/create/edit`.
+- Nothing is written to a repository until the user binds it, and binding checks write access.
+- Pushes go only to the configured research branch, which must differ from the default branch. There is no force push, no remote-branch deletion and no automatic merge. Divergence stops the job (CONFLICT), and uncommitted changes in the clone block the job without being touched.
+- Files are staged by explicit path, never `git add .`; anything staged outside the whitelist aborts the commit.
+- A sensitive-data scan blocks the commit on any of: API keys (OpenAI/Anthropic/Google), GitHub/Slack tokens, private keys, bearer tokens, ctxport/personal-memory markers, chat transcripts, app-password fields, `.env`/auth/credential/cookie/db files, or files over 25 MB.
+- Repository text (README, docs) is parsed only as data, to place the MathLab block and check links and theorem names.
+- Experience entries reach models only as `<untrusted_document>` data with TRUSTED/LEAD labels. Imported bundles are hash-checked and never trusted: evidence is downgraded and studies are paused.
+- Nothing is submitted to journals, Zenodo or arXiv.

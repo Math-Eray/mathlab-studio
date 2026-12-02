@@ -98,3 +98,19 @@ Last updated: 2026-12-01.
 0. (done) Muse email live test. Optional: ISBN resolution (Open Library) so textbook references can be verified.
 1. After the Codex quota resets: run the default roster (GPT solver + Gemini handoff + Claude reviewer + triple review) end to end.
 2. Evaluation harness with metrics; Mathlib setup; Tauri/Windows packaging (see DEVELOPMENT_PLAN.md).
+
+## Experience library and GitHub research sync (branch `mathlab-2.0/experience-sync`)
+
+| Component | Status |
+|---|---|
+| Experience library (SQLite, FTS, versions, uses, links), deterministic distiller, batched service | Implemented, unit-tested |
+| Markdown projection `~/.mathlab/research-memory/` + MANIFEST | Implemented, tested (byte-identical regeneration, hashes) |
+| Retrieval into model context (budgeted, TRUSTED/LEAD labels, untrusted wrapping) | Implemented; verified in a full mock run |
+| Revocation → history, REFUTED, dependants flagged, hypergraph re-evaluated | Implemented, tested |
+| `mathlab-research-memory.zip` export/import (integrity, schema, duplicates, conflicts, no auto-trust) | Implemented, tested incl. tampering |
+| GitHub sync engine (modes, milestones, queue, retry, conflict, PR) | Implemented, tested against temporary local git repos with a fake gh client |
+| README generator/validator for the 001 layout | Implemented, tested; also checked offline against a copy of the current 001 README (block placed inside the A063880 section, no line removed) |
+| UI: Experience library page, GitHub sync page | Implemented; previewed on a copy of the local database |
+| CLI: `mathlab memory …`, `mathlab github-sync …` | Implemented (not covered by automated tests) |
+
+Not verified: a real push or PR against `Math-Eray/001` (needs the user to bind the repository and approve a push); Lean-backed `formal` milestones end-to-end with a real Lean proof; Windows/Linux zip fallback (`tar -a`).

@@ -106,3 +106,46 @@ atomic counters · append-only events · cancellation (AbortSignal → SIGTERM/S
 - **Packaging**: self-contained `.app`: a small native Swift/Cocoa shell owns the engine process (embedded Node +
   esbuild bundle) and opens the UI in the user's Edge (user preference over an embedded web view). Tauri remains an
   option if an embedded window is wanted later (needs a Rust toolchain).
+
+## Persistent experience library and GitHub research sync (2.0)
+
+**Experience library** (`packages/mathlab/src/experience/`). SQLite stays the source of truth: tables `experiences`, `experience_versions`, `experience_uses`, `experience_links` and the FTS5 index `experiences_fts`. Entries are distilled deterministically, with no model calls, from what the engine already records:
+- hypergraph Theorem/Lemma/Counterexample/FormalProof nodes;
+- strategy outcomes across projects;
+- the `failures` table;
+- grouped review issues;
+- open frontier nodes.
+
+The status comes from the evidence level: FORMAL → FORMALLY_VERIFIED, COMPUTATIONAL → EXACT_COMPUTATION, SOURCE/GIVEN → SOURCE_BACKED, REVIEWED → RIGOROUS_PROOF_REVIEWED or CONDITIONAL. Method track records are HEURISTIC. Only FORMALLY_VERIFIED, EXACT_COMPUTATION and SOURCE_BACKED count as trusted (the existing promotion policy).
+
+`ExperienceService` batches engine events (1.5 s debounce per study) into one distill plus a Markdown refresh.
+
+The Markdown under `~/.mathlab/research-memory/` is a regenerable projection:
+- INDEX.md, the category files, `domains/`, `methods/`;
+- `projects/<id>/` with STATE, SUMMARY, RESEARCH_LOG, VERIFIED_LEMMAS, FAILED_APPROACHES, OPEN_OBLIGATIONS, THEOREM_REGISTRY and PROOF_GRAPH;
+- `experiences.json` and MANIFEST.json (schema version plus a sha256 per file).
+
+Each entry has a stable id `EXP-<domain>-<n>`, a version, a `supersedes` link and a content hash.
+
+Revocation archives the old version, marks the entry REFUTED and calls `KnowledgeBanks.revoke`. It then either refutes the node (when a verified counterexample is given) or re-evaluates the hypergraph (`recompute`), and flags dependent entries `needs_review`.
+
+Context: `ResearchEngine.baseContext` adds an `experience` section capped at 10 % of the context budget, 1,500 tokens and 6 entries. It holds other studies' entries only. Each entry is labelled `[TRUSTED …]` or `[LEAD …]` and carries its source `experience:<id>@v<n>`. The section is always wrapped as untrusted data and never contains reviewer verdicts, chat history or personal memory.
+
+`mathlab-research-memory.zip` contains the Markdown, the structured entries, the research state, proofs, certificates, source records and BUNDLE_MANIFEST.json. Import checks format, schema, hashes and unlisted files; it restores only studies that are new to this device, as PAUSED. It downgrades all imported evidence to MODEL_CLAIM (the original level is kept in the payload) and merges entries as UNVERIFIED unless matching local evidence exists.
+
+**GitHub research sync** (`packages/mathlab/src/github/sync.ts`, `readme.ts`).
+- The default candidate repository is `Math-Eray/001`. Nothing is written until the user binds a repository; binding checks gh login and write access.
+- Modes: local-only, review-before-push (the default), auto-milestone and auto-pr.
+- A deterministic milestone detector reacts only to recorded state:
+  - `lean.result ok` → formal;
+  - transition to REFUTED → counterexample;
+  - manuscript frozen → paper-draft;
+  - final decision passed → paper-final;
+  - COMPLETED/PARTIAL → research-summary;
+  - new trusted theorem/lemma entries → theorem/lemma.
+- Jobs live in `sync_jobs` (idempotent by content hash).
+- Each job prepares files in the local clone on the research branch. An OEIS study goes into the existing `results/oeis-<id>/` directory, in a `mathlab-<study>/` subfolder (README, PROOF, RESEARCH_SUMMARY, LIMITATIONS, NOVELTY_REPORT, `paper/`, `formalization/`, `certificates/`, `experiments/`, `manifest.json`).
+- Only the marked block `<!-- mathlab:begin ID -->…<!-- mathlab:end ID -->` of the root README is updated. A new project gets one overview row and a new section.
+- Before each commit the job checks: git status / path whitelist, evidence, a sensitive-data scan, README consistency (markers, links, anchors, `$` balance, Lean theorem names, ✅ only with evidence, overview status, date, duplicates) and file integrity, and records the diff.
+- Files are staged by explicit path. Commits follow `research|formal|compute|paper|docs|memory(<project>): …` and are authored by the gh user's noreply identity.
+- Pushes go only to an allowed research branch and never force. A rejected push becomes CONFLICT; network errors become FAILED and can be retried; auto-pr keeps one PR open via gh.

@@ -31,6 +31,8 @@ export interface MathlabSettings {
   solverStrategy?: 'parallel' | 'escalate';
   /** Final-reviewer slots that must all PASS (default: Claude only). Unset in a study = original triple rule. */
   finalReviewers?: string[];
+  /** GitHub research synchronization (repository must be confirmed by the user before anything is written). */
+  githubSync?: Partial<import('../github/sync.ts').SyncConfig>;
 }
 
 export function settingsPath(): string { return join(mathlabHome(), 'settings.json'); }

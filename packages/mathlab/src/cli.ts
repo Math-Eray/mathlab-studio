@@ -26,6 +26,12 @@ import { pollEmailHandoffs, startEmailWatcher } from './email/watcher.ts';
 import { mathlabHome } from './util/system.ts';
 import { mathlibStatus, setupMathlib, MATHLIB } from './tools/mathlib.ts';
 import { policyFrom } from './providers/registry.ts';
+import { ExperienceService } from './experience/service.ts';
+import { GitHubResearchSync, attachMilestones } from './github/sync.ts';
+import { syncConfig } from './server/memory-sync-api.ts';
+import { exportMemoryBundle, importMemoryBundle } from './experience/bundle.ts';
+import { writeMemoryMarkdown } from './experience/markdown.ts';
+import { distillResearch } from './experience/distill.ts';
 
 export function boot() {
   const settings = loadSettings();
@@ -82,10 +88,31 @@ async function main(argv: string[]) {
     case 'strategy': { process.exitCode = await strategyMain(rest); return; }
     case 'verify-package': { const v = verifyPackage(rest[0]!); console.log(v.ok ? `OK — ${v.checked} files and the evidence ledger match their hashes` : `FAILED:\n${v.problems.map((p) => `  ${p}`).join('\n')}`); if (!v.ok) process.exitCode = 1; return; }
     case 'export': { const r = engine.research(rest[0]!); console.log((await exportPackage(engine, rest[0]!, { partial: r.state !== 'COMPLETED', reason: 'manual export' })).dir); return; }
+    case 'memory': {
+      const dir = join(mathlabHome(), 'research-memory');
+      if (rest[0] === 'distill') { for (const r of engine.store.all<{ id: string }>('SELECT id FROM research')) console.log(JSON.stringify(distillResearch(engine.store, r.id))); console.log(writeMemoryMarkdown(engine.store, dir).dir); return; }
+      if (rest[0] === 'markdown') { console.log(JSON.stringify(writeMemoryMarkdown(engine.store, flag('--dir') ?? dir))); return; }
+      if (rest[0] === 'export') { console.log(JSON.stringify(await exportMemoryBundle(engine.store, rest[1] ?? join(process.cwd(), 'mathlab-research-memory.zip')))); return; }
+      if (rest[0] === 'import' && rest[1]) { const r = await importMemoryBundle(engine.store, rest[1]); console.log(JSON.stringify(r, null, 2)); if (!r.ok) process.exitCode = 1; else writeMemoryMarkdown(engine.store, dir); return; }
+      throw new Error('usage: mathlab memory distill | markdown [--dir D] | export [file.zip] | import <file.zip>');
+    }
+    case 'github-sync': {
+      const sync = new GitHubResearchSync(engine, syncConfig);
+      if (rest[0] === 'status') { console.log(JSON.stringify(await sync.status(), null, 2)); return; }
+      if (rest[0] === 'jobs') { for (const j of sync.jobs()) console.log(`${j.id}  ${String(j.status).padEnd(17)} ${String(j.milestone).padEnd(16)} ${j.title}${j.error ? `  — ${String(j.error).slice(0, 120)}` : ''}`); return; }
+      if (rest[0] === 'approve' && rest[1]) { console.log(JSON.stringify(await sync.push(rest[1]), null, 2)); return; }
+      if (rest[0] === 'retry') { console.log(`retried ${await sync.retryFailed()}`); return; }
+      throw new Error('usage: mathlab github-sync status | jobs | approve <job> | retry   (bind a repository in the app: GitHub → Bind)');
+    }
     case 'serve': {
       const port = Number(flag('--port') ?? 4747);
       const here = dirname(fileURLToPath(import.meta.url));
-      const app = createApp(engine, { staticDir: process.env.MATHLAB_WEB_DIR ?? join(here, '..', '..', 'mathlab-web', 'dist') });
+      // Experience library (batched distillation → ~/.mathlab/research-memory) and GitHub milestone sync.
+      const memoryDir = join(mathlabHome(), 'research-memory');
+      const sync = new GitHubResearchSync(engine, syncConfig);
+      const milestones = attachMilestones(engine, sync);
+      const experience = new ExperienceService(engine.store, { memoryDir, onDistilled: (r) => milestones.onDistilled(r) }).attach(engine);
+      const app = createApp(engine, { staticDir: process.env.MATHLAB_WEB_DIR ?? join(here, '..', '..', 'mathlab-web', 'dist'), experience, sync, memoryDir });
       serve({ fetch: app.fetch, hostname: '127.0.0.1', port }, () => console.log(`MathLab Studio on http://127.0.0.1:${port}  (loopback only)`));
       startEmailWatcher(engine);
       // Quitting the app sends SIGTERM: pause running research at the current node so it resumes cleanly later.

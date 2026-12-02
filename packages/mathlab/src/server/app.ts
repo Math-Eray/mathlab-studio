@@ -26,6 +26,10 @@ import { listSkills } from '../skills.ts';
 import { pollEmailHandoffs } from '../email/watcher.ts';
 import { MuseEmailProvider } from '../providers/muse-email.ts';
 import { githubStatus, listRemoteProjects, localReadiness, openResultsPR } from '../github/github.ts';
+import { ExperienceService } from '../experience/service.ts';
+import { GitHubResearchSync } from '../github/sync.ts';
+import { mountMemorySyncRoutes, syncConfig } from './memory-sync-api.ts';
+import { mathlabHome } from '../util/system.ts';
 
 const LOOPBACK = /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/;
 const CreateBody = z.object({
@@ -38,7 +42,7 @@ const CreateBody = z.object({
   researchMode: z.string().optional(),
 });
 
-export function createApp(engine: ResearchEngine, opts: { staticDir?: string } = {}): Hono {
+export function createApp(engine: ResearchEngine, opts: { staticDir?: string; experience?: ExperienceService; sync?: GitHubResearchSync; memoryDir?: string } = {}): Hono {
   const app = new Hono();
   const healthCache = new Map<string, { at: number; value: unknown }>();
 
@@ -256,6 +260,8 @@ export function createApp(engine: ResearchEngine, opts: { staticDir?: string } =
     return new Response(readFileSync(p), { headers: { 'content-type': type, 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'" } });
   });
 
+  const memoryDir = opts.memoryDir ?? join(mathlabHome(), 'research-memory');
+  mountMemorySyncRoutes(api, engine, { experience: opts.experience ?? new ExperienceService(engine.store, { memoryDir }), sync: opts.sync ?? new GitHubResearchSync(engine, syncConfig), memoryDir });
   app.route('/api/v1', api);
 
   if (opts.staticDir && existsSync(opts.staticDir)) {
