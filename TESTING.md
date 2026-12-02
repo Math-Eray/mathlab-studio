@@ -41,3 +41,25 @@ PASS with axioms listed; SymPy in Seatbelt; network blocked; reading `~/.codex` 
 `sh packages/mathlab/scripts/package-macos.sh` builds the `.app` and `.dmg`; the bundled engine
 was started from the app bundle and checked: providers report, `/api/v1/health`, 20 skills, UI
 served, foreign `Host` → 403, form POST → 415, ad-hoc signature present.
+
+## Experience library and GitHub sync
+- `test/experience.test.ts` covers:
+  - distillation (status from evidence, idempotence, versioning, batching);
+  - the Markdown projection (files, hashes, parse-back, byte-identical regeneration);
+  - cross-project retrieval (TRUSTED/LEAD, sources, current study excluded);
+  - token budget and entry cap;
+  - a full mock study checking that experience arrives as untrusted data and that planted `~/.claude` personal-memory canaries never appear in any prompt;
+  - revocation with dependency invalidation;
+  - import isolation;
+  - the zip round trip and tamper rejection.
+- `test/github-sync.test.ts` runs against a temporary bare repository and clones with a fake gh client. It covers:
+  - the local commit (author, message convention, path whitelist, reuse of `results/oeis-<id>/`, README outside the block untouched);
+  - approve → push to the research branch only, with a PR;
+  - duplicate jobs;
+  - collaborator push → CONFLICT (remote untouched);
+  - gh not signed in or no write access;
+  - unbound/local-only and a default-branch target;
+  - offline failure and retry;
+  - uncommitted user changes and leaked-secret blocking;
+  - deterministic, evidence-gated milestones;
+  - README generator/validator cases.

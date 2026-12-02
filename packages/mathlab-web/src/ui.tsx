@@ -100,7 +100,7 @@ export function Empty({ icon, title, children }: { icon?: ReactNode; title: stri
 export function KV({ k, v, mono }: { k: ReactNode; v: ReactNode; mono?: boolean }) {
   return (
     <div className="flex items-baseline justify-between gap-3 py-[5px]">
-      <span className="text-[11.5px] text-ink-3">{k}</span>
+      <span className="shrink-0 text-[11.5px] text-ink-3">{k}</span>
       <span className={cn('min-w-0 truncate text-right text-[12px] text-ink', mono && 'mono text-[11px]')}>{v}</span>
     </div>
   );

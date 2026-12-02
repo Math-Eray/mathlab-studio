@@ -91,3 +91,24 @@ mock-labelled data, so you can look around without spending model quota. Your re
 
 **Real benchmark runs** (spend subscription quota, always with a hard limit): `npm run mathlab:eval -- --config T`
 (verifier trust suite, no model calls) and `sh packages/mathlab/scripts/arena.sh dev 40 --yes`.
+
+## Experience library
+
+Sidebar → **Experience library** (经验库). Every study's verified lemmas and theorems, counterexamples, working and failed methods, typical review errors and open problems are collected automatically as the study changes state. Entries are searchable and can be filtered by category, domain, status and project.
+- **Trusted** entries (Lean-verified, exact computation, source-backed) are shown to the models as trusted background. Everything else is shown as a *lead* to re-check.
+- **Revoke** an entry if it turns out to be wrong: the history stays, entries that depend on it are flagged, and the research graph re-evaluates what it derived from it.
+- **Write Markdown** refreshes `~/.mathlab/research-memory/`, which is readable in any editor.
+- **Export zip / Import zip** moves the library (plus the research state needed to continue) to another computer. Imported results always start unverified, and imported studies arrive paused.
+
+CLI: `mathlab memory distill`, `mathlab memory export [file.zip]` and `mathlab memory import <file.zip>`.
+
+## GitHub research sync
+
+Sidebar → **GitHub sync**.
+1. In a terminal, run `gh auth login` once. MathLab never asks for or stores a token.
+2. Enter the repository (default `Math-Eray/001`), tick the confirmation and click **Bind**. Binding is refused without write access.
+3. Pick a mode. **Review before push** (the default) commits locally to `mathlab/research`; you inspect the diff and click **Approve push**. **Auto milestone** pushes verified milestones automatically. **Auto PR** also keeps a pull request open; it never merges. **Local only** writes nothing.
+
+Milestones are created automatically when Lean passes, a counterexample is confirmed, the paper passes final review or a study completes. You can also queue one manually. A study about an OEIS sequence is filed under the repository's existing `results/oeis-<id>/` folder. The root README changes only inside a marked MathLab block.
+
+A job stops with a reason in these cases: secrets in the files, links that don't resolve, a ✅ without evidence, uncommitted changes in the clone, or a collaborator pushing first (CONFLICT, resolve it in the clone). MathLab never force-pushes and never writes to `main`.

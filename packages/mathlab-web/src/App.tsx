@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { BookOpen, LayoutGrid, Plus, Settings as Cog, Sun, Moon, Library, BarChart3, FlaskConical } from 'lucide-react';
+import { BookOpen, LayoutGrid, Plus, Settings as Cog, Sun, Moon, Library, BarChart3, FlaskConical, BookMarked, GitBranch } from 'lucide-react';
 import { useResource } from './api';
 import { cn } from './ui';
 import { Overview } from './pages/Overview';
@@ -8,6 +8,7 @@ import { Research } from './pages/Research';
 import { Settings } from './pages/Settings';
 import { Guide } from './pages/Guide';
 import { KnowledgePage, ArenaPage, StrategyPage } from './pages/Workspace';
+import { ExperiencePage, GitHubSyncPage } from './pages/Memory';
 import { MiniRoute } from './components/Journey';
 import { computeProgress, L } from './progress';
 import { t, getLang, setLang, type Lang } from './i18n';
@@ -49,6 +50,8 @@ export function App() {
           <NavItem icon={<LayoutGrid size={15} />} label={L('研究台', 'Research desk')} active={page === ''} onClick={() => go('')} />
           <NavItem icon={<Plus size={15} />} label={L('新建研究', 'New research')} active={page === 'new'} onClick={() => go('new')} />
           <NavItem icon={<Library size={15} />} label={L('知识库', 'Knowledge bank')} active={page === 'knowledge'} onClick={() => go('knowledge')} />
+          <NavItem icon={<BookMarked size={15} />} label={L('经验库', 'Experience library')} active={page === 'experience'} onClick={() => go('experience')} />
+          <NavItem icon={<GitBranch size={15} />} label={L('GitHub 同步', 'GitHub sync')} active={page === 'github'} onClick={() => go('github')} />
           <NavItem icon={<BarChart3 size={15} />} label={L('基准测试', 'Benchmark arena')} active={page === 'arena'} onClick={() => go('arena')} />
           <NavItem icon={<FlaskConical size={15} />} label={L('策略实验室', 'Strategy lab')} active={page === 'strategies'} onClick={() => go('strategies')} />
           <NavItem icon={<BookOpen size={15} />} label={L('怎么用', 'How it works')} active={page === 'guide'} onClick={() => go('guide')} />
@@ -79,6 +82,8 @@ export function App() {
         {page === 'guide' && <Guide />}
         {page === 'settings' && <Settings />}
         {page === 'knowledge' && <KnowledgePage />}
+        {page === 'experience' && <ExperiencePage />}
+        {page === 'github' && <GitHubSyncPage />}
         {page === 'arena' && <ArenaPage />}
         {page === 'strategies' && <StrategyPage />}
         {page === 'r' && route[1] && <Research key={route[1]} id={route[1]} tab={route[2] ?? 'progress'} />}

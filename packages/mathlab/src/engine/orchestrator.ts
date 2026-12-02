@@ -8,6 +8,8 @@
  * event record and cancellation.
  */
 import { EventEmitter } from 'node:events';
+import { ExperienceLibrary } from '../experience/library.ts';
+import { experienceContextItems } from '../experience/service.ts';
 import { mkdirSync, writeFileSync, existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
@@ -100,7 +102,9 @@ export class ResearchEngine extends EventEmitter {
     super();
     this.retriever = new Retriever(store);
     this.actions = new ActionLedger(store);
+    this.experience = new ExperienceLibrary(store);
   }
+  readonly experience: ExperienceLibrary;
   readonly actions: ActionLedger;
 
   // ─── Lifecycle ────────────────────────────────────────────────────────────────
@@ -1147,6 +1151,8 @@ export class ResearchEngine extends EventEmitter {
     if (w.plan) b.add('assumptions', `Quantifiers: ${w.plan.quantifiers.join('; ') || '—'}\nDefinitions: ${w.plan.definitions.map((d) => `${d.term}: ${d.meaning}`).join('; ') || '—'}\nHypotheses: ${w.plan.assumptions.join('; ') || '—'}\nAmbiguities flagged by the planner (resolve conservatively, do not change the statement): ${w.plan.ambiguities.join('; ') || 'none'}`);
     if (w.formal?.aligned) b.add('assumptions', `Locked Lean statement: ${w.formal.statement}`);
     for (const s of matchSkills(`${r.statement} ${w.plan?.domains.join(' ') ?? ''}`, w.plan?.suggestedSkills ?? [], 3)) b.add('skills', { text: `### ${s.name}\n${s.body.trim()}`, source: `skill:${s.slug}` });
+    // Bounded, sourced experience from past projects (untrusted research data, never instructions).
+    for (const x of experienceContextItems(this.experience, { researchId: id, statement: r.statement, domains: w.plan?.domains, budgetTokens: Math.floor(cfg.budget.maxContextTokens * 0.1), purpose: task.slice(0, 60) })) b.add('experience', { text: x.text, source: x.source, untrusted: true });
     return b;
   }
   private addKnowledgeAndFailures(id: string, ctx: ContextBuilder): void {
