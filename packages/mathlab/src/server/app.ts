@@ -30,6 +30,7 @@ import { ExperienceService } from '../experience/service.ts';
 import { GitHubResearchSync } from '../github/sync.ts';
 import { mountMemorySyncRoutes, syncConfig } from './memory-sync-api.ts';
 import { mountResearchEntryRoutes } from './research-entry-api.ts';
+import { mountStudyRoutes } from './study-api.ts';
 import type { MuseDiscovery } from '../discovery/discovery.ts';
 import { mathlabHome } from '../util/system.ts';
 
@@ -265,6 +266,7 @@ export function createApp(engine: ResearchEngine, opts: { staticDir?: string; ex
   const memoryDir = opts.memoryDir ?? join(mathlabHome(), 'research-memory');
   mountMemorySyncRoutes(api, engine, { experience: opts.experience ?? new ExperienceService(engine.store, { memoryDir }), sync: opts.sync ?? new GitHubResearchSync(engine, syncConfig), memoryDir });
   mountResearchEntryRoutes(api, engine, opts.discovery);
+  mountStudyRoutes(api, engine);
   app.route('/api/v1', api);
 
   if (opts.staticDir && existsSync(opts.staticDir)) {

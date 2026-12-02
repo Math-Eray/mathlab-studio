@@ -67,7 +67,7 @@ function policyNote(s: Slot, slots: Slot[], p?: RosterPolicy): [string, string] 
   return null;
 }
 
-export function RosterEditor({ slots, onChange, policy }: { slots: Slot[]; onChange: (s: Slot[]) => void; policy?: RosterPolicy }) {
+export function RosterEditor({ slots, onChange, policy, compact }: { slots: Slot[]; onChange: (s: Slot[]) => void; policy?: RosterPolicy; compact?: boolean }) {
   const choices = useModelChoices();
   const groups = [...new Set(choices.map((c) => c.group))];
   const field = 'h-[32px] w-full rounded-[8px] border border-line bg-panel px-2 text-[12.5px] text-ink outline-none focus:border-accent';
@@ -82,7 +82,7 @@ export function RosterEditor({ slots, onChange, policy }: { slots: Slot[]; onCha
       {slots.map((s, i) => {
         const c = choiceOf(s, choices); const e = effortOf(s); const role = ROLE[s.role] ?? [s.role, s.role, '', ''];
         return (
-          <div key={s.slot} className="grid grid-cols-1 items-center gap-2 px-4 py-2.5 sm:grid-cols-[150px_minmax(0,1fr)_150px]">
+          <div key={s.slot} className={compact ? 'grid grid-cols-1 items-center gap-2 px-4 py-3' : 'grid grid-cols-1 items-center gap-2 px-4 py-2.5 sm:grid-cols-[150px_minmax(0,1fr)_150px]'}>
             <div><div className="text-[13px] font-semibold text-ink">{L(role[0], role[1])}{s.slot.includes(':') && <span className="ml-1 text-[11.5px] font-normal text-ink-3">{s.slot.split(':')[1]}</span>}</div><div className="text-[11.5px] text-ink-3">{(() => { const n = policyNote(s, slots, policy); return n ? L(n[0], n[1]) : L(role[2], role[3]); })()}</div></div>
             <select aria-label={L('模型', 'Model')} className={field} value={c?.key ?? ''} onChange={(ev) => { const nc = choices.find((x) => x.key === ev.target.value); if (nc) set(i, nc, e); }}>
               {!c && <option value="">{s.provider}{s.model ? ` / ${s.model}` : ''}</option>}

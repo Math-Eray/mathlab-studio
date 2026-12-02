@@ -14,13 +14,17 @@ import { discoverProjects, type DiscoveredProject } from '../recovery/discover.t
 import { continueResearch, recoverProject, sandboxedRebuild, writeRecoveryReport, type RecoveryResult } from '../recovery/recover.ts';
 import { MuseDiscovery, DiscoveryConfig, DEFAULT_WEIGHTS } from '../discovery/discovery.ts';
 import { problemStats, searchProblems } from '../discovery/problem-index.ts';
-import { loadSettings } from '../providers/registry.ts';
+import { loadSettings, policyFrom } from '../providers/registry.ts';
+
+/** The same defaults a Custom study gets: Settings (solver strategy, final reviewers, run mode) and the released strategy. */
+const studyDefaults = (): Record<string, unknown> => { const s = loadSettings(); return { ...policyFrom({}, s), runMode: s.runMode }; };
 import { mathlabHome } from '../util/system.ts';
 import { seedRoot } from '../experience/seed/bootstrap.ts';
 
 const recoveryRoot = () => join(mathlabHome(), 'recovery');
 const RepoName = z.string().regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/);
 
+export { studyDefaults };
 export function mountResearchEntryRoutes(api: Hono, engine: ResearchEngine, discovery = new MuseDiscovery(engine, { weights: () => (loadSettings() as { discoveryWeights?: Partial<typeof DEFAULT_WEIGHTS> }).discoveryWeights ?? {} })): MuseDiscovery {
   const fail = (c: any, e: unknown, code = 400) => c.json({ error: (e as Error).message }, code);
   const scans = new Map<string, { snap: RepoSnapshot; projects: DiscoveredProject[] }>();
@@ -79,7 +83,7 @@ export function mountResearchEntryRoutes(api: Hono, engine: ResearchEngine, disc
       const b = z.object({ repo: RepoName, branch: z.string(), projectKey: z.string(), optionId: z.string().optional(), autoStart: z.boolean().default(true), force: z.boolean().default(false), mode: z.enum(['exploratory', 'strict-formal']).optional() }).parse(await c.req.json());
       const { s, p } = lookup(b.repo, b.branch, b.projectKey);
       const rec = recoveries.get(b.projectKey); if (!rec) throw new Error('Recover the project first (the report must be generated before research continues).');
-      const r = await continueResearch(engine, p, rec.result, rec.dir, { repoDir: s.snap.dir, optionId: b.optionId, slots: loadSettings().defaultSlots, autoStart: b.autoStart, force: b.force, mode: b.mode });
+      const r = await continueResearch(engine, p, rec.result, rec.dir, { config: studyDefaults(), repoDir: s.snap.dir, optionId: b.optionId, slots: loadSettings().defaultSlots, autoStart: b.autoStart, force: b.force, mode: b.mode });
       return c.json(r);
     } catch (e) { return fail(c, e); }
   });
@@ -101,7 +105,7 @@ export function mountResearchEntryRoutes(api: Hono, engine: ResearchEngine, disc
     try {
       const id = c.req.param('id'); const n = await discovery.verifyAll(id);
       const cfg = DiscoveryConfig.parse(JSON.parse(String(discovery.request(id)!.config_json)));
-      const auto = cfg.autoSelect ? await discovery.autoSelect(id, { slots: loadSettings().defaultSlots, budgetCalls: cfg.budgetCalls }) : null;
+      const auto = cfg.autoSelect ? await discovery.autoSelect(id, { config: studyDefaults(), slots: loadSettings().defaultSlots, budgetCalls: cfg.budgetCalls }) : null;
       return c.json({ verified: n, autoSelect: auto });
     } catch (e) { return fail(c, e); }
   });
@@ -109,7 +113,7 @@ export function mountResearchEntryRoutes(api: Hono, engine: ResearchEngine, disc
     try {
       const b = z.object({ force: z.boolean().default(false), autoStart: z.boolean().default(true) }).parse(await c.req.json());
       const repoProjects = [...scans.values()].flatMap((s) => s.projects.map((p) => ({ id: p.id, title: p.title, conjecture: p.conjecture, key: p.key })));
-      return c.json(await discovery.start(c.req.param('id'), { slots: loadSettings().defaultSlots, force: b.force, autoStart: b.autoStart, repoProjects }));
+      return c.json(await discovery.start(c.req.param('id'), { config: studyDefaults(), slots: loadSettings().defaultSlots, force: b.force, autoStart: b.autoStart, repoProjects }));
     } catch (e) { return fail(c, e); }
   });
   api.post('/discovery/candidates/:id/reject', async (c) => { try { const b = z.object({ reason: z.string().min(3).max(1000) }).parse(await c.req.json()); discovery.reject(c.req.param('id'), b.reason); return c.json({ ok: true }); } catch (e) { return fail(c, e); } });
@@ -123,6 +127,6 @@ export function mountResearchEntryRoutes(api: Hono, engine: ResearchEngine, disc
 
 /** Background poller for Muse discovery replies (email bridge). */
 export function startDiscoveryWatcher(discovery: MuseDiscovery, everyMs = 120_000): NodeJS.Timeout {
-  const t = setInterval(() => { for (const r of discovery.requests().filter((x) => x.status === 'WAITING_MUSE' || x.status === 'WAITING_MANUAL')) void discovery.poll(String(r.id)).then(async (after) => { if (after.status === 'IMPORTED') { const cfg = DiscoveryConfig.parse(JSON.parse(String(after.config_json))); await discovery.verifyAll(String(after.id)); if (cfg.autoSelect) await discovery.autoSelect(String(after.id), { slots: loadSettings().defaultSlots, budgetCalls: cfg.budgetCalls }); } }).catch(() => undefined); }, everyMs);
+  const t = setInterval(() => { for (const r of discovery.requests().filter((x) => x.status === 'WAITING_MUSE' || x.status === 'WAITING_MANUAL')) void discovery.poll(String(r.id)).then(async (after) => { if (after.status === 'IMPORTED') { const cfg = DiscoveryConfig.parse(JSON.parse(String(after.config_json))); await discovery.verifyAll(String(after.id)); if (cfg.autoSelect) await discovery.autoSelect(String(after.id), { config: studyDefaults(), slots: loadSettings().defaultSlots, budgetCalls: cfg.budgetCalls }); } }).catch(() => undefined); }, everyMs);
   t.unref(); return t;
 }

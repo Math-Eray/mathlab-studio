@@ -247,12 +247,12 @@ export class MuseDiscovery {
   }
 
   /** Freeze the statement, create the study, import references and prior work, seed the hypergraph, start. */
-  async start(candidateId: string, o: { slots: AgentSlot[]; autoStart?: boolean; budgetCalls?: number; force?: boolean; repoProjects?: Array<{ id: string; title: string; conjecture: string; key: string }> }): Promise<{ researchId?: string; duplicateOf?: ReturnType<MuseDiscovery['duplicateOf']> }> {
+  async start(candidateId: string, o: { config?: Record<string, unknown>; slots: AgentSlot[]; autoStart?: boolean; budgetCalls?: number; force?: boolean; repoProjects?: Array<{ id: string; title: string; conjecture: string; key: string }> }): Promise<{ researchId?: string; duplicateOf?: ReturnType<MuseDiscovery['duplicateOf']> }> {
     const row = this.store.get<Row>('SELECT * FROM discovery_candidates WHERE id = ?', candidateId); if (!row) throw new Error('unknown candidate');
     if (row.research_id) return { researchId: String(row.research_id) };
     const c = JSON.parse(String(row.json)) as Candidate; const pw = row.prior_json ? JSON.parse(String(row.prior_json)) as PriorWork & { sourceChecks?: string[] } : null;
     if (!o.force) { const dup = this.duplicateOf(c, o.repoProjects); if (dup) return { duplicateOf: dup }; }
-    const id = this.engine.create({ title: c.title, statement: c.statement, inputKind: 'conjecture' }, { slots: o.slots, mode: 'exploratory', budget: o.budgetCalls ? { maxModelCalls: o.budgetCalls } : undefined } as never);
+    const id = this.engine.create({ title: c.title, statement: c.statement, inputKind: 'conjecture' }, { ...(o.config ?? {}), slots: o.slots, mode: 'exploratory', budget: o.budgetCalls ? { maxModelCalls: o.budgetCalls } : undefined } as never);
     const domain = detectDomain(`${c.domain} ${c.title} ${c.statement}`);
     // References (VERIFIED only when the identifier resolved in its registry).
     const checks = pw?.sourceChecks ?? [];
@@ -279,11 +279,11 @@ export class MuseDiscovery {
   }
 
   /** Auto Select (explicitly enabled): start the strongest eligible candidate of a request. */
-  async autoSelect(requestId: string, o: { slots: AgentSlot[]; minScore?: number; budgetCalls?: number }): Promise<{ started?: string; reason: string }> {
+  async autoSelect(requestId: string, o: { config?: Record<string, unknown>; slots: AgentSlot[]; minScore?: number; budgetCalls?: number }): Promise<{ started?: string; reason: string }> {
     const eligible = this.candidates(requestId).filter((c) => c.status === 'VERIFIED' && c.lit_status !== 'ALREADY_SOLVED' && Number(c.total) >= (o.minScore ?? 0.5));
     if (!eligible.length) return { reason: 'No verified candidate reached the minimum score; nothing was started.' };
     const best = eligible[0]!;
-    const r = await this.start(String(best.id), { slots: o.slots, budgetCalls: o.budgetCalls });
+    const r = await this.start(String(best.id), { config: o.config, slots: o.slots, budgetCalls: o.budgetCalls });
     return r.researchId ? { started: r.researchId, reason: `Started “${best.candidate.title}” (score ${Number(best.total).toFixed(2)}).` } : { reason: `Best candidate duplicates ${r.duplicateOf?.title}; not started.` };
   }
 

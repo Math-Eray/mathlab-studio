@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Ban, Download, Hand, Pause, Play, RotateCcw, Upload, CheckCheck, X, Clock, ArrowLeft } from 'lucide-react';
+import { Ban, Download, Hand, Pause, Play, RotateCcw, Upload, CheckCheck, X, Clock, ArrowLeft, MessageSquare } from 'lucide-react';
 import { api, useResource, useResearchStream, fmtNum, fmtTime } from '../api';
 import { Badge, Button, Tabs, Tex, Code, cn } from '../ui';
 import { go } from '../App';
@@ -7,6 +7,7 @@ import { WorkflowView, AgentsView, ProofView, ReviewsView, VerificationView, Lit
 import { HypergraphView, EvidenceView, ObservatoryView } from './views2';
 import { t, stateLabel } from '../i18n';
 import { Journey } from '../components/Journey';
+import { NowActivity, STAGE_ROLES, StepModels, StudyChatPanel, StudySources, modelLabel } from '../components/StudyPanels';
 import { Team } from '../components/Team';
 import { computeProgress, L, STAGES } from '../progress';
 import { ReadinessBadge, ReadinessDetail } from '../components/Readiness';
@@ -22,6 +23,8 @@ export function Research({ id, tab }: { id: string; tab: string }) {
   const stream = useResearchStream(id);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string>();
+  const [chatOpen, setChatOpen] = useState(() => localStorage.getItem('study-chat-open') === '1');
+  useEffect(() => { localStorage.setItem('study-chat-open', chatOpen ? '1' : '0'); }, [chatOpen]);
   const last = stream.events.at(-1)?.seq;
   useEffect(() => { reload(); }, [last, reload]);
   if (!r) return <div className="p-8 text-ink-3">{t('Loading…')}</div>;
@@ -33,7 +36,8 @@ export function Research({ id, tab }: { id: string; tab: string }) {
   const p = computeProgress({ ...r, mode: r.config?.mode });
 
   return (
-    <div className="flex h-full flex-col">
+    <div className="flex h-full">
+    <div className="flex min-w-0 flex-1 flex-col">
       <header className="shrink-0 border-b border-line bg-panel">
         <div className="flex items-center gap-4 px-7 pt-4">
           <button aria-label={L('返回研究台', 'Back')} onClick={() => go('')} className="rounded-[8px] p-1.5 text-ink-3 hover:bg-panel-2 hover:text-ink"><ArrowLeft size={16} /></button>
@@ -48,6 +52,7 @@ export function Research({ id, tab }: { id: string; tab: string }) {
             {!r.running && !terminal && !parked && <Button variant="primary" className="h-[34px] px-4" disabled={busy} onClick={() => act('run')}><Play size={14} /> {t('Start')}</Button>}
             {!r.running && parked && w.waiting?.kind !== 'approval' && <Button variant="primary" className="h-[34px] px-4" disabled={busy} onClick={() => act('resume')}><RotateCcw size={14} /> {t('Resume')}</Button>}
             {r.running && <Button variant="outline" className="h-[34px]" disabled={busy} onClick={() => act('pause')}><Pause size={14} /> {t('Pause')}</Button>}
+            <Button variant={chatOpen ? 'primary' : 'outline'} className="h-[34px]" onClick={() => setChatOpen(!chatOpen)}><MessageSquare size={14} /> {L('和研究对话', 'Talk')}</Button>
             <Button variant="outline" className="h-[34px]" disabled={busy} onClick={() => act('export')}><Download size={14} /> {t('Export')}</Button>
             {!terminal && <Button variant="ghost" className="h-[34px] text-ink-3" disabled={busy} onClick={() => confirm(t('Cancel this research? A partial package will be exported.')) && act('cancel')}><Ban size={14} /> {t('Cancel')}</Button>}
           </div>
@@ -59,7 +64,7 @@ export function Research({ id, tab }: { id: string; tab: string }) {
         <button onClick={() => go(`r/${id}/progress`)} className="shrink-0 border-b border-line px-7 py-2 text-left text-[12.5px] font-medium text-warn" style={{ background: 'color-mix(in oklab, var(--warn) 7%, var(--panel))' }}>{p.headline}{L('，去进度页处理', ' — open Progress to act')}</button>
       )}
       <div className="min-h-0 flex-1 overflow-hidden">
-        {cur === 'progress' && <ProgressView id={id} r={r} p={p} events={stream.events} reload={reload} act={act} busy={busy} />}
+        {cur === 'progress' && <ProgressView id={id} r={r} p={p} events={stream.events} agent={stream.agent} reload={reload} act={act} busy={busy} />}
         {cur === 'workflow' && <WorkflowView id={id} r={r} events={stream.events} />}
         {cur === 'agents' && <AgentsView id={id} r={r} agent={stream.agent} />}
         {cur === 'hypergraph' && <HypergraphView id={id} parked={['PAUSED', 'WAITING_FOR_HUMAN', 'COMPLETED', 'PARTIAL_RESULT', 'STAGNATED', 'REFUTED', 'FAILED', 'BUDGET_EXCEEDED'].includes(r.state)} />}
@@ -74,11 +79,16 @@ export function Research({ id, tab }: { id: string; tab: string }) {
         {cur === 'events' && <EventsView events={stream.events} connected={stream.connected} />}
       </div>
     </div>
+    {chatOpen && <StudyChatPanel id={id} r={r} onClose={() => setChatOpen(false)} />}
+    </div>
   );
 }
 
-function ProgressView({ id, r, p, events, reload, act, busy }: { id: string; r: any; p: ReturnType<typeof computeProgress>; events: any[]; reload: () => void; act: (path: string, json?: unknown) => Promise<void>; busy: boolean }) {
+function ProgressView({ id, r, p, events, agent, reload, act, busy }: { id: string; r: any; p: ReturnType<typeof computeProgress>; events: any[]; agent: Record<string, any[]>; reload: () => void; act: (path: string, json?: unknown) => Promise<void>; busy: boolean }) {
   const w = r.working ?? {};
+  const [stepSel, setStepSel] = useState<string>();
+  const stageKey = stepSel ?? STAGES[p.currentIndex]?.key ?? 'understand';
+  const stageModels = Object.fromEntries(STAGES.map((st) => { const sl = (r.config.slots as any[]).filter((x) => (STAGE_ROLES[st.key] ?? []).includes(x.role)); return [st.key, sl.length ? (sl.length > 1 ? `${modelLabel(sl[0])} +${sl.length - 1}` : modelLabel(sl[0])) : '']; }));
   const parked = r.state === 'PAUSED' || r.state === 'WAITING_FOR_HUMAN';
   const tokens = (r.usage ?? []).reduce((s: number, u: any) => s + (u.tokens ?? 0), 0);
   const transitions = events.filter((e) => e.type === 'state.transition').slice(-8).reverse();
@@ -96,11 +106,13 @@ function ProgressView({ id, r, p, events, reload, act, busy }: { id: string; r: 
             <h2 className="display text-[18px] font-semibold text-ink">{L('研究路线', 'Route')}</h2>
             <span className="text-[12.5px] text-ink-3">{L(`第 ${p.currentIndex + 1} / 8 步`, `Step ${p.currentIndex + 1} of 8`)}{p.loops.length ? L(`，${p.loops[0]}`, `, ${p.loops[0]}`) : ''}</span>
           </div>
-          <Journey p={p} />
+          <Journey p={p} selected={stageKey} onSelect={setStepSel} models={stageModels} />
+          <p className="mt-2 text-[12px] text-ink-3">{L('点路线上的任意一步，在右边选这一步用哪个模型、什么推理程度；运行中也能改，从下一次调用开始生效。', 'Click any step to choose its model and reasoning level on the right; changes during a run apply from the next call.')}</p>
         </section>
 
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
-          <section className="self-start rounded-[14px] border p-5" style={{ background: toneBg, borderColor: p.tone === 'wait' ? 'color-mix(in oklab, var(--warn) 40%, var(--line))' : 'var(--line)' }}>
+          <div className="flex min-w-0 flex-col gap-6">
+          <section className="rounded-[14px] border p-5" style={{ background: toneBg, borderColor: p.tone === 'wait' ? 'color-mix(in oklab, var(--warn) 40%, var(--line))' : 'var(--line)' }}>
             <div className="flex items-start gap-3">
               <span className={cn('mt-0.5', toneText[p.tone])}>{p.tone === 'wait' ? (w.waiting?.kind === 'approval' ? <CheckCheck size={20} /> : w.waiting?.kind === 'handoff' ? <Hand size={20} /> : <Clock size={20} />) : p.tone === 'ok' ? <CheckCheck size={20} /> : p.tone === 'bad' ? <X size={20} /> : <span className={cn('mt-1.5 block size-[10px] rounded-full bg-accent', r.running && 'pulse')} />}</span>
               <div className="min-w-0 flex-1">
@@ -118,8 +130,13 @@ function ProgressView({ id, r, p, events, reload, act, busy }: { id: string; r: 
             {parked && w.waiting && (w.waiting.kind === 'approval' || (w.waiting.handoffs ?? []).length > 0) && <div className="mt-4 border-t border-line pt-4"><WaitingBar id={id} r={r} onDone={reload} /></div>}
           </section>
 
+          <NowActivity r={r} events={events} agent={agent} />
+          </div>
+
           <aside className="flex flex-col gap-6">
+            <StepModels id={id} r={r} stageKey={stageKey} reload={reload} />
             {r.progress?.readiness && <PublishPanel id={id} r={r} />}
+            <StudySources id={id} />
             <StudyTeam id={id} r={r} reload={reload} />
             <section className="rounded-[14px] border border-line bg-panel p-5">
               <h3 className="display text-[15px] font-semibold text-ink">{L('关键数字', 'Key numbers')}</h3>

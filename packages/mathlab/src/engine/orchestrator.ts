@@ -153,11 +153,12 @@ export class ResearchEngine extends EventEmitter {
   runningIds(): string[] { return [...this.running.keys()]; }
   /** The user changes which model/effort fills each role. Only while not running; logged; never automatic. */
   updateSlots(id: string, slots: unknown): void {
-    if (this.isRunning(id)) throw new Error('pause the research before changing its models');
+    // Allowed while running: the engine reads the roster at every model call, so a change applies from the next call.
+    const running = this.isRunning(id);
     const cfg = ResearchConfig.parse({ ...this.config(id), slots });
     const before = this.config(id).slots.map((s) => `${s.slot}=${s.provider}/${s.model ?? ''}/${s.effort ?? ''}`);
     this.store.run('UPDATE research SET config_json = ?, updated_at = ? WHERE id = ?', JSON.stringify(cfg), nowIso(), id);
-    this.event(id, 'config.slots_changed', { by: 'user', before, after: cfg.slots.map((s) => `${s.slot}=${s.provider}/${s.model ?? ''}/${s.effort ?? ''}`) });
+    this.event(id, 'config.slots_changed', { by: 'user', whileRunning: running, before, after: cfg.slots.map((s) => `${s.slot}=${s.provider}/${s.model ?? ''}/${s.effort ?? ''}`) });
   }
   isRunning(id: string): boolean { return this.running.has(id) || this.store.leaseHolder(id) !== null; }
 
@@ -1154,6 +1155,9 @@ export class ResearchEngine extends EventEmitter {
   private baseContext(id: string, task: string): ContextBuilder {
     const r = this.research(id); const w = this.working(id); const cfg = this.config(id);
     const b = new ContextBuilder(cfg.budget.maxContextTokens).add('statement', `${r.statement}\n(statement SHA-256: ${r.statement_hash})`).add('task', task);
+    // Researcher guidance from the study chat: the user's own direction (trusted), never a change of the frozen statement.
+    const guidance = (w as { guidance?: Array<{ text: string }> }).guidance ?? [];
+    if (guidance.length) b.add('task', `RESEARCHER GUIDANCE (from the owner of this study; follow it where it is consistent with the frozen statement, and say so when it is not):\n${guidance.map((g) => `- ${g.text}`).join('\n')}`);
     if (w.plan) b.add('assumptions', `Quantifiers: ${w.plan.quantifiers.join('; ') || '—'}\nDefinitions: ${w.plan.definitions.map((d) => `${d.term}: ${d.meaning}`).join('; ') || '—'}\nHypotheses: ${w.plan.assumptions.join('; ') || '—'}\nAmbiguities flagged by the planner (resolve conservatively, do not change the statement): ${w.plan.ambiguities.join('; ') || 'none'}`);
     if (w.formal?.aligned) b.add('assumptions', `Locked Lean statement: ${w.formal.statement}`);
     for (const s of matchSkills(`${r.statement} ${w.plan?.domains.join(' ') ?? ''}`, w.plan?.suggestedSkills ?? [], 3)) b.add('skills', { text: `### ${s.name}\n${s.body.trim()}`, source: `skill:${s.slug}` });

@@ -127,3 +127,11 @@ Not verified: a real push or PR against `Math-Eray/001` (needs the user to bind 
 | Seed memory v1 | Imported into `~/.mathlab/mathlab.db`: 1,345 entries (396 Mathlib theorems re-checked with Lean 4.36.0 / Mathlib v4.36.0, 949 unverified leads), 5,096 problems indexed (1,887 open). Reports in `docs/memory-seed/`; zip in `~/.mathlab/seed/v1/` |
 | Mathlib setup | Fixed two bugs that made `lean setup-mathlib` always fail (smoke file imported a removed module; status flagged optional LEAN_PATH entries) |
 | UI redesign (portfolio style), three entry points, evidence drawer, stat strip, timeline, narrow-window drawer | Implemented; previewed in light/dark and at 375 px |
+
+## Study chat, per-step models, live activity (branch `feature/study-chat-models`)
+- Study chat (`src/engine/chat.ts`, `/research/:id/chat`): background answers from the chosen provider with bounded study context; repository/literature text is wrapped as untrusted. Researcher guidance is stored in the study and injected into every later step's context. Tested with mock providers. Verified with one real Claude Opus 5.5 answer on a copy of the local database.
+- Per-step model picker beside the route, and live activity (internal step, model, elapsed time, streamed output, sub-steps). Model changes are allowed while a study runs. Previewed.
+- `/research/:id/sources`: experience entries used, skills, strategy version and policy.
+- Fixes:
+  - Studies created from “Continue from GitHub” and “Discover with Muse” now get the Settings defaults and the released strategy, like Custom studies.
+  - Experience retrieval ignores generic words; it matches on shared content terms, or on a single rare mathematical term.
