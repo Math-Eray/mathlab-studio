@@ -32,6 +32,9 @@ import { syncConfig } from './server/memory-sync-api.ts';
 import { exportMemoryBundle, importMemoryBundle } from './experience/bundle.ts';
 import { writeMemoryMarkdown } from './experience/markdown.ts';
 import { distillResearch } from './experience/distill.ts';
+import { runSeedBootstrap } from './experience/seed/bootstrap.ts';
+import { MuseDiscovery } from './discovery/discovery.ts';
+import { startDiscoveryWatcher } from './server/research-entry-api.ts';
 
 export function boot() {
   const settings = loadSettings();
@@ -94,7 +97,11 @@ async function main(argv: string[]) {
       if (rest[0] === 'markdown') { console.log(JSON.stringify(writeMemoryMarkdown(engine.store, flag('--dir') ?? dir))); return; }
       if (rest[0] === 'export') { console.log(JSON.stringify(await exportMemoryBundle(engine.store, rest[1] ?? join(process.cwd(), 'mathlab-research-memory.zip')))); return; }
       if (rest[0] === 'import' && rest[1]) { const r = await importMemoryBundle(engine.store, rest[1]); console.log(JSON.stringify(r, null, 2)); if (!r.ok) process.exitCode = 1; else writeMemoryMarkdown(engine.store, dir); return; }
-      throw new Error('usage: mathlab memory distill | markdown [--dir D] | export [file.zip] | import <file.zip>');
+      if (rest[0] === 'seed') {
+        const r = await runSeedBootstrap(engine.store, { lean: !rest.includes('--no-lean'), out: flag('--out'), memoryDir: dir, log: (l) => console.log(l) });
+        console.log(JSON.stringify({ imported: r.imported, unchanged: r.unchanged, verified: r.verifiedTheorems, leads: r.unverifiedLeads, quarantined: r.quarantined.length, problems: r.problems.total, zip: r.zip }, null, 2)); return;
+      }
+      throw new Error('usage: mathlab memory distill | markdown [--dir D] | export [file.zip] | import <file.zip> | seed [--no-lean] [--out DIR]');
     }
     case 'github-sync': {
       const sync = new GitHubResearchSync(engine, syncConfig);
@@ -112,9 +119,11 @@ async function main(argv: string[]) {
       const sync = new GitHubResearchSync(engine, syncConfig);
       const milestones = attachMilestones(engine, sync);
       const experience = new ExperienceService(engine.store, { memoryDir, onDistilled: (r) => milestones.onDistilled(r) }).attach(engine);
-      const app = createApp(engine, { staticDir: process.env.MATHLAB_WEB_DIR ?? join(here, '..', '..', 'mathlab-web', 'dist'), experience, sync, memoryDir });
+      const discovery = new MuseDiscovery(engine, { weights: () => (loadSettings() as { discoveryWeights?: Record<string, number> }).discoveryWeights ?? {} });
+      const app = createApp(engine, { staticDir: process.env.MATHLAB_WEB_DIR ?? join(here, '..', '..', 'mathlab-web', 'dist'), experience, sync, memoryDir, discovery });
       serve({ fetch: app.fetch, hostname: '127.0.0.1', port }, () => console.log(`MathLab Studio on http://127.0.0.1:${port}  (loopback only)`));
       startEmailWatcher(engine);
+      startDiscoveryWatcher(discovery);
       // Quitting the app sends SIGTERM: pause running research at the current node so it resumes cleanly later.
       const shutdown = () => {
         const ids = engine.runningIds();

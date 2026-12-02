@@ -41,3 +41,11 @@ Datasets (redistributed, in `packages/mathlab/eval/datasets/`): miniF2F Lean 4 p
 at commit 5746b7d6c47855ce1294bed87329618ff7f1bc31, MIT License, Copyright (c) Meta Platforms, Inc. and affiliates; the
 licence is kept next to the data as `minif2f-lean4.LICENSE`. Converted (theorems renamed to `mathlab_main`, split
 labels added) by `scripts/import-minif2f.mjs`.
+
+## Fonts bundled in the web UI (SIL Open Font License 1.1)
+- Instrument Serif — Copyright 2022 The Instrument Serif Project Authors (via @fontsource/instrument-serif)
+- Hanken Grotesk — Copyright 2021 The Hanken Grotesk Project Authors (via @fontsource/hanken-grotesk)
+- JetBrains Mono — Copyright 2020 The JetBrains Mono Project Authors (via @fontsource/jetbrains-mono)
+
+## Seed research memory (data imported into the user's local library, not shipped in this repository)
+See `docs/memory-seed/MEMORY_SOURCE_INDEX.md` and `docs/memory-seed/LICENSE_AUDIT.md`. Imported records keep source, commit, path, file hash, licence and attribution: Mathlib (Apache-2.0, The Mathlib Community), google-deepmind/formal-conjectures (Apache-2.0), kbr-/math-research (CC BY 4.0 research material, Kamil Braun), lisresearchgroup/math-rsi (MIT), uclanlp/continual-graph-memory and nonibytes/danus (Apache-2.0), lean-dojo/LeanDojo and LeanDojo-v2 (MIT). sjtuytc/ResearchMathAgent: no licence file, nothing imported.

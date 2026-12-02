@@ -26,12 +26,15 @@ export const EXP_CATEGORIES = ['theorem', 'lemma', 'proven-method', 'failed-meth
 export type ExpCategory = (typeof EXP_CATEGORIES)[number];
 
 export const DOMAINS: Record<string, { code: string; title: string; match: RegExp }> = {
-  'number-theory': { code: 'NT', title: 'Number Theory', match: /number|prime|divis|arithmetic|diophant|modular|sigma|oeis|integer/i },
-  combinatorics: { code: 'CO', title: 'Combinatorics', match: /combinat|graph|count|permut|partition|ramsey/i },
-  analysis: { code: 'AN', title: 'Analysis', match: /analy|limit|series|integral|continu|real|complex|calculus|continued fraction/i },
-  algebra: { code: 'AL', title: 'Algebra', match: /algebra|group|ring|field|matrix|linear|polynom/i },
-  geometry: { code: 'GE', title: 'Geometry', match: /geometr|topolog|triang|euclid|manifold/i },
+  'number-theory': { code: 'NT', title: 'Number Theory', match: /number theor|prime|divis|arithmetic function|diophant|modular|sigma|σ|totient|oeis|egyptian|unit fraction|erd[őo]s.straus|quadratic form|congruen|zeckendorf|integer sequence/i },
+  logic: { code: 'LO', title: 'Logic & Proof Complexity', match: /proof complexity|resolution|nullstellensatz|polynomial calculus|frege|proof system|pigeonhole principle|sat solver|cnf|drat/i },
+  'graph-theory': { code: 'GT', title: 'Graph Theory', match: /graph|hypercube|hamilton|degree.diameter|coloring|colouring|matching|vertex|vertices|edge/i },
+  combinatorics: { code: 'CO', title: 'Combinatorics', match: /combinat|count|permut|partition|ramsey|hypergraph|design|code[s ]|coding theory|signotope|extremal|happy ending|property b/i },
+  analysis: { code: 'AN', title: 'Analysis', match: /analy|limit|series|integral|continu|real|complex|calculus|continued fraction|asymptotic/i },
+  algebra: { code: 'AL', title: 'Algebra', match: /algebra|group|ring|field|matrix|linear|polynom|ideal|module/i },
+  geometry: { code: 'GE', title: 'Geometry', match: /geometr|topolog|triang|euclid|manifold|convex/i },
   probability: { code: 'PR', title: 'Probability', match: /probab|random|stochast|expect|measure/i },
+  'formal-methods': { code: 'FM', title: 'Formal Theorem Proving', match: /\blean\b|mathlib|tactic|formaliz|formalis/i },
   general: { code: 'GN', title: 'General', match: /$^/ },
 };
 export function detectDomain(text: string): string {
@@ -44,7 +47,7 @@ export interface Experience {
   sourceResearch: string | null; sourceTitle: string | null; statement: string; conditions: string; method: string; justification: string;
   limitations: string; related: string[]; sources: string[]; verification: ExpStatus; claimedVerification: ExpStatus | null;
   evidence: Record<string, unknown>; leanTheorem: string | null; createdAt: string; lastVerifiedAt: string | null; supersedes: string | null;
-  revokedAt: string | null; revokeReason: string | null; needsReview: boolean; contentHash: string; origin: 'distilled' | 'imported' | 'manual'; nodeId: string | null;
+  revokedAt: string | null; revokeReason: string | null; needsReview: boolean; contentHash: string; origin: 'distilled' | 'imported' | 'manual' | 'seed'; nodeId: string | null;
 }
 export type ExperienceDraft = Omit<Experience, 'id' | 'version' | 'createdAt' | 'lastVerifiedAt' | 'supersedes' | 'revokedAt' | 'revokeReason' | 'needsReview' | 'contentHash' | 'claimedVerification'> & { claimedVerification?: ExpStatus | null };
 
@@ -181,7 +184,7 @@ export class ExperienceLibrary {
 
   // ─── Retrieval (bounded, provenance-carrying) ────────────────────────────────
   /** Rank by mathematical applicability first (domain, signature/statement identity, trust), text similarity second. */
-  retrieve(q: { text: string; domain?: string; tags?: string[]; canonHashes?: string[]; limit?: number; includeLeads?: boolean }): Array<Experience & { score: number; why: string[] }> {
+  retrieve(q: { text: string; domain?: string; tags?: string[]; canonHashes?: string[]; limit?: number; includeLeads?: boolean; profile?: 'default' | 'clean-eval' }): Array<Experience & { score: number; why: string[] }> {
     const limit = q.limit ?? 8;
     const scored = new Map<string, { e: Experience; score: number; why: string[] }>();
     const add = (e: Experience, s: number, why: string) => { const cur = scored.get(e.id) ?? { e, score: 0, why: [] }; cur.score += s; cur.why.push(why); scored.set(e.id, cur); };
@@ -193,14 +196,17 @@ export class ExperienceLibrary {
       } catch { /* malformed query */ }
     }
     for (const e of this.list()) {
-      if (q.domain && e.domain === q.domain) add(e, 1.5, 'domain');
       if (q.tags?.some((t) => e.tags.includes(t))) add(e, 1, 'tag');
       if (q.canonHashes?.length && e.evidence.canonHash && q.canonHashes.includes(String(e.evidence.canonHash))) add(e, 4, 'same statement');
       const idHit = /EXP-[A-Z]{2}-\d{4}/.exec(q.text); if (idHit && idHit[0] === e.id) add(e, 5, 'id');
     }
+    // Same domain strengthens an existing match; it never makes an unrelated entry relevant on its own.
+    if (q.domain) for (const x of scored.values()) if (x.e.domain === q.domain) { x.score *= 1.5; x.why.push('domain'); }
     const trustBoost = (s: ExpStatus) => (TRUSTED.has(s) ? 1.6 : s === 'RIGOROUS_PROOF_REVIEWED' ? 1.2 : s === 'REFUTED' ? 0 : 1);
+    // clean-eval: evaluation runs see only MathLab's own distilled/manual experience, never externally imported knowledge.
+    const allowed = (e: Experience) => q.profile !== 'clean-eval' || e.origin === 'distilled' || e.origin === 'manual';
     return [...scored.values()]
-      .filter((x) => !x.e.revokedAt && (q.includeLeads ?? true ? true : TRUSTED.has(x.e.verification)))
+      .filter((x) => !x.e.revokedAt && allowed(x.e) && (q.includeLeads ?? true ? true : TRUSTED.has(x.e.verification)))
       .map((x) => ({ ...x.e, score: x.score * trustBoost(x.e.verification) * (x.e.needsReview ? 0.5 : 1), why: x.why }))
       .filter((x) => x.score > 0.2)
       .sort((a, b) => b.score - a.score).slice(0, limit);

@@ -44,7 +44,7 @@ export function mathlibProjectFiles(): Record<string, string> {
       'name = "mathlab_mathlib"', 'version = "0.1.0"', 'defaultTargets = []', '',
       '[[require]]', 'name = "mathlib"', `git = "${MATHLIB.git}"`, `rev = "${MATHLIB.rev}" # tag ${MATHLIB.tag}`, '',
     ].join('\n'),
-    'MathlabCheck.lean': 'import Mathlib.Data.Nat.Defs\n\ntheorem mathlab_setup_check (n : ℕ) : n + 0 = n := Nat.add_zero n\n',
+    'MathlabCheck.lean': 'import Mathlib.Data.Nat.Basic\n\ntheorem mathlab_setup_check (n : ℕ) : n + 0 = n := Nat.add_zero n\n',
   };
 }
 
@@ -55,7 +55,9 @@ export function mathlibStatus(dir = mathlibDir()): MathlibStatus {
     const s = JSON.parse(readFileSync(statusFile(dir), 'utf8')) as Partial<MathlibStatus>;
     const problems: string[] = [];
     if (s.rev !== MATHLIB.rev) problems.push(`the workspace is pinned to ${s.rev ?? '?'}, expected ${MATHLIB.rev}; re-run setup`);
-    const missing = (s.leanPath ?? '').split(':').filter(Boolean).filter((p) => !existsSync(p));
+    // Lake also lists build dirs of packages without Lean libraries (e.g. Cli, the empty root project); only the
+    // directories Mathlib actually loads from must exist.
+    const missing = (s.leanPath ?? '').split(':').filter(Boolean).filter((p) => /\/packages\/(mathlib|batteries|Qq|aesop|proofwidgets|plausible|importGraph|LeanSearchClient)\/|\/toolchains\//.test(p)).filter((p) => !existsSync(p));
     if (!s.leanPath) problems.push('LEAN_PATH was not recorded; re-run setup');
     else if (missing.length) problems.push(`LEAN_PATH entries are missing: ${missing.slice(0, 3).join(', ')}`);
     return { ...base, ...s, dir, problems, ready: problems.length === 0 };

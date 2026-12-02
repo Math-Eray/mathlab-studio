@@ -29,6 +29,8 @@ import { githubStatus, listRemoteProjects, localReadiness, openResultsPR } from 
 import { ExperienceService } from '../experience/service.ts';
 import { GitHubResearchSync } from '../github/sync.ts';
 import { mountMemorySyncRoutes, syncConfig } from './memory-sync-api.ts';
+import { mountResearchEntryRoutes } from './research-entry-api.ts';
+import type { MuseDiscovery } from '../discovery/discovery.ts';
 import { mathlabHome } from '../util/system.ts';
 
 const LOOPBACK = /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/;
@@ -42,7 +44,7 @@ const CreateBody = z.object({
   researchMode: z.string().optional(),
 });
 
-export function createApp(engine: ResearchEngine, opts: { staticDir?: string; experience?: ExperienceService; sync?: GitHubResearchSync; memoryDir?: string } = {}): Hono {
+export function createApp(engine: ResearchEngine, opts: { staticDir?: string; experience?: ExperienceService; sync?: GitHubResearchSync; memoryDir?: string; discovery?: MuseDiscovery } = {}): Hono {
   const app = new Hono();
   const healthCache = new Map<string, { at: number; value: unknown }>();
 
@@ -262,6 +264,7 @@ export function createApp(engine: ResearchEngine, opts: { staticDir?: string; ex
 
   const memoryDir = opts.memoryDir ?? join(mathlabHome(), 'research-memory');
   mountMemorySyncRoutes(api, engine, { experience: opts.experience ?? new ExperienceService(engine.store, { memoryDir }), sync: opts.sync ?? new GitHubResearchSync(engine, syncConfig), memoryDir });
+  mountResearchEntryRoutes(api, engine, opts.discovery);
   app.route('/api/v1', api);
 
   if (opts.staticDir && existsSync(opts.staticDir)) {

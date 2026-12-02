@@ -149,3 +149,32 @@ Context: `ResearchEngine.baseContext` adds an `experience` section capped at 10 
 - Before each commit the job checks: git status / path whitelist, evidence, a sensitive-data scan, README consistency (markers, links, anchors, `$` balance, Lean theorem names, ✅ only with evidence, overview status, date, duplicates) and file integrity, and records the diff.
 - Files are staged by explicit path. Commits follow `research|formal|compute|paper|docs|memory(<project>): …` and are authored by the gh user's noreply identity.
 - Pushes go only to an allowed research branch and never force. A rejected push becomes CONFLICT; network errors become FAILED and can be retried; auto-pr keeps one PR open via gh.
+
+## Research entry points: recovery from GitHub and Muse discovery
+
+**Recovery** (`src/recovery/`).
+- `repo.ts` keeps a read-only clone per repository in `~/.mathlab/github-cache/` (separate from the sync clone) and checks out the chosen branch detached.
+- `discover.ts` recognises projects without assuming one layout: a README overview table with `<a id>` sections, then `results/<dir>`, then OEIS ids in file names. For each project it collects status-table claims (✅/🔢/🟨/⬜ with headings), Lean files, papers, scripts, certificates, docs, the last commit touching them, and the recovery mode: `local-checkpoint` (the study recorded in a MathLab package exists here), `bundle-checkpoint` (a memory bundle) or `reconstruct`.
+- `recover.ts` assesses each claim:
+  - `LEAN_REBUILT` (trusted only after a sandboxed rebuild with standard axioms);
+  - `LEAN_FOUND_NOT_REBUILT`, `LEAN_HAS_SORRY`, `LEAN_MISSING`, `LEAN_AXIOM`;
+  - `NOT_REPRODUCED`, `PAPER_ONLY`, `CONDITIONAL`.
+- `recover.ts` also extracts definitions, assumptions, failed approaches, counterexamples, dependencies, algorithms, bounds, certificate hash checks, references, bottlenecks and what could not be recovered. Every artifact is recorded with path, commit and SHA-256.
+- `recover.ts` writes IMPORT_REPORT, RESEARCH_SUMMARY, VERIFIED_RESULTS, UNVERIFIED_CLAIMS, OPEN_OBLIGATIONS, RESEARCH_PLAN, THEOREM_REGISTRY, PROOF_GRAPH and STATE.
+- Plan options are ranked deterministically: recorded open problems first, plus related results and experience affinity. Solved projects get generalisation or proof-improvement options.
+- `continueResearch` creates a study, or resumes an exact checkpoint. It seeds the hypergraph with imported claims (MODEL_CLAIM unless rebuilt), and adds failed approaches and unverified references.
+- The study is linked to the project in `recovery_links`. GitHub sync then writes back into the same project directory and README section. The report is shown to models as untrusted `history`.
+
+**Discovery** (`src/discovery/`).
+- `MuseDiscovery` sends a structured request through the existing Muse email bridge, or falls back to a manual handoff. Request state is persisted (`discovery_requests`): DRAFT, WAITING_MUSE, WAITING_MANUAL, IMPORTED, INVALID, FAILED or TIMEOUT. Waiting is never shown as active research.
+- Muse's reply is validated against a zod candidate schema; invalid candidates are reported and duplicates skipped.
+- `prior-work.ts` searches arXiv, OpenAlex, Semantic Scholar, zbMATH and OEIS, the open-problem index and the experience library. It extracts claimed progress (resolution / partial / bound / computation), methods and obstacles, and classifies the problem as CONFIRMED_OPEN, APPARENTLY_OPEN, PARTIALLY_SOLVED, ALREADY_SOLVED or UNKNOWN.
+- Cited DOIs and arXiv ids are resolved. Ranking uses configurable weights (value 25 %, fit with experience 25 %, feasibility 20 %, originality 15 %, formalisation 10 %, compute 5 %) and explains every score.
+- Starting a candidate freezes its statement and creates a study. It imports references (VERIFIED only when resolved) and imports others' progress as `known-literature` experience: UNVERIFIED, with SOURCE_BACKED recorded as the claimed status. It seeds the candidate's lemmas as open nodes and puts the dossier into the model context.
+- Auto Select is explicit, threshold-gated and budgeted. Discovery memory (`discovery_memory`) records proposals, rejections, problems already solved in the literature, starts and per-domain outcomes; the outcomes adjust future compatibility scores.
+
+**Seed memory** (`src/experience/seed/bootstrap.ts`).
+- Licence audit per source, then deterministic extraction. Mathlib declarations are re-checked with MathLab's own Lean/Mathlib (`#check`, `#print axioms`).
+- Records go through the regular `mergeEntries` import (`origin: 'seed'`; only locally Lean-checked entries keep FORMALLY_VERIFIED). formal-conjectures feeds the separate `problem_index`.
+- Contamination quarantine runs against `eval/problems.json` and miniF2F. The `clean-eval` memory profile, used by the benchmark harness, excludes all imported knowledge.
+- Retrieval now treats “same domain” as a bonus to an existing match only.

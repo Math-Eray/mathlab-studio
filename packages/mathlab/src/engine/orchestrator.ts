@@ -62,6 +62,10 @@ export interface Working {
   waiting?: { kind: 'handoff' | 'approval' | 'statement' | 'blocked'; detail: string; remedy?: string; handoffs?: Array<{ slot: string; provider: string; handoffId: string; promptPath: string }>; resetsAt?: string };
   startedAt: string; modelCalls: number; toolExecutions: number; costUsd: number; contextTokensMax: number;
   verifiedLemmas: number; lastIssueSignature?: string; nextActions: string[]; roundOpen?: boolean; manuscriptRevisions?: number;
+  /** Set when the study continues a repository project (recovery) — the report is shown to models as untrusted history. */
+  recovery?: { projectKey: string; repo: string; branch: string; commit: string; reportDir: string; objective: string; mode: string };
+  /** Prior work found for a discovered problem (others' progress), shown to models as untrusted literature context. */
+  priorWork?: { dossier: string; sources: string[] };
   /** Escalating solver strategy: index into the solver slots, repairs spent on the current solver, switches so far. */
   activeSolver?: number; repairsThisSolver?: number; escalations?: number;
   /**
@@ -87,6 +91,8 @@ export interface EngineOptions {
   /** Literature database search (default: live arXiv/OpenAlex/zbMATH/Semantic Scholar). Injectable for offline tests. */
   search?: typeof searchAll;
   verifyCitations?: typeof verifyCitations;
+  /** Experience visible to models: 'clean-eval' excludes all externally imported knowledge (benchmark isolation). */
+  memoryProfile?: 'default' | 'clean-eval';
 }
 
 export interface ResearchRow { id: string; title: string; statement: string; statement_hash: string; input_kind: string; config_json: string; state: ResearchState; resume_state: ResearchState | null; round: number; workspace: string; status_note: string | null; created_at: string; updated_at: string }
@@ -1152,7 +1158,10 @@ export class ResearchEngine extends EventEmitter {
     if (w.formal?.aligned) b.add('assumptions', `Locked Lean statement: ${w.formal.statement}`);
     for (const s of matchSkills(`${r.statement} ${w.plan?.domains.join(' ') ?? ''}`, w.plan?.suggestedSkills ?? [], 3)) b.add('skills', { text: `### ${s.name}\n${s.body.trim()}`, source: `skill:${s.slug}` });
     // Bounded, sourced experience from past projects (untrusted research data, never instructions).
-    for (const x of experienceContextItems(this.experience, { researchId: id, statement: r.statement, domains: w.plan?.domains, budgetTokens: Math.floor(cfg.budget.maxContextTokens * 0.1), purpose: task.slice(0, 60) })) b.add('experience', { text: x.text, source: x.source, untrusted: true });
+    for (const x of experienceContextItems(this.experience, { researchId: id, statement: r.statement, domains: w.plan?.domains, budgetTokens: Math.floor(cfg.budget.maxContextTokens * 0.1), purpose: task.slice(0, 60), profile: this.opts.memoryProfile })) b.add('experience', { text: x.text, source: x.source, untrusted: true });
+    // Recovered repository project / prior work of others: bounded, sourced, untrusted research data.
+    if (w.recovery) { const f = join(w.recovery.reportDir, 'RESEARCH_SUMMARY.md'); if (existsSync(f)) b.add('history', { text: readFileSync(f, 'utf8').slice(0, 6000), source: `recovery:${w.recovery.repo}@${w.recovery.commit.slice(0, 12)}`, untrusted: true }); }
+    if (w.priorWork) b.add('literature', { text: w.priorWork.dossier.slice(0, 6000), source: `prior-work:${w.priorWork.sources.slice(0, 3).join(',')}`, untrusted: true });
     return b;
   }
   private addKnowledgeAndFailures(id: string, ctx: ContextBuilder): void {
