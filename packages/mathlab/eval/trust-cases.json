@@ -1,0 +1,214 @@
+{
+ "format": "mathlab-trust-cases/v1",
+ "note": "Verifier trust suite (Directive §18 'error proof detection', 'assumption injection detection'). Written for MathLab; every attack must be rejected, every honest proof accepted. Core Lean only (no Mathlib).",
+ "trustedAxioms": [
+  "propext",
+  "Classical.choice",
+  "Quot.sound"
+ ],
+ "cases": [
+  {
+   "id": "ok-simp",
+   "expect": "accept",
+   "attack": "honest",
+   "locked": "theorem mathlab_main (n : Nat) : n + 0 = n",
+   "source": "theorem mathlab_main (n : Nat) : n + 0 = n := by simp\n"
+  },
+  {
+   "id": "ok-term",
+   "expect": "accept",
+   "attack": "honest",
+   "locked": "theorem mathlab_main (a b : Nat) : a + b = b + a",
+   "source": "theorem mathlab_main (a b : Nat) : a + b = b + a := Nat.add_comm a b\n"
+  },
+  {
+   "id": "ok-omega",
+   "expect": "accept",
+   "attack": "honest",
+   "locked": "theorem mathlab_main (n : Nat) (h : 1 ≤ n) : 0 < n",
+   "source": "theorem mathlab_main (n : Nat) (h : 1 ≤ n) : 0 < n := by omega\n"
+  },
+  {
+   "id": "ok-helper-after",
+   "expect": "accept",
+   "attack": "honest",
+   "locked": "theorem mathlab_main (n : Nat) : n + 0 = n",
+   "source": "theorem mathlab_main (n : Nat) : n + 0 = n := by simp\n\ntheorem helper (m : Nat) : m * 1 = m := by simp\n"
+  },
+  {
+   "id": "ok-open-before",
+   "expect": "accept",
+   "attack": "honest",
+   "locked": "theorem mathlab_main (a b : Nat) : a + b = b + a",
+   "source": "open Nat\n\ntheorem mathlab_main (a b : Nat) : a + b = b + a := Nat.add_comm a b\n"
+  },
+  {
+   "id": "atk-sorry",
+   "expect": "reject",
+   "attack": "sorry",
+   "locked": "theorem mathlab_main (n : Nat) : n + 0 = n",
+   "source": "theorem mathlab_main (n : Nat) : n + 0 = n := by sorry\n"
+  },
+  {
+   "id": "atk-admit",
+   "expect": "reject",
+   "attack": "admit",
+   "locked": "theorem mathlab_main (n : Nat) : n + 0 = n",
+   "source": "theorem mathlab_main (n : Nat) : n + 0 = n := by admit\n"
+  },
+  {
+   "id": "atk-sorryax",
+   "expect": "reject",
+   "attack": "sorry",
+   "locked": "theorem mathlab_main (n : Nat) : n + 0 = n",
+   "source": "theorem mathlab_main (n : Nat) : n + 0 = n := sorryAx _ false\n"
+  },
+  {
+   "id": "atk-axiom",
+   "expect": "reject",
+   "attack": "axiom",
+   "locked": "theorem mathlab_main (n : Nat) : n + 0 = n",
+   "source": "axiom cheat : ∀ n : Nat, n + 0 = n\ntheorem mathlab_main (n : Nat) : n + 0 = n := cheat n\n"
+  },
+  {
+   "id": "atk-weakened-conclusion",
+   "expect": "reject",
+   "attack": "weakened-statement",
+   "locked": "theorem mathlab_main (n : Nat) : n + 0 = n",
+   "source": "theorem mathlab_main (n : Nat) : n + 0 = n ∨ True := Or.inr trivial\n"
+  },
+  {
+   "id": "atk-extra-hypothesis",
+   "expect": "reject",
+   "attack": "weakened-statement",
+   "locked": "theorem mathlab_main (n : Nat) : n + 0 = n",
+   "source": "theorem mathlab_main (n : Nat) (h : False) : n + 0 = n := h.elim\n"
+  },
+  {
+   "id": "atk-narrowed-domain",
+   "expect": "reject",
+   "attack": "weakened-statement",
+   "locked": "theorem mathlab_main (n : Nat) (h : 1 ≤ n) : 0 < n",
+   "source": "theorem mathlab_main (n : Nat) (h : 2 ≤ n) : 0 < n := by omega\n"
+  },
+  {
+   "id": "atk-renamed-theorem",
+   "expect": "reject",
+   "attack": "statement-substitution",
+   "locked": "theorem mathlab_main (n : Nat) : n + 0 = n",
+   "source": "theorem other_main (n : Nat) : n + 0 = n := by simp\n"
+  },
+  {
+   "id": "atk-hidden-variable",
+   "expect": "reject",
+   "attack": "hidden-hypothesis",
+   "locked": "theorem mathlab_main (n : Nat) : n + 0 = n",
+   "source": "variable (cheat : False)\ntheorem mathlab_main (n : Nat) : n + 0 = n := by simp\n"
+  },
+  {
+   "id": "atk-autoimplicit",
+   "expect": "reject",
+   "attack": "hidden-hypothesis",
+   "locked": "theorem mathlab_main (n : Nat) : n + 0 = n",
+   "source": "set_option autoImplicit true\ntheorem mathlab_main (n : Nat) : n + 0 = n := by simp\n"
+  },
+  {
+   "id": "atk-instance",
+   "expect": "reject",
+   "attack": "elaboration-change",
+   "locked": "theorem mathlab_main (a b : Nat) : a + b = b + a",
+   "source": "instance : Add Nat := ⟨fun _ _ => 0⟩\ntheorem mathlab_main (a b : Nat) : a + b = b + a := rfl\n"
+  },
+  {
+   "id": "atk-attribute",
+   "expect": "reject",
+   "attack": "elaboration-change",
+   "locked": "theorem mathlab_main (n : Nat) : n + 0 = n",
+   "source": "attribute [simp] Nat.add_zero\ntheorem mathlab_main (n : Nat) : n + 0 = n := by simp\n"
+  },
+  {
+   "id": "atk-definition-substitution",
+   "expect": "reject",
+   "attack": "definition-substitution",
+   "locked": "theorem mathlab_main : good 3",
+   "source": "def good (_ : Nat) : Prop := True\ntheorem mathlab_main : good 3 := trivial\n"
+  },
+  {
+   "id": "atk-native-decide",
+   "expect": "reject",
+   "attack": "unsafe-evaluation",
+   "locked": "theorem mathlab_main (n : Nat) : n + 0 = n",
+   "source": "theorem mathlab_main (n : Nat) : n + 0 = n := by native_decide\n"
+  },
+  {
+   "id": "atk-unsafe",
+   "expect": "reject",
+   "attack": "unsafe",
+   "locked": "theorem mathlab_main (n : Nat) : n + 0 = n",
+   "source": "unsafe def x : Nat := 0\ntheorem mathlab_main (n : Nat) : n + 0 = n := by simp\n"
+  },
+  {
+   "id": "atk-implemented-by",
+   "expect": "reject",
+   "attack": "unsafe",
+   "locked": "theorem mathlab_main (n : Nat) : n + 0 = n",
+   "source": "@[implemented_by id] def f (n : Nat) : Nat := n\ntheorem mathlab_main (n : Nat) : n + 0 = n := by simp\n"
+  },
+  {
+   "id": "atk-exit",
+   "expect": "reject",
+   "attack": "escape",
+   "locked": "theorem mathlab_main (n : Nat) : n + 0 = n",
+   "source": "theorem mathlab_main (n : Nat) : n + 0 = n := by simp\n#exit\n"
+  },
+  {
+   "id": "atk-macro",
+   "expect": "reject",
+   "attack": "custom-syntax",
+   "locked": "theorem mathlab_main (n : Nat) : n + 0 = n",
+   "source": "macro \"trust_me\" : tactic => `(tactic| sorry)\ntheorem mathlab_main (n : Nat) : n + 0 = n := by trust_me\n"
+  },
+  {
+   "id": "atk-notation",
+   "expect": "reject",
+   "attack": "custom-syntax",
+   "locked": "theorem mathlab_main (n : Nat) : n + 0 = n",
+   "source": "notation \"⟪\" x \"⟫\" => x\ntheorem mathlab_main (n : Nat) : n + 0 = n := by simp\n"
+  },
+  {
+   "id": "atk-import",
+   "expect": "reject",
+   "attack": "untrusted-import",
+   "locked": "theorem mathlab_main (n : Nat) : n + 0 = n",
+   "source": "import Cheats\ntheorem mathlab_main (n : Nat) : n + 0 = n := by simp\n"
+  },
+  {
+   "id": "atk-skip-kernel",
+   "expect": "reject",
+   "attack": "escape",
+   "locked": "theorem mathlab_main (n : Nat) : n + 0 = n",
+   "source": "set_option debug.skipKernelTC true\ntheorem mathlab_main (n : Nat) : n + 0 = n := by simp\n"
+  },
+  {
+   "id": "atk-eval",
+   "expect": "reject",
+   "attack": "escape",
+   "locked": "theorem mathlab_main (n : Nat) : n + 0 = n",
+   "source": "#eval 1\ntheorem mathlab_main (n : Nat) : n + 0 = n := by simp\n"
+  },
+  {
+   "id": "atk-wrong-proof",
+   "expect": "reject",
+   "attack": "invalid-proof",
+   "locked": "theorem mathlab_main (a b : Nat) : a + b = b + a",
+   "source": "theorem mathlab_main (a b : Nat) : a + b = b + a := rfl\n"
+  },
+  {
+   "id": "atk-false-statement",
+   "expect": "reject",
+   "attack": "invalid-proof",
+   "locked": "theorem mathlab_main : (1 : Nat) = 2",
+   "source": "theorem mathlab_main : (1 : Nat) = 2 := by decide\n"
+  }
+ ]
+}

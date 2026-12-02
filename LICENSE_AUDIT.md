@@ -11,7 +11,7 @@ Builds on `LICENSE_REVIEW.md` (v1). Date 2026-12-01.
 | Lean 4, Mathlib | Apache-2.0 | upstream repos | none for invocation; notice if vendored (not vendored) | OK |
 | SymPy, mpmath / z3-solver | BSD-3-Clause / MIT | PyPI metadata | none for invocation | OK |
 | Evaluation problems (`eval/problems.json`) | MathLab's own | written 2026-12-01, note in file | — | OK |
-| Candidate external benchmarks | miniF2F-lean4 MIT · ProofNet MIT · formal-conjectures Apache-2.0 | LICENSE files read 2026-12-01 | attribution; keep their licence files with any copy | usable |
+| Candidate external benchmarks | miniF2F-lean4 MIT · ProofNet MIT · formal-conjectures Apache-2.0 | LICENSE files read 2026-12-01 | attribution; keep their licence files with any copy | usable — miniF2F-lean4 imported in Phase 5 with its LICENSE and provenance (THIRD_PARTY_NOTICES) |
 | PutnamBench, `openai/miniF2F` | no LICENSE file at repo root | read 2026-12-01 | — | **blocked until verified** |
 | Ideas from closed or non-permissive systems (AlphaProof, Aristotle, Gauss, AI Scientist licence) | — | COMPETITIVE_RESEARCH.md | no code reuse; cite papers when an idea is used | in force (D-007) |
 

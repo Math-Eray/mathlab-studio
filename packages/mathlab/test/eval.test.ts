@@ -14,7 +14,7 @@ const quiet = () => {};
 afterEach(() => { delete process.env.MATHLAB_EVAL; });
 
 describe('problem bank', () => {
-  const bank = loadBank();
+  const bank = loadBank(new URL('../eval/problems.json', import.meta.url).pathname); // MathLab's own bank (datasets are tested in arena.test.ts)
   it('has 15 problems: 5 intro, 5 medium, 5 with Lean statements; suites are consistent', () => {
     expect(bank.problems).toHaveLength(15);
     for (const d of ['intro', 'medium', 'lean']) expect(bank.problems.filter((p) => p.difficulty === d)).toHaveLength(5);

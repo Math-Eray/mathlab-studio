@@ -5,6 +5,8 @@
  *  - API mode: only API providers.
  * There is no automatic fallback of any kind: an unavailable slot pauses its node.
  */
+import { productionParams, type StrategyParams } from '../evolution/release.ts';
+type StrategyDefaults = Omit<StrategyParams, 'solverStrategy' | 'maxLemmaAttempts'>;
 import { join } from 'node:path';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { ClaudeCliProvider } from './claude-cli.ts';
@@ -67,11 +69,13 @@ export function loadSettings(): MathlabSettings {
  * A final-review list that names a slot missing from the study's roster is dropped (the study then uses
  * the original triple rule) rather than blocking a study at its last step.
  */
-export function policyFrom(b: { solverStrategy?: 'parallel' | 'escalate'; finalReviewers?: string[]; slots?: unknown }, s: MathlabSettings): { solverStrategy?: 'parallel' | 'escalate'; finalReviewers?: string[] } {
+export function policyFrom(b: { solverStrategy?: 'parallel' | 'escalate'; finalReviewers?: string[]; slots?: unknown }, s: MathlabSettings, strategy: StrategyParams = productionParams()): StrategyDefaults & { solverStrategy?: 'parallel' | 'escalate'; finalReviewers?: string[] } {
   const slots = (Array.isArray(b.slots) ? b.slots : s.defaultSlots) as Array<{ slot?: unknown; role?: unknown }>;
   const finals = new Set(slots.filter((x) => x.role === 'final-reviewer').map((x) => String(x.slot)));
   const fr = b.finalReviewers ?? s.finalReviewers;
-  return { solverStrategy: b.solverStrategy ?? s.solverStrategy, finalReviewers: fr && fr.every((x) => finals.has(x)) ? fr : undefined };
+  // Phase 5b: a released (human-approved) strategy supplies defaults below the request and above Settings.
+  const { maxLemmaAttempts: _m, solverStrategy: st, ...rest } = strategy;
+  return { ...rest, solverStrategy: b.solverStrategy ?? st ?? s.solverStrategy, finalReviewers: fr && fr.every((x) => finals.has(x)) ? fr : undefined };
 }
 export function saveSettings(s: MathlabSettings): void { ensureDir(mathlabHome()); writeFileSync(settingsPath(), JSON.stringify(s, null, 2)); }
 
