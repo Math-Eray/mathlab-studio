@@ -16,7 +16,9 @@ export const TRANSITIONS: Record<ResearchState, ResearchState[]> = {
   CANDIDATE_SELECTION: ['COUNTEREXAMPLE_SEARCH', 'PARALLEL_PROVING', 'PARTIAL_RESULT'],
   COUNTEREXAMPLE_SEARCH: ['ADVERSARIAL_REVIEW', 'REFUTED', 'CANDIDATE_SELECTION'],
   ADVERSARIAL_REVIEW: ['FORMAL_VERIFICATION', 'MANUSCRIPT_GENERATION', 'PROOF_REPAIR', 'REFUTED', 'PARTIAL_RESULT'],
-  PROOF_REPAIR: ['COUNTEREXAMPLE_SEARCH', 'ADVERSARIAL_REVIEW', 'PARTIAL_RESULT', 'PARALLEL_PROVING'], // → PARALLEL_PROVING only when an escalating solver strategy switches solvers
+  PROOF_REPAIR: ['COUNTEREXAMPLE_SEARCH', 'ADVERSARIAL_REVIEW', 'PARTIAL_RESULT', 'PARALLEL_PROVING', 'LEMMA_PROVING'], // → PARALLEL_PROVING only when an escalating solver strategy switches solvers; → LEMMA_PROVING only under the best-first scheduler (local repair)
+  LEMMA_PROVING: ['LEMMA_REVIEW', 'LEMMA_PROVING', 'PROOF_REPAIR', 'PARTIAL_RESULT'],
+  LEMMA_REVIEW: ['LEMMA_PROVING', 'FORMAL_VERIFICATION', 'MANUSCRIPT_GENERATION', 'PROOF_REPAIR', 'PARTIAL_RESULT'],
   FORMAL_VERIFICATION: ['MANUSCRIPT_GENERATION', 'FORMAL_VERIFICATION', 'PROOF_REPAIR', 'PARTIAL_RESULT'],
   MANUSCRIPT_GENERATION: ['FINAL_REVIEW'],
   FINAL_REVIEW: ['NOVELTY_AUDIT', 'MANUSCRIPT_GENERATION', 'PROOF_REPAIR', 'PARTIAL_RESULT'],
@@ -45,6 +47,8 @@ export const WORKFLOW_NODES: Array<{ id: ResearchState; label: string; group: st
   { id: 'COUNTEREXAMPLE_SEARCH', label: 'Counterexample Search', group: 'prove' },
   { id: 'ADVERSARIAL_REVIEW', label: 'Claude Review', group: 'review' },
   { id: 'PROOF_REPAIR', label: 'Proof Repair', group: 'review' },
+  { id: 'LEMMA_PROVING', label: 'Lemma Proving', group: 'prove' },
+  { id: 'LEMMA_REVIEW', label: 'Lemma Review', group: 'review' },
   { id: 'FORMAL_VERIFICATION', label: 'Formal Verification', group: 'formal' },
   { id: 'MANUSCRIPT_GENERATION', label: 'Manuscript', group: 'paper' },
   { id: 'FINAL_REVIEW', label: 'Final Review', group: 'review' },

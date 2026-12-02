@@ -77,7 +77,7 @@ export interface ExecuteResult {
   /** List-price equivalent reported by the CLI on subscription (informational, not billed). */
   listPriceUsd?: number;
   durationMs: number;
-  provenance: 'live-call' | 'manual-handoff' | 'mock';
+  provenance: 'live-call' | 'manual-handoff' | 'mock' | 'derived'; // derived: assembled by the program (e.g. a merged candidate), no model call
   usage?: UsageStatus;
 }
 

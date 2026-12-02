@@ -99,3 +99,20 @@ candidate on a new branch (one call fewer, decision logged, both establish the s
 alternative `best-first` repairs like v1; a branch budget of 1 stops the research (`scheduler.exhausted`); rollback via
 the API restores the decision snapshot and is ledgered; rollback refused while running. `hypergraph.test.ts` (+2):
 revision re-verifies only dependents; rollback reproduces the snapshot hash and can be undone.
+
+## Phase 3a — context engine, local repair, strategy memory, 2026-12-01 (branch `mathlab-2.0/phase-3`)
+
+| Check | Result |
+|---|---|
+| `npm run test:mathlab` | 150 passed, 1 skipped |
+| `npm run typecheck`, `npm run build` | pass |
+
+New tests (`lemma-search.test.ts`, 13): context engine keeps protected items, adds only established premises,
+includes failed attempts, tracks undefined symbols, raises ContextOverflow instead of truncating; strategy memory
+exclusion/deprioritisation/ranking and counterexample-first; local repair proves + reviews only the flagged lemma and
+merges (no full repair, one adversarial review); a rejected lemma proof rotates strategy with the failure in context;
+a suspected-false lemma gets a counterexample hunt, a sandbox-confirmed one refutes the lemma and falls back to repair
+(theorem not refuted); "no counterexample" → Experiment without evidence; attempt limit → fallback and not offered
+again; non-local objection → v1 repair; v1-linear never does lemma work; S-8 pinned; measured context sizes
+(477 vs 1,760 tokens, same calls). Scheduler tests now use a proof-step objection so they keep testing repair vs
+alternatives.

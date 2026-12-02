@@ -24,6 +24,9 @@ import { ActionLedger, ENGINE_POLICY_VERSION } from './actions.ts';
 import { ResearchGraphRecorder } from './research-graph.ts';
 import { BestFirstPolicy, decide } from './scheduler.ts';
 import { BranchManager, BranchBudgetExceeded } from './branches.ts';
+import { StrategyMemory, suspectsFalse, COUNTEREXAMPLE_STRATEGY } from './strategies.ts';
+import { buildNodeContext, ContextOverflow } from '../context/math-context.ts';
+import { canonicalStatement } from '../memory/hypergraph.ts';
 import { runPython } from '../tools/python.ts';
 import { verifyLean, THEOREM_NAME } from '../tools/lean.ts';
 import { summarizeLeanFailure } from '../tools/lean-diagnostics.ts';
@@ -35,7 +38,7 @@ import { verifyCitations } from '../literature/citations.ts';
 import { writeManuscript, exportPackage, manuscriptProblems, compilePdf, renderManuscriptTex, manuscriptLeanFacts } from '../export/package.ts';
 import { applyReviewRules, checkManuscriptMechanics, generatedSectionProblems, quotedStatementProblems, MechanicalCheckError, MECHANICAL_REVIEW_RULE, RESOLVED_ISSUE_RULE, type AdjustedIssue, type ResolvedIssue } from './mechanical.ts';
 import {
-  AlignmentOutput, CandidateOutput, FormalizationOutput, LiteratureRecord, ManuscriptOutput, NoveltyOutput, PlanOutput, ProblemInput, ResearchConfig, ReviewOutput,
+  AlignmentOutput, CandidateOutput, FormalizationOutput, LemmaAttemptOutput, LiteratureRecord, ManuscriptOutput, NoveltyOutput, PlanOutput, ProblemInput, ResearchConfig, ReviewOutput,
   TERMINAL_STATES, type AgentSlot, type ResearchState,
 } from '../types.ts';
 import { canonicalJson, extractJson, newId, nowIso, parseWith, sha256 } from '../util/core.ts';
@@ -55,6 +58,16 @@ export interface Working {
   verifiedLemmas: number; lastIssueSignature?: string; nextActions: string[]; roundOpen?: boolean; manuscriptRevisions?: number;
   /** Escalating solver strategy: index into the solver slots, repairs spent on the current solver, switches so far. */
   activeSolver?: number; repairsThisSolver?: number; escalations?: number;
+  /**
+   * Phase 3a local repair: the referee's objections all point at these lemmas of the failed route. They are proved and
+   * reviewed one at a time (strategy by strategy); the rest of the candidate is kept and the result merged back.
+   */
+  lemmaWork?: {
+    failedRoute: string; localRoute: string; candidate: string; review: string; slot: string; branch: string;
+    queue: string[]; attempts: number; suspectFalse: boolean; issues: Record<string, string[]>;
+    current?: { node: string; strategy: string; proof: string; usesAssumptions: string[] };
+    patched: Record<string, { proof: string; strategy: string; review: string }>;
+  };
 }
 
 type HandoffRef = { slot: string; provider: string; handoffId: string; promptPath: string };
@@ -237,6 +250,8 @@ export class ResearchEngine extends EventEmitter {
       case 'COUNTEREXAMPLE_SEARCH': return this.counterexampleSearch(id, signal);
       case 'ADVERSARIAL_REVIEW': return this.adversarialReview(id, signal);
       case 'PROOF_REPAIR': return this.repair(id, signal);
+      case 'LEMMA_PROVING': return this.lemmaProving(id, signal);
+      case 'LEMMA_REVIEW': return this.lemmaReview(id, signal);
       case 'FORMAL_VERIFICATION': return this.formalVerification(id, signal);
       case 'MANUSCRIPT_GENERATION': return this.manuscript(id, signal);
       case 'FINAL_REVIEW': return this.finalReview(id, signal);
@@ -805,7 +820,8 @@ export class ResearchEngine extends EventEmitter {
     bm.adopt(w.branchId, cfg.budget.maxActionsPerBranch, rec.g);
     const routeBranch = (route: string) => this.store.get<{ branch_id: string }>('SELECT branch_id FROM candidates WHERE id = ?', JSON.parse(rec.g.route(route)!.payload_json).candidate)?.branch_id ?? w.branchId;
     const exhausted = bm.exhausted();
-    const ctx = { g: rec.g, failedRoute: failed, remainingCalls: cfg.budget.maxModelCalls - (this.store.counters(id).modelCalls ?? 0), exhaustedBranches: new Set<string>() };
+    const loc = this.localizedIssues(id, failed);
+    const ctx = { g: rec.g, failedRoute: failed, remainingCalls: cfg.budget.maxModelCalls - (this.store.counters(id).modelCalls ?? 0), exhaustedBranches: new Set<string>(), localized: loc ? { premises: loc.premises, priorAttempts: loc.priorAttempts, exhausted: loc.exhausted } : undefined };
     // A repair is charged to the failed candidate's branch: hide it if that branch is used up.
     const snap = rec.g.snapshot(`before scheduler decision on ${failed}`);
     const d = decide(ctx, BestFirstPolicy);
@@ -817,6 +833,20 @@ export class ResearchEngine extends EventEmitter {
       try { bm.charge(routeBranch(chosen.route)); } catch (e) { if (e instanceof BranchBudgetExceeded) return 'PARTIAL_RESULT'; throw e; }
       return null;
     }
+    if (chosen.kind === 'PROVE_PREMISE' && loc) {
+      const branch = routeBranch(chosen.route);
+      try { bm.charge(branch); } catch (e) { if (e instanceof BranchBudgetExceeded) return 'PARTIAL_RESULT'; throw e; }
+      // The referee accepted everything but the flagged lemmas: a new route keeps those premises and the inference
+      // step at REVIEWED (same standard as a PASS) and waits for the flagged lemmas to be proved and reviewed.
+      const fr = rec.g.route(failed)!;
+      for (const p of fr.premises) if (!loc.premises.includes(p)) rec.g.setDirectEvidence(p, 'REVIEWED', loc.review);
+      const localRoute = rec.g.addRoute({ target: fr.target, premises: fr.premises, label: `Local repair of ${fr.label}`, strategy: fr.strategy ?? undefined, step: { level: 'REVIEWED', ref: loc.review }, branchId: fr.branch_id ?? undefined, payload: { candidate: w.selectedCandidate, localRepairOf: failed, review: loc.review, flagged: loc.premises } });
+      const cand = this.store.get<Row>('SELECT slot FROM candidates WHERE id = ?', w.selectedCandidate)!;
+      w.lemmaWork = { failedRoute: failed, localRoute, candidate: w.selectedCandidate!, review: loc.review, slot: String(cand.slot), branch, queue: [...loc.premises], attempts: 0, suspectFalse: loc.suspectFalse, issues: loc.issues, patched: {} };
+      this.store.saveWorking(id, w);
+      this.event(id, 'scheduler.local_repair', { failedRoute: failed, localRoute, lemmas: loc.premises.map((p) => rec.g.node(p)?.label) });
+      return 'LEMMA_PROVING';
+    }
     // Review the alternative on its own branch (bounded by the branch expansion budget).
     const alt = JSON.parse(rec.g.route(chosen.route)!.payload_json).candidate as string;
     const branch = bm.open({ parent: w.branchId, kind: 'alternative', note: `alternative route ${chosen.route} after ${failed} failed review`, statement: r.statement, statementHash: r.statement_hash, focusRoute: chosen.route, maxActions: cfg.budget.maxActionsPerBranch, maxBranches: cfg.budget.maxBranches, g: rec.g });
@@ -827,6 +857,142 @@ export class ResearchEngine extends EventEmitter {
     this.store.saveWorking(id, w);
     this.event(id, 'scheduler.switched', { from: failed, to: chosen.route, candidate: alt, branch });
     return 'COUNTEREXAMPLE_SEARCH';
+  }
+
+  /**
+   * Map the latest adversarial review of the selected candidate onto the failed route's premises. Returns null unless
+   * every non-minor issue names a lemma of the candidate (then the objection is local).
+   */
+  private localizedIssues(id: string, failedRoute: string): { premises: string[]; review: string; issues: Record<string, string[]>; suspectFalse: boolean; priorAttempts: number; exhausted: boolean } | null {
+    const w = this.working(id); const cfg = this.config(id); const g = this.graph(id).g;
+    const rv = this.store.get<Row>("SELECT id FROM reviews WHERE research_id = ? AND kind = 'adversarial' AND artifact_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1", id, w.selectedCandidate);
+    if (!rv) return null;
+    const issues = this.store.all<Row>("SELECT * FROM issues WHERE review_id = ? AND severity <> 'MINOR' AND status <> 'DUPLICATE'", rv.id);
+    if (!issues.length) return null;
+    const c = JSON.parse(String(this.store.get<Row>('SELECT json FROM candidates WHERE id = ?', w.selectedCandidate)!.json)) as z.infer<typeof CandidateOutput>;
+    const route = g.route(failedRoute)!;
+    const byLemma = new Map<string, string>(); // lemma local id → premise node
+    for (const l of c.lemmas) { const h = sha256(canonicalStatement(l.statement)); const p = route.premises.find((x) => g.node(x)?.canon_hash === h); if (p) byLemma.set(l.id, p); }
+    const premises = new Set<string>(); const texts: Record<string, string[]> = {};
+    for (const i of issues) {
+      const loc = String(i.location);
+      const hit = [...byLemma].find(([lid]) => loc === lid || new RegExp(`(^|[^A-Za-z0-9_])${lid.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')}([^A-Za-z0-9_]|$)`).test(loc));
+      if (!hit) return null; // an objection outside the lemmas: not local
+      premises.add(hit[1]); (texts[hit[1]] ??= []).push(`[${i.severity} ${i.category}] at ${loc}: ${i.description}\nEvidence: ${i.evidence}\nRequired repair: ${i.required_repair}`);
+    }
+    const sm = new StrategyMemory(this.store);
+    const prior = [...premises].reduce((n, p) => n + sm.attempts(id, p).filter((a) => a.outcome !== 'success').length, 0);
+    const exhausted = [...premises].some((p) => sm.attempts(id, p).filter((a) => a.outcome !== 'success').length >= cfg.budget.maxLemmaAttempts);
+    return { premises: [...premises], review: String(rv.id), issues: texts, suspectFalse: suspectsFalse(issues.map((i) => ({ category: String(i.category), description: String(i.description) }))), priorAttempts: prior, exhausted };
+  }
+
+  /** Back to the full repair of the candidate (v1 path); the scheduler will not offer this local repair again. */
+  private abandonLemmaWork(id: string, reason: string): ResearchState {
+    const w = this.working(id); const lw = w.lemmaWork;
+    if (lw) { const g = this.graph(id).g; const r = g.route(lw.localRoute); if (r && r.status !== 'FAILED' && r.status !== 'STALE') g.failRoute(lw.localRoute, reason); }
+    w.lemmaWork = undefined; this.store.saveWorking(id, w);
+    this.event(id, 'lemma.abandoned', { reason });
+    return 'PROOF_REPAIR';
+  }
+
+  private async lemmaProving(id: string, signal: AbortSignal): Promise<ResearchState> {
+    const w = this.working(id); const cfg = this.config(id); const r = this.research(id); const lw = w.lemmaWork;
+    if (!lw || !lw.queue.length) return this.abandonLemmaWork(id, 'no lemma work');
+    const rec = this.graph(id); const g = rec.g; const node = lw.queue[0]!; const n = g.node(node)!;
+    if (n.status === 'REFUTED') return this.abandonLemmaWork(id, `lemma ${n.label} was refuted`);
+    const sm = new StrategyMemory(this.store);
+    if (sm.attempts(id, node).filter((a) => a.outcome !== 'success').length >= cfg.budget.maxLemmaAttempts) return this.abandonLemmaWork(id, `lemma ${n.label}: ${cfg.budget.maxLemmaAttempts} attempts failed`);
+    const domain = w.plan?.domains[0] ?? 'general';
+    const ranked = sm.rank({ researchId: id, nodeId: node, canonHash: n.canon_hash, signatureHash: n.signature_hash, domain, suspectFalse: lw.suspectFalse });
+    if (!ranked.length) return this.abandonLemmaWork(id, `lemma ${n.label}: every strategy failed`);
+    const strategy = ranked[0]!.strategy;
+    const hunting = strategy === COUNTEREXAMPLE_STRATEGY;
+    this.event(id, 'lemma.strategy', { lemma: n.label, node, strategy, ranked: ranked.slice(0, 5) });
+    let nc;
+    try {
+      nc = buildNodeContext({ g, nodeId: node, originalStatement: r.statement, statementHash: r.statement_hash, plan: w.plan, budgetTokens: cfg.budget.maxContextTokens, issues: lw.issues[node],
+        task: hunting ? 'Search for a counterexample to the TARGET lemma (it is a lemma of a candidate proof of the original statement).' : `Prove the TARGET lemma using the strategy: ${strategy}. It is a lemma of a candidate proof of the original statement; the referee objected to its previous proof (see open review issues).` });
+    } catch (e) { if (e instanceof ContextOverflow) return this.abandonLemmaWork(id, e.message); throw e; }
+    this.event(id, 'context.built', { node, tokens: nc.built.tokens, undefinedSymbols: nc.symbols.undefined, provenance: nc.provenance.length });
+    const slot = this.slotOrNull(id, lw.slot) ?? this.slotsFor(id, 'solver')[0]!;
+    const { value } = await this.callModel(id, 'LEMMA_PROVING', slot, SYSTEM[hunting ? 'counterexample-hunter' : 'lemma-prover']!, nc.builder, LemmaAttemptOutput, signal, { salt: `${node}:${strategy}:${lw.attempts}` });
+    const record = (outcome: 'success' | 'fail' | 'refuted' | 'no-counterexample', ref?: string) => sm.record({ researchId: id, nodeId: node, canonHash: n.canon_hash, signatureHash: n.signature_hash, domain, strategy, slot: slot.slot, outcome, evidenceRef: ref });
+
+    if (value.status === 'disproved' || hunting) {
+      // Disproof only counts when a sandboxed computation confirms it.
+      const runs = [];
+      for (const comp of value.computations.slice(0, 4)) { this.bumpTool(id); runs.push(await this.tool(id, 'SYMPY', { codeHash: sha256(comp.sympy), purpose: comp.purpose, lemma: node }, () => runPython(comp.sympy, { timeoutMs: 60_000, signal }), { versions: (x) => x.versions, output: ({ ok, stdout, stderr, code, timedOut, codeHash, isolation }) => ({ ok, stdout, stderr, code, timedOut, codeHash, isolation }), ok: (x) => x.ok, evidence: 'computational' })); }
+      const confirmed = runs.find((x) => x.ok && /COUNTEREXAMPLE_CONFIRMED/.test(x.stdout));
+      if (value.status === 'disproved' && confirmed) {
+        g.refute(node, { statement: value.counterexample ?? value.notes, level: 'COMPUTATIONAL', ref: `sympy:${confirmed.codeHash}`, payload: { strategy } });
+        record('refuted', confirmed.codeHash);
+        this.store.addFailure({ researchId: id, branchId: w.branchId, kind: 'counterexample', description: `lemma ${n.label} is false: ${value.counterexample ?? ''}`, reason: 'sandboxed computation confirmed the counterexample', verificationStatus: 'VERIFIED', related: [lw.candidate] });
+        return this.abandonLemmaWork(id, `lemma ${n.label} refuted by a confirmed counterexample`);
+      }
+      if (hunting || value.status === 'no-counterexample') {
+        const ex = g.addNode({ kind: 'Experiment', label: `Counterexample search on ${n.label}`, statement: value.notes || 'no counterexample found', payload: { strategy, computations: runs.map((x) => ({ ok: x.ok, codeHash: x.codeHash })), note: 'evidence about the searched cases only' } }).id;
+        g.addEdge(ex, node, 'supports');
+        record('no-counterexample');
+        w.lemmaWork = { ...lw, attempts: lw.attempts + 1, suspectFalse: false }; this.store.saveWorking(id, w);
+        return 'LEMMA_PROVING';
+      }
+    }
+    if (value.status !== 'proved' || !value.proof.trim()) {
+      record('fail');
+      const fa = g.addNode({ kind: 'FailedAttempt', label: `Failed: ${strategy} on ${n.label}`, statement: value.notes || `${strategy}: no proof`, payload: { strategy, lemma: node } }).id;
+      g.addEdge(fa, node, 'attempted');
+      w.lemmaWork = { ...lw, attempts: lw.attempts + 1 }; this.store.saveWorking(id, w);
+      return 'LEMMA_PROVING';
+    }
+    w.lemmaWork = { ...lw, current: { node, strategy, proof: value.proof, usesAssumptions: value.usesAssumptions } }; this.store.saveWorking(id, w);
+    return 'LEMMA_REVIEW';
+  }
+
+  private async lemmaReview(id: string, signal: AbortSignal): Promise<ResearchState> {
+    const w = this.working(id); const cfg = this.config(id); const r = this.research(id); const lw = w.lemmaWork;
+    if (!lw?.current) return this.abandonLemmaWork(id, 'no lemma proof to review');
+    const rec = this.graph(id); const g = rec.g; const cur = lw.current; const n = g.node(cur.node)!;
+    const nc = buildNodeContext({ g, nodeId: cur.node, originalStatement: r.statement, statementHash: r.statement_hash, plan: w.plan, budgetTokens: cfg.budget.maxContextTokens,
+      task: `Referee this proof of the TARGET lemma only (strategy: ${cur.strategy}). Report every gap with its exact location. A lemma proof that relies on anything not stated as a hypothesis or verified knowledge is not complete.` });
+    nc.builder.add('dependencies', { text: `Proof under review:\n${cur.proof}\n\nAssumptions it says it uses: ${cur.usesAssumptions.join('; ') || 'none listed'}`, source: `lemma-proof:${cur.node}`, untrusted: true });
+    const reviewer = this.slot(id, 'reviewer');
+    const { value: raw, result } = await this.callModel(id, 'LEMMA_REVIEW', reviewer, SYSTEM.reviewer!, nc.builder, ReviewOutput, signal, { freshSession: true, salt: sha256(cur.proof) });
+    const ruled = applyReviewRules(raw, { resolved: [], mechanicalVerified: false, sim: Retriever.similarity });
+    const reviewId = this.saveReview(id, 'lemma', reviewer, result, 'lemma', cur.node, sha256(cur.proof), ruled.verdict, raw, ruled.issues, ruled.adjustments);
+    const sm = new StrategyMemory(this.store); const domain = w.plan?.domains[0] ?? 'general';
+    const record = (outcome: 'success' | 'fail') => sm.record({ researchId: id, nodeId: cur.node, canonHash: n.canon_hash, signatureHash: n.signature_hash, domain, strategy: cur.strategy, slot: lw.slot, outcome, evidenceRef: reviewId });
+    if (ruled.verdict !== 'PASS') {
+      record('fail');
+      const fa = g.addNode({ kind: 'FailedAttempt', label: `Rejected: ${cur.strategy} proof of ${n.label}`, statement: raw.summary, payload: { strategy: cur.strategy, lemma: cur.node, review: reviewId } }).id;
+      g.addEdge(fa, cur.node, 'attempted');
+      const issues = ruled.issues.filter((i) => i.severity !== 'MINOR').map((i) => `[${i.severity} ${i.category}] at ${i.location}: ${i.description}\nRequired repair: ${i.requiredRepair}`);
+      w.lemmaWork = { ...lw, current: undefined, attempts: lw.attempts + 1, issues: { ...lw.issues, [cur.node]: issues } }; this.store.saveWorking(id, w);
+      return 'LEMMA_PROVING';
+    }
+    record('success');
+    g.setDirectEvidence(cur.node, 'REVIEWED', reviewId);
+    const patched = { ...lw.patched, [cur.node]: { proof: cur.proof, strategy: cur.strategy, review: reviewId } };
+    const queue = lw.queue.slice(1);
+    if (queue.length) { w.lemmaWork = { ...lw, queue, current: undefined, attempts: 0, patched }; this.store.saveWorking(id, w); return 'LEMMA_PROVING'; }
+
+    // All flagged lemmas proved and reviewed: merge into a new candidate (no model call) carried by the local route.
+    const old = this.store.get<Row>('SELECT * FROM candidates WHERE id = ?', lw.candidate)!;
+    const c = JSON.parse(String(old.json)) as z.infer<typeof CandidateOutput>;
+    const merged: z.infer<typeof CandidateOutput> = {
+      ...c,
+      lemmas: c.lemmas.map((l) => { const p = Object.entries(patched).find(([nid]) => g.node(nid)?.canon_hash === sha256(canonicalStatement(l.statement))); return p ? { ...l, proof: p[1].proof, status: 'proved' as const } : l; }),
+      approachesTried: [...c.approachesTried, ...Object.entries(patched).map(([nid, p]) => ({ approach: `${p.strategy} proof of ${g.node(nid)?.label}`, outcome: `accepted by the referee (review ${p.review})`, failed: false }))],
+    };
+    const slot = this.slotOrNull(id, String(old.slot)) ?? this.slotsFor(id, 'solver')[0]!;
+    const cid = this.saveCandidate(id, slot, merged, { text: '', tokens: 0, costUsd: 0, durationMs: 0, provenance: 'derived', reportedModel: 'merge' } as ExecuteResult, lw.candidate, { route: lw.localRoute });
+    this.store.run('UPDATE candidates SET status = ? WHERE id = ?', 'REVIEW_PASSED', cid);
+    for (const i of this.store.all<Row>("SELECT id FROM issues WHERE research_id = ? AND status = 'OPEN' AND review_id = ?", id, lw.review)) this.store.run("UPDATE issues SET status = 'ADDRESSED', resolved_by = ? WHERE id = ?", cid, i.id);
+    const fresh = this.working(id);
+    fresh.selectedCandidate = cid; fresh.lemmaWork = undefined; fresh.formalAttempts = 0; fresh.lastLeanErrors = []; fresh.manuscriptRevisions = 0; fresh.stagnation = 0;
+    this.store.saveWorking(id, fresh);
+    this.event(id, 'lemma.merged', { candidate: cid, from: lw.candidate, route: lw.localRoute, lemmas: Object.keys(patched).map((x) => g.node(x)?.label), mainEstablished: g.isEstablished(rec.refs()!.main) });
+    const wantLean = cfg.mode === 'strict-formal' || (!!fresh.formal?.aligned);
+    return wantLean ? 'FORMAL_VERIFICATION' : 'MANUSCRIPT_GENERATION';
   }
 
   /**
@@ -913,7 +1079,7 @@ export class ResearchEngine extends EventEmitter {
     for (const h of this.retriever.literatureForContext(`${r.title} ${r.statement}`, id, 8)) ctx.add('literature', { text: `${h.title} [${h.status}]\n${h.text.slice(0, 800)}`, source: h.id, untrusted: true });
   }
 
-  private saveCandidate(id: string, slot: AgentSlot, c: z.infer<typeof CandidateOutput>, result: ExecuteResult, parent?: string): string {
+  private saveCandidate(id: string, slot: AgentSlot, c: z.infer<typeof CandidateOutput>, result: ExecuteResult, parent?: string, graphOpts?: { route?: string }): string {
     const w = this.working(id); const r = this.research(id);
     const cid = newId('cand');
     const artifactHash = sha256(canonicalJson(c));
@@ -926,7 +1092,7 @@ export class ResearchEngine extends EventEmitter {
     for (const s of c.proofSteps) for (const d of s.dependsOn) { const a = local.get(s.id), b = local.get(d); if (a && b) { try { graph.addEdge(a, b, 'DEPENDS_ON'); } catch (e) { this.event(id, 'proof.circular', { candidate: cid, step: s.id, dep: d, error: (e as Error).message }); } } }
     for (const [, nid] of local) { try { graph.addEdge(w.mainNodeId, nid, 'DERIVED_FROM'); } catch { /* ignore */ } }
     if (graph.node(w.mainNodeId)?.status === 'NOT_STARTED') graph.setStatus(w.mainNodeId, 'UNPROVED');
-    this.graph(id).candidate(cid, c, slot.slot, parent, w.branchId);
+    this.graph(id).candidate(cid, c, slot.slot, parent, w.branchId, graphOpts?.route);
     this.store.addKnowledge({ scope: 'project', researchId: id, kind: 'candidate-claim', title: `Candidate ${cid} (${slot.slot})`, content: `${c.verdictOnStatement}: ${c.proofLatex.slice(0, 2000)}`, status: 'MODEL_CLAIMED', source: slot.provider, provenance: { candidate: cid, model: result.reportedModel } });
     this.event(id, 'candidate.saved', { candidate: cid, slot: slot.slot, verdict: c.verdictOnStatement, lemmas: c.lemmas.length, steps: c.proofSteps.length, artifactHash });
     return cid;
@@ -937,7 +1103,7 @@ export class ResearchEngine extends EventEmitter {
    * issues are stored with status DUPLICATE and never block; mechanical items keep their original
    * severity in the JSON). The model's own verdict is kept as `modelVerdict`.
    */
-  private saveReview(id: string, kind: 'adversarial' | 'final', slot: AgentSlot, result: ExecuteResult, artifactType: string, artifactId: string, artifactHash: string, verdict: string, value: z.infer<typeof ReviewOutput>, issuesIn?: AdjustedIssue[], adjustments: string[] = []): string {
+  private saveReview(id: string, kind: 'adversarial' | 'final' | 'lemma', slot: AgentSlot, result: ExecuteResult, artifactType: string, artifactId: string, artifactHash: string, verdict: string, value: z.infer<typeof ReviewOutput>, issuesIn?: AdjustedIssue[], adjustments: string[] = []): string {
     const rid = newId('rev'); const ts = nowIso();
     const issues: AdjustedIssue[] = issuesIn ?? value.issues;
     const stored = { ...value, issues, verdict, modelVerdict: value.verdict, ruleAdjustments: adjustments };

@@ -28,6 +28,11 @@ escalate+final:claude 8/10 · 80 calls). Not evidence either way: no adversarial
 scheduler is never consulted. Measuring it needs failing reviews — real models, or a mock suite built from recorded real
 failures. The only measured effect so far is the scripted engine test (one repair call saved).
 
+## Phase 3a: local repair (scripted scenario, not a benchmark)
+Same referee objection at lemma L1, same number of calls (2): repair-phase context 477 tokens with local repair vs
+1,760 with full repair + full re-review (−73 %). One toy-sized candidate; the saving grows with candidate size but has
+not been measured on a suite. The mock suite has no failing reviews, so the local repair is never triggered there.
+
 ## Real-model baseline
 Approved by the user (D-002). Has to run on the user's Mac, where the CLIs are signed in; always with a hard limit, e.g.
 `npm run mathlab:eval -- --real --config A --suite smoke --max-calls 3 --yes`, then config C on `smoke` with

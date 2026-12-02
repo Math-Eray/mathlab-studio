@@ -15,7 +15,7 @@ const ZH: Record<string, string> = {
   // research states
   CREATED: '已创建', PLANNING: '规划中', LITERATURE_RESEARCH: '文献调研', WAITING_FOR_LITERATURE: '等待文献', FORMALIZING_PROBLEM: '形式化命题',
   PARALLEL_PROVING: '并行求证', CANDIDATE_SELECTION: '候选证明筛选', COUNTEREXAMPLE_SEARCH: '反例搜索', ADVERSARIAL_REVIEW: '对抗性审稿',
-  PROOF_REPAIR: '证明修复', FORMAL_VERIFICATION: 'Lean 形式化验证', MANUSCRIPT_GENERATION: '撰写论文', FINAL_REVIEW: '三模型终审',
+  PROOF_REPAIR: '证明修复', LEMMA_PROVING: '引理证明', LEMMA_REVIEW: '引理审稿', FORMAL_VERIFICATION: 'Lean 形式化验证', MANUSCRIPT_GENERATION: '撰写论文', FINAL_REVIEW: '三模型终审',
   NOVELTY_AUDIT: '原创性审核', WAITING_FOR_HUMAN: '等待你处理', READY_FOR_EXPORT: '准备导出', COMPLETED: '已完成', PARTIAL_RESULT: '部分成果',
   STAGNATED: '停滞', REFUTED: '已证伪', PAUSED: '已暂停', FAILED: '失败', BUDGET_EXCEEDED: '超出预算',
   // overview
