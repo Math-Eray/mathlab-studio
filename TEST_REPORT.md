@@ -62,3 +62,24 @@ Tree after removing cezar: 2 workspaces (`packages/mathlab`, `packages/mathlab-w
 | esbuild engine bundle (as `package-macos.sh`) + `node mathlab.mjs providers` | builds and runs |
 
 The new `.github/workflows/ci.yml` runs the same steps on every PR to `main`; CodeQL kept.
+
+## Phase 2a — research hypergraph, 2026-12-01 (branch `mathlab-2.0/phase-2`)
+
+| Check | Result |
+|---|---|
+| `npm run test:mathlab` | 128 passed, 1 skipped |
+| `npm run typecheck`, `npm run build` | pass |
+| Mock eval, `full` suite, four Phase 0 configs | identical to v1.0 baseline (15 / 17 / 80 / 115 calls; same pass counts) |
+
+New tests:
+- `hypergraph.test.ts` (12): AND needs all premises and step evidence; OR any route, strongest level; multi-level
+  incremental propagation; failed route never refutes, other routes still establish; all routes failed → OPEN;
+  refutation needs ≥ COMPUTATIONAL, refuted premise fails its routes but not their targets, hypotheses not refutable;
+  revision → SUPERSEDED/STALE/NEEDS_REVERIFICATION and re-establishment on the new version; direct and indirect cycle
+  rejection; de-duplication (whitespace-insensitive, case- and signature-sensitive) with shared sub-goal propagation;
+  content-addressed snapshots; cross-research reuse only with identical signature and only of established nodes.
+- `research-graph.test.ts` (5): happy path establishes the main statement at REVIEWED through the reviewed route
+  (planned decomposition stays OPEN); repair → first route FAILED with the review reason, repair route ESTABLISHED and
+  linked by `repairs`; exhausted repairs leave the statement OPEN; confirmed counterexample → REFUTED with a
+  COMPUTATIONAL counterexample node; v1 migration lossless (node/edge counts, every v1 id present, GIVEN hypotheses,
+  idempotence guard); the API serves the graph.

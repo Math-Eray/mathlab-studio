@@ -68,8 +68,9 @@ Semantics that the kernel enforces (tests required for each):
 - Cycle detection on `requires`/`dependsOn`; shared sub-goals are one node (dedup by canonical statement hash).
 - Reuse of a verified lemma requires matching definitions/assumptions (signature check), else it is a different node.
 
-Storage: SQLite tables `hg_nodes`, `hg_edges`, `hg_hyperedges` with version columns; the v1 `proof_nodes/proof_edges`
-graph is migrated into it (Phase 2).
+Storage (implemented, Phase 2a): `hg_nodes` (with `lineage`/`version`), `hg_routes` + `hg_route_premises` (AND-hyperedges;
+several per target = OR), `hg_edges`, `hg_snapshots`; code `memory/hypergraph.ts`, semantics in DECISION_LOG D-015. The v1
+`proof_nodes/proof_edges` graph migrates with `memory/hypergraph-migrate.ts`.
 
 ## 5. Search and scheduling
 

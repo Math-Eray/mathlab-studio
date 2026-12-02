@@ -178,6 +178,11 @@ export function createApp(engine: ResearchEngine, opts: { staticDir?: string } =
 
   // ─── Research data views ────────────────────────────────────────────────────
   api.get('/research/:id/graph', (c) => { const g = new ProofGraph(engine.store, c.req.param('id')); return c.json({ nodes: g.nodes().map((n) => ({ ...n, payload: JSON.parse(n.payload_json), payload_json: undefined })), edges: g.edges() }); });
+  api.get('/research/:id/hypergraph', (c) => {
+    const rec = engine.graph(c.req.param('id')); const x = rec.g.export();
+    const parse = (r: Record<string, unknown>) => ({ ...r, payload: JSON.parse(String(r.payload_json ?? '{}')), payload_json: undefined });
+    return c.json({ refs: rec.refs() ?? null, nodes: x.nodes.map(parse), routes: x.routes.map((r) => ({ ...parse(r as never), failure: r.failure_json ? JSON.parse(r.failure_json) : null, failure_json: undefined })), edges: x.edges.map(parse), snapshots: rec.g.snapshots(), cycle: rec.g.findCycle() });
+  });
   api.get('/research/:id/candidates', (c) => c.json(engine.store.all<any>('SELECT * FROM candidates WHERE research_id = ? ORDER BY created_at', c.req.param('id')).map((r) => ({ ...r, json: JSON.parse(r.json) }))));
   api.get('/research/:id/reviews', (c) => c.json(engine.store.all<any>('SELECT * FROM reviews WHERE research_id = ? ORDER BY created_at', c.req.param('id')).map((r) => ({ ...r, json: JSON.parse(r.json) }))));
   api.get('/research/:id/issues', (c) => c.json(engine.store.all('SELECT * FROM issues WHERE research_id = ? ORDER BY created_at DESC', c.req.param('id'))));

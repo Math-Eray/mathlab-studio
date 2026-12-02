@@ -9,7 +9,7 @@ This file tracks phases and acceptance criteria; details live in `ARCHITECTURE_V
 | 0 Audit & baseline | repository audit, tests, baseline tag, competitive research, v2 design, migration matrix, baseline eval | baseline tag pushed; all checks green and recorded; docs below exist and every factual claim has a source or a command that reproduces it | **DONE (2026-12-01)** — real-model baseline BLOCKED (needs consent, D-002) |
 | 1 Independent core | own provider discovery/Codex home (no cezar import), ActionRecord + event store, kernel budget service, tool version capture | `packages/mathlab` tests pass with `packages/cezar` absent; ActionRecord written for every model/tool call (test); replay of a recorded run reproduces the state (test); v1 behaviour unchanged (all v1 tests) | DONE 2026-12-01 (see TEST_REPORT "Phase 1") |
 | 1c Standalone repository | remove cezar packages, tooling, workflows and docs; own root package.json, lockfile, CI | `npm ci`, typecheck, tests, web build and engine bundle pass in the standalone tree; licence + attribution kept | DONE 2026-12-01 |
-| 2 Research hypergraph | AND/OR hypergraph, versions, branch manager, invalidation, migration of v1 proof graph | semantics tests of §4 in ARCHITECTURE_V2 (failed route ≠ refuted; version invalidation; cycle detection; dedup); v1 runs migrate losslessly | TODO |
+| 2 Research hypergraph | AND/OR hypergraph, versions, branch manager, invalidation, migration of v1 proof graph | semantics tests of §4 in ARCHITECTURE_V2 (failed route ≠ refuted; version invalidation; cycle detection; dedup); v1 runs migrate losslessly | **2a DONE** 2026-12-01 (hypergraph core, engine records into it, migration, API); **2b TODO** (branch manager, scheduler/search policy, per-branch budgets, local repair/rollback driven by the graph) |
 | 3 Research intelligence | search policies, counterexample search, routing baselines, knowledge banks, context engine | each policy evaluated against the v1 linear policy on the same suite & budget; integrity check of compacted context (test) | TODO |
 | 4 Mathematical trust | Lean proof state/LSP, semantic firewall, verification layers, evidence ledger, packages | injected-assumption / weakened-statement suites detected (tests + benchmark); ledger traceability claim → certificate (test) | TODO |
 | 5 Benchmark & evolution | Arena with public sets, statistics, v1 vs v2, ablations, strategy release process | reports with repeated trials and intervals; held-out test set never used for tuning | TODO |
@@ -33,6 +33,20 @@ This file tracks phases and acceptance criteria; details live in `ARCHITECTURE_V
    (`callModel`/`checkBudget`); a unified budget *service* with per-branch allocation moves to Phase 2 with the scheduler.
 6. Decisions: D-011 (dedup only in final review), D-012 (copyright), D-013 (Open Math Harness), D-014 (ledger).
 
-## Next (Phase 2)
-AND/OR research hypergraph (ARCHITECTURE_V2 §4) with its semantics tests, migration of the v1 proof graph, branch
-manager and per-branch budget allocation. Real-model baseline: on the user's Mac (D-002).
+## Phase 2a result (2026-12-01)
+- `memory/hypergraph.ts`: AND-routes (OR = several routes per target), versioned statements with identity
+  (canonical statement hash, signature hash of definitions + assumptions), evidence levels
+  NONE < MODEL_CLAIM < REVIEWED < COMPUTATIONAL < SOURCE < FORMAL < GIVEN, incremental least-fixed-point
+  establishment, local route failure with FailedAttempt nodes, refutation only with ≥ COMPUTATIONAL evidence,
+  revision → STALE routes → NEEDS_REVERIFICATION, cycle rejection, de-duplication, signature-checked cross-research
+  reuse, content-addressed snapshots (D-015).
+- `engine/research-graph.ts`: the run is recorded into the graph (plan decomposition, candidates as routes, review →
+  step evidence or failed route, counterexample → refutation, Lean → FORMAL). v1 decisions unchanged (mock eval
+  identical to the baseline). `GET /api/v1/research/:id/hypergraph`.
+- `memory/hypergraph-migrate.ts`: lossless migration of v1 proof graphs.
+
+## Next (Phase 2b)
+Branch manager over `ResearchBranch` nodes; frontier + `SearchPolicy` interface (best-first with the logged score terms
+of ARCHITECTURE_V2 §5, v1 linear policy as a baseline policy); per-branch budgets; local repair (revise one premise,
+re-verify only what it invalidates) and rollback to a snapshot; the engine choosing actions from the graph behind a
+policy flag, compared against v1 on the mock suite. Real-model baseline: on the user's Mac (D-002).
