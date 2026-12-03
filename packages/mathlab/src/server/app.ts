@@ -97,7 +97,7 @@ export function createApp(engine: ResearchEngine, opts: { staticDir?: string; ex
     const repo = body.repo ?? (loadSettings() as any).github?.prRepo ?? '001';
     const exportsDir = join(r.workspace, 'exports');
     const latest = existsSync(exportsDir) ? readdirSync(exportsDir).sort().pop() : undefined;
-    if (!latest) return c.json({ error: 'No research package yet: export the research first.' }, 400);
+    if (!latest) return c.json({ error: '还没有成果包：先点「导出」。 / Export the research first.' }, 400);
     const pg = progress(id);
     const slug = r.title.toLowerCase().replace(/\[[^\]]*\]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || id;
     const prBody = [`Research package from MathLab Studio (study \`${id}\`).`, '', `- State: ${r.state}`, `- Lean kernel check: ${pg.leanVerified ? 'passed' : 'not passed'}`, `- Publication readiness: ${pg.readiness.en}`, ...pg.readiness.reasons.map((x) => `  - ${x.ok ? '[x]' : '[ ]'} ${x.en}`), '', 'Files are under `results/mathlab-' + slug + '/` (manifest.json lists hashes; reproduce.sh re-checks the Lean proof).'].join('\n');

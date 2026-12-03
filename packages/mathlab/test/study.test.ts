@@ -16,12 +16,12 @@ describe('talking to a study', () => {
     const { engine, mocks } = setup(chatRouter);
     const id = engine.create(problem, { slots: mockSlots() });
     const chat = new StudyChat(engine);
-    const { replyId } = chat.ask(id, { message: 'Where is this step stuck?', provider: 'mock-claude', model: 'm', effort: 'high' });
+    const { replyId } = chat.ask(id, { message: '这一步卡在哪？', provider: 'mock-claude', model: 'm', effort: 'high' });
     await until(() => chat.messages(id).find((m) => m.id === replyId)?.status !== 'pending');
     const reply = chat.messages(id).find((m) => m.id === replyId)!;
     expect(reply.status).toBe('done'); expect(String(reply.text)).toMatch(/MOCK reply\. I can see the statement: Prove that for every integer/);
     const call = mocks['mock-claude']!.calls.find((c) => c.tag?.startsWith('CHAT-'))!;
-    expect(call.prompt).toMatch(/CONVERSATION SO FAR:\nRESEARCHER: Where is this step stuck\?/); expect(call.prompt).toMatch(/STATE: CREATED/);
+    expect(call.prompt).toMatch(/CONVERSATION SO FAR:\nRESEARCHER: 这一步卡在哪？/); expect(call.prompt).toMatch(/STATE: CREATED/);
     expect(engine.research(id).state).toBe('CREATED'); // chat never moves the study
   });
 
