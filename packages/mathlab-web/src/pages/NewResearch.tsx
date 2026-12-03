@@ -76,7 +76,7 @@ function CustomResearch() {
           <Panel title={'Research mode'} sub={'Optional. Each mode is a preset of the same research kernel; the form below updates accordingly.'} bodyClass="flex flex-col gap-2 p-3">
             <div className="grid grid-cols-1 gap-2 md:grid-cols-3">
               {(modes ?? []).filter((m) => m.available).map((m) => (
-                <button key={m.id} type="button" onClick={() => chooseMode(m)} aria-pressed={researchMode === m.id} className={cn('rounded-[8px] border p-2.5 text-left transition-colors', researchMode === m.id ? 'border-accent bg-accent-soft' : 'border-line hover:bg-panel-2')}>
+                <button key={m.id} type="button" onClick={() => chooseMode(m)} aria-pressed={researchMode === m.id} className={cn('flex flex-col items-start justify-start rounded-[8px] border p-2.5 text-left transition-colors', researchMode === m.id ? 'border-accent bg-accent-soft' : 'border-line hover:bg-panel-2')}>
                   <div className="text-[12.5px] font-medium">{m.en}</div><div className="mt-0.5 text-[11.5px] text-ink-3">{m.descriptionEn}</div>
                 </button>
               ))}

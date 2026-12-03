@@ -15,7 +15,7 @@ import { RosterEditor, type Slot } from '../components/RosterEditor';
 
 const TABS = ['progress', 'hypergraph', 'proof', 'reviews', 'verification', 'evidence', 'paper', 'literature', 'observatory', 'agents', 'workflow', 'memory', 'events'] as const;
 type Tab = (typeof TABS)[number];
-const TAB_LABEL: Record<Tab, string> = { progress: 'Progress', hypergraph: 'Hypergraph', evidence: 'Evidence', observatory: 'Observatory', proof: 'Proof', reviews: 'Reviews', verification: 'Verification', paper: 'Paper', literature: 'Literature', agents: 'Model calls', workflow: 'Detailed flow', memory: 'Memory', events: 'Log' };
+const TAB_LABEL: Record<Tab, string> = { progress: 'Progress', hypergraph: 'Graph', evidence: 'Evidence', observatory: 'Live', proof: 'Proof', reviews: 'Reviews', verification: 'Checks', paper: 'Paper', literature: 'Literature', agents: 'Models', workflow: 'Flow', memory: 'Memory', events: 'Log' };
 const toneText = { run: 'text-accent', wait: 'text-warn', ok: 'text-ok', bad: 'text-bad', idle: 'text-ink-2' } as const;
 
 export function Research({ id, tab }: { id: string; tab: string }) {

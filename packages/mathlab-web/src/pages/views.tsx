@@ -8,12 +8,12 @@ import { t, stateLabel } from '../i18n';
 
 // ─── Workflow graph ─────────────────────────────────────────────────────────────
 const LAYOUT: Record<string, [number, number, string]> = {
-  PLANNING: [0, 120, 'Research Planner'], LITERATURE_RESEARCH: [190, 120, 'Literature'], WAITING_FOR_LITERATURE: [190, 0, 'Muse handoff'],
-  FORMALIZING_PROBLEM: [380, 120, 'Formalize statement'], PARALLEL_PROVING: [570, 120, 'Parallel research'], CANDIDATE_SELECTION: [760, 120, 'Candidate proofs'],
-  COUNTEREXAMPLE_SEARCH: [950, 120, 'Counterexample search'], ADVERSARIAL_REVIEW: [1140, 120, 'Adversarial review'], PROOF_REPAIR: [1045, 260, 'Proof repair'], LEMMA_PROVING: [1045, 380, 'Lemma proving'], LEMMA_REVIEW: [1240, 380, 'Lemma review'],
-  FORMAL_VERIFICATION: [1330, 120, 'Lean verification'], MANUSCRIPT_GENERATION: [1330, 300, 'Manuscript'], FINAL_REVIEW: [1140, 420, 'Triple review'],
-  NOVELTY_AUDIT: [950, 420, 'Novelty audit'], WAITING_FOR_HUMAN: [760, 420, 'Human approval'], READY_FOR_EXPORT: [570, 420, 'Research export'], COMPLETED: [380, 420, 'Completed'],
-  REFUTED: [1330, 0, 'Refuted'],
+  PLANNING: [0, 120, 'Research Planner'], LITERATURE_RESEARCH: [220, 120, 'Literature'], WAITING_FOR_LITERATURE: [220, 0, 'Muse handoff'],
+  FORMALIZING_PROBLEM: [441, 120, 'Formalize statement'], PARALLEL_PROVING: [661, 120, 'Parallel research'], CANDIDATE_SELECTION: [882, 120, 'Candidate proofs'],
+  COUNTEREXAMPLE_SEARCH: [1102, 120, 'Counterexample search'], ADVERSARIAL_REVIEW: [1322, 120, 'Adversarial review'], PROOF_REPAIR: [1212, 260, 'Proof repair'], LEMMA_PROVING: [1212, 380, 'Lemma proving'], LEMMA_REVIEW: [1438, 380, 'Lemma review'],
+  FORMAL_VERIFICATION: [1543, 120, 'Lean verification'], MANUSCRIPT_GENERATION: [1543, 300, 'Manuscript'], FINAL_REVIEW: [1322, 420, 'Triple review'],
+  NOVELTY_AUDIT: [1102, 420, 'Novelty audit'], WAITING_FOR_HUMAN: [882, 420, 'Human approval'], READY_FOR_EXPORT: [661, 420, 'Research export'], COMPLETED: [441, 420, 'Completed'],
+  REFUTED: [1543, 0, 'Refuted'],
 };
 const FLOW: Array<[string, string]> = [['PROOF_REPAIR', 'LEMMA_PROVING'], ['LEMMA_PROVING', 'LEMMA_REVIEW'], ['LEMMA_REVIEW', 'FORMAL_VERIFICATION'], ['PLANNING', 'LITERATURE_RESEARCH'], ['LITERATURE_RESEARCH', 'WAITING_FOR_LITERATURE'], ['WAITING_FOR_LITERATURE', 'FORMALIZING_PROBLEM'], ['LITERATURE_RESEARCH', 'FORMALIZING_PROBLEM'], ['FORMALIZING_PROBLEM', 'PARALLEL_PROVING'], ['PARALLEL_PROVING', 'CANDIDATE_SELECTION'], ['CANDIDATE_SELECTION', 'COUNTEREXAMPLE_SEARCH'], ['COUNTEREXAMPLE_SEARCH', 'ADVERSARIAL_REVIEW'], ['ADVERSARIAL_REVIEW', 'FORMAL_VERIFICATION'], ['ADVERSARIAL_REVIEW', 'PROOF_REPAIR'], ['PROOF_REPAIR', 'ADVERSARIAL_REVIEW'], ['PROOF_REPAIR', 'COUNTEREXAMPLE_SEARCH'], ['ADVERSARIAL_REVIEW', 'MANUSCRIPT_GENERATION'], ['FORMAL_VERIFICATION', 'MANUSCRIPT_GENERATION'], ['MANUSCRIPT_GENERATION', 'FINAL_REVIEW'], ['FINAL_REVIEW', 'PROOF_REPAIR'], ['FINAL_REVIEW', 'MANUSCRIPT_GENERATION'], ['FINAL_REVIEW', 'NOVELTY_AUDIT'], ['NOVELTY_AUDIT', 'MANUSCRIPT_GENERATION'], ['NOVELTY_AUDIT', 'WAITING_FOR_HUMAN'], ['WAITING_FOR_HUMAN', 'READY_FOR_EXPORT'], ['READY_FOR_EXPORT', 'COMPLETED'], ['ADVERSARIAL_REVIEW', 'REFUTED'], ['CANDIDATE_SELECTION', 'PARALLEL_PROVING']];
 const ROLLBACK = new Set(['LEMMA_REVIEW>LEMMA_PROVING', 'LEMMA_PROVING>PROOF_REPAIR', 'ADVERSARIAL_REVIEW>PROOF_REPAIR', 'FINAL_REVIEW>PROOF_REPAIR', 'FINAL_REVIEW>MANUSCRIPT_GENERATION', 'NOVELTY_AUDIT>MANUSCRIPT_GENERATION', 'CANDIDATE_SELECTION>PARALLEL_PROVING']);
@@ -21,11 +21,11 @@ const ROLLBACK = new Set(['LEMMA_REVIEW>LEMMA_PROVING', 'LEMMA_PROVING>PROOF_REP
 function StateNode({ data }: NodeProps) {
   const d = data as { label: string; state: string; status: 'current' | 'visited' | 'idle' | 'failed'; runs: number; live: boolean };
   return (
-    <div className={cn('w-[150px] rounded-[9px] border bg-panel px-2.5 py-2 transition-colors', d.status === 'current' ? 'border-run' : d.status === 'visited' ? 'border-line-strong' : d.status === 'failed' ? 'border-bad' : 'border-line opacity-60')}
+    <div className={cn('w-[176px] rounded-[9px] border bg-panel px-2.5 py-2 transition-colors', d.status === 'current' ? 'border-run' : d.status === 'visited' ? 'border-line-strong' : d.status === 'failed' ? 'border-bad' : 'border-line opacity-60')}
       style={d.status === 'current' ? { boxShadow: '0 0 0 3px color-mix(in oklab, var(--run) 18%, transparent)' } : undefined}>
       <Handle type="target" position={Position.Left} className="!size-1.5 !border-0 !bg-line-strong" />
       <div className="flex items-center gap-1.5"><Dot tone={d.status === 'current' ? 'run' : d.status === 'visited' ? 'ok' : d.status === 'failed' ? 'bad' : 'idle'} live={d.status === 'current' && d.live} /><span className="truncate text-[11.5px] font-medium text-ink">{t(d.label)}</span></div>
-      <div className="mono mt-0.5 flex justify-between text-[9.5px] text-ink-3"><span className="truncate">{stateLabel(d.state)}</span>{d.runs > 0 && <span>×{d.runs}</span>}</div>
+      <div className="mono mt-0.5 flex justify-between text-[9.5px] text-ink-3"><span className="truncate">{d.state}</span>{d.runs > 0 && <span>×{d.runs}</span>}</div>
       <Handle type="source" position={Position.Right} className="!size-1.5 !border-0 !bg-line-strong" />
     </div>
   );
@@ -179,10 +179,10 @@ export function ProofView({ id, selected }: { id: string; selected?: string }) {
         <ReactFlow nodes={nodes} edges={edges} nodeTypes={proofTypes} fitView onNodeClick={(_, n) => setSel((n.data as any).n)} nodesDraggable={false} proOptions={{ hideAttribution: true }} minZoom={0.2}>
           <Background gap={22} size={1} color="var(--line)" /><Controls showInteractive={false} />
         </ReactFlow>
-        <div className="absolute left-4 top-3 flex items-center gap-3 rounded-[7px] border border-line bg-panel px-2.5 py-1.5 text-[10.5px] text-ink-3">
-          {[['VERIFIED', 'verified'], ['VERIFYING', 'reviewed / verifying'], ['UNPROVED', 'unproved'], ['ERROR', 'error'], ['NOT_STARTED', 'not started']].map(([s, l]) => <span key={s} className="flex items-center gap-1"><Dot tone={statusTone(s!)} />{t(l!)}</span>)}
-          <label className="ml-2 flex items-center gap-1"><input type="checkbox" checked={hideSuperseded} onChange={(e) => setHide(e.target.checked)} /> {t('hide superseded')}</label>
-          <select aria-label={t('Candidate')} className="mono ml-2 rounded-[5px] border border-line bg-panel-2 px-1 py-0.5 text-[10.5px] text-ink-2" value={shown ?? ''} onChange={(e) => setCand(e.target.value)}>{candidates.map((c) => <option key={c} value={c}>{c}{c === selected ? ` ${t('(selected)')}` : ''}</option>)}</select>
+        <div className="absolute left-4 right-4 top-3 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-[7px] border border-line bg-panel px-2.5 py-1.5 text-[10.5px] text-ink-3 sm:right-auto">
+          {[['VERIFIED', 'verified'], ['VERIFYING', 'reviewed / verifying'], ['UNPROVED', 'unproved'], ['ERROR', 'error'], ['NOT_STARTED', 'not started']].map(([s, l]) => <span key={s} className="flex items-center gap-1 whitespace-nowrap"><Dot tone={statusTone(s!)} />{t(l!)}</span>)}
+          <label className="ml-2 flex items-center gap-1 whitespace-nowrap"><input type="checkbox" checked={hideSuperseded} onChange={(e) => setHide(e.target.checked)} /> {t('hide superseded')}</label>
+          <select aria-label={t('Candidate')} className="mono ml-2 shrink-0 rounded-[5px] border border-line bg-panel-2 py-0.5 pl-1 pr-5 text-[10.5px] text-ink-2" value={shown ?? ''} onChange={(e) => setCand(e.target.value)}>{candidates.map((c) => <option key={c} value={c}>{c}{c === selected ? ` ${t('(selected)')}` : ''}</option>)}</select>
         </div>
       </div>
       <aside className="overflow-y-auto border-l border-line bg-panel p-3">

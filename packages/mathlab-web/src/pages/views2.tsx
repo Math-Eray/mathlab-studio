@@ -228,7 +228,7 @@ export function ObservatoryView({ id, agent }: { id: string; agent: Record<strin
                 <tr onClick={() => setOpen(open === a.id ? undefined : a.id)} className="cursor-pointer border-t border-line hover:bg-panel-2">
                   <td className="mono px-4 py-1">{fmtTime(a.started_at)}</td>
                   <td><span className="mono text-[10px] text-ink-3">{a.kind}</span> {a.name}{a.attempt > 1 ? ` #${a.attempt}` : ''}</td>
-                  <td className="mono">{a.kind === 'model' ? `${a.executor?.slot ?? ''} · ${a.executor?.provider ?? ''}${a.reported_model ? ` · ${a.reported_model}` : a.model ? ` · ${a.model}` : ''}` : (a.tool_versions?.runner ?? a.tool_versions?.lean ?? '—')}</td>
+                  {(() => { const ex = a.kind === 'model' ? `${a.executor?.slot ?? ''} · ${a.executor?.provider ?? ''}${a.reported_model ? ` · ${a.reported_model}` : a.model ? ` · ${a.model}` : ''}` : (a.tool_versions?.runner ?? a.tool_versions?.lean ?? '—'); return <td className="mono max-w-[240px] truncate" title={ex}>{ex}</td>; })()}
                   <td><Badge tone={ACT_TONE[a.state] ?? 'plain'}>{a.state}</Badge>{a.failure_kind ? <span className="ml-1 text-[10px] text-bad">{a.failure_kind}</span> : null}</td>
                   <td className="mono whitespace-nowrap pr-3">{a.resources ? [a.resources.tokens != null && `${fmtNum(a.resources.tokens)} tok`, a.resources.durationMs != null && `${(a.resources.durationMs / 1000).toFixed(1)} s`].filter(Boolean).join(' · ') : '—'}</td>
                 </tr>

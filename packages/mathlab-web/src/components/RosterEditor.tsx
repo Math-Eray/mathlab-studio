@@ -15,7 +15,7 @@ const ROLE: Record<string, [string, string]> = {
   literature: ['Literature', 'Literature search'],
   novelty: ['Novelty', 'Novelty audit'],
 };
-const EFFORT: Record<string, string> = { ultra: 'ultra (delegates subtasks automatically)' };
+const EFFORT: Record<string, string> = { ultra: 'ultra (auto-delegates)' };
 const pretty = (id: string) => id.replace(/^gemini-4-/, 'Gemini 4 ').replace(/^claude-(opus|sonnet|haiku|fable)-(\d)-(\d)$/, (_m, a: string, b, c) => `Claude ${a[0]!.toUpperCase()}${a.slice(1)} ${b}.${c}`).replace(/\b([a-z])/g, (m) => m.toUpperCase());
 
 export function useModelChoices(): Choice[] {
@@ -81,15 +81,15 @@ export function RosterEditor({ slots, onChange, policy, compact }: { slots: Slot
       {slots.map((s, i) => {
         const c = choiceOf(s, choices); const e = effortOf(s); const role = ROLE[s.role] ?? [s.role, ''];
         return (
-          <div key={s.slot} className={compact ? 'grid grid-cols-1 items-center gap-2 px-4 py-3' : 'grid grid-cols-1 items-center gap-2 px-4 py-2.5 sm:grid-cols-[150px_minmax(0,1fr)_150px]'}>
-            <div><div className="text-[13px] font-semibold text-ink">{role[0]}{s.slot.includes(':') && <span className="ml-1 text-[11.5px] font-normal text-ink-3">{s.slot.split(':')[1]}</span>}</div><div className="text-[11.5px] text-ink-3">{(() => { const n = policyNote(s, slots, policy); return n ?? role[1]; })()}</div></div>
+          <div key={s.slot} className={compact ? 'grid grid-cols-1 items-center gap-2 px-4 py-3' : 'grid grid-cols-[minmax(0,1fr)_128px] items-center gap-x-2 gap-y-1.5 px-4 py-2.5'}>
+            <div className={compact ? undefined : 'col-span-2'}><div className="text-[13px] font-semibold text-ink">{role[0]}{s.slot.includes(':') && <span className="ml-1 text-[11.5px] font-normal text-ink-3">{s.slot.split(':')[1]}</span>}</div><div className="text-[11.5px] text-ink-3">{(() => { const n = policyNote(s, slots, policy); return n ?? role[1]; })()}</div></div>
             <select aria-label={'Model'} className={field} value={c?.key ?? ''} onChange={(ev) => { const nc = choices.find((x) => x.key === ev.target.value); if (nc) set(i, nc, e); }}>
               {!c && <option value="">{s.provider}{s.model ? ` / ${s.model}` : ''}</option>}
               {groups.map((g) => <optgroup key={g} label={g}>{choices.filter((x) => x.group === g).map((x) => <option key={x.key} value={x.key}>{x.label}</option>)}</optgroup>)}
             </select>
             <select aria-label={'Reasoning level'} className={field} disabled={!c?.efforts.length} value={e ?? ''} onChange={(ev) => c && set(i, c, ev.target.value)}>
               {!c?.efforts.length && <option value="">{'n/a'}</option>}
-              {c?.efforts.map((x) => <option key={x} value={x}>{`effort: ${EFFORT[x] ?? x}`}</option>)}
+              {c?.efforts.map((x) => <option key={x} value={x}>{EFFORT[x] ?? x}</option>)}
             </select>
           </div>
         );
