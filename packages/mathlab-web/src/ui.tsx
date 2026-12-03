@@ -139,7 +139,7 @@ export function Tabs<T extends string>({ tabs, value, onChange, className }: { t
     <div className={cn('flex items-center gap-0.5 overflow-x-auto', className)} role="tablist">
       {tabs.map((t) => (
         <button key={t.id} role="tab" aria-selected={value === t.id} onClick={() => onChange(t.id)}
-          className={cn('relative flex h-[38px] shrink-0 items-center gap-1.5 whitespace-nowrap px-2.5 text-[13.5px] transition-colors', value === t.id ? 'font-medium text-ink' : 'text-ink-3 hover:text-ink-2')}>
+          className={cn('relative flex h-[38px] shrink-0 items-center gap-1.5 whitespace-nowrap px-2 text-[13.5px] transition-colors', value === t.id ? 'font-medium text-ink' : 'text-ink-3 hover:text-ink-2')}>
           {t.label}
           {t.count != null && t.count > 0 && <span className="mono rounded-[4px] bg-panel-2 px-1 text-[10px] text-ink-3">{t.count}</span>}
           {value === t.id && <span className="absolute inset-x-2 -bottom-px h-[2px] rounded-full bg-ink" />}

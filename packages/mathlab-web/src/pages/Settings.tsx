@@ -65,7 +65,7 @@ export function Settings() {
               <select className="h-[30px] rounded-[7px] border border-line bg-panel-2 px-2 text-[12px]" value={keyName} onChange={(e) => setKeyName(e.target.value)}>
                 <option value="gemini_api_key">{t('Gemini API')}</option><option value="openai_api_key">{t('OpenAI API')}</option><option value="meta_api_key">{t('Meta Model API (Muse)')}</option>
               </select>
-              <input type="password" autoComplete="off" className="h-[30px] flex-1 rounded-[7px] border border-line bg-panel-2 px-2 text-[12px] outline-none focus:border-accent" value={keyValue} onChange={(e) => setKeyValue(e.target.value)} placeholder={t('paste key — never logged or shown again')} />
+              <input type="password" autoComplete="off" className="h-[30px] flex-1 rounded-[7px] border border-line bg-panel-2 px-2 text-[12px] outline-none focus:border-accent" value={keyValue} onChange={(e) => setKeyValue(e.target.value)} placeholder={t('Paste key (never logged)')} />
               <Button variant="primary" disabled={!keyValue} onClick={saveKey}><KeyRound size={13} /> {t('Store')}</Button>
             </div>
             <div className="flex gap-1.5">{settings && Object.entries(settings.secrets ?? {}).map(([k, v]) => <Badge key={k} tone={v ? 'ok' : 'plain'}>{k.replace('_api_key', '')}: {v ? t('present') : t('none')}</Badge>)}</div>
@@ -154,7 +154,7 @@ function DefaultRoster({ settings, onSaved }: { settings: any; onSaved: () => vo
       <div className="grid grid-cols-1 gap-2 border-b border-line px-4 py-3 sm:grid-cols-2">
         <label className="text-[12.5px] text-ink-2">{'Proving'}
           <select aria-label={'Proving'} className={`${field} mt-1 w-full`} value={curStrategy} onChange={(e) => setStrategy(e.target.value as 'parallel' | 'escalate')}>
-            <option value="escalate">{'One model at a time; switch when stuck'}</option>
+            <option value="escalate">{'One at a time; switch when stuck'}</option>
             <option value="parallel">{'All provers in parallel'}</option>
           </select>
         </label>

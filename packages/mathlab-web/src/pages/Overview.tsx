@@ -26,7 +26,7 @@ export function Overview({ list }: { list: any[] }) {
       <div className="mx-auto grid max-w-[1160px] grid-cols-1 gap-10 px-7 py-10 xl:grid-cols-[minmax(0,1fr)_260px]">
         <main className="min-w-0">
           <PageHeader title={'Research desk'} actions={<Button variant="primary" onClick={() => go('new')}><Plus size={15} /> {'New research'}</Button>}>
-            {all.length ? `${all.length} projects across MathLab and GitHub.` : 'Write a statement, or continue existing research from GitHub.'}
+            {all.length ? `${all.length} ${all.length === 1 ? 'project' : 'projects'} across MathLab and GitHub.` : 'Write a statement, or continue existing research from GitHub.'}
           </PageHeader>
 
           <StatStrip className="mt-7" items={[

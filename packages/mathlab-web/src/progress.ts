@@ -8,11 +8,11 @@ export const STAGES: Stage[] = [
   { key: 'understand', en: 'Understand', enHint: 'Claude fixes definitions, quantifiers and hypotheses', states: ['CREATED', 'PLANNING'] },
   { key: 'literature', en: 'Literature', enHint: 'Databases plus your Muse agent', states: ['LITERATURE_RESEARCH', 'WAITING_FOR_LITERATURE'] },
   { key: 'prove', en: 'Prove', enHint: 'Gemini and GPT work independently', states: ['FORMALIZING_PROBLEM', 'PARALLEL_PROVING', 'CANDIDATE_SELECTION', 'COUNTEREXAMPLE_SEARCH'] },
-  { key: 'review', en: 'Review & repair', enHint: 'Claude hunts for errors; targeted repair', states: ['ADVERSARIAL_REVIEW', 'PROOF_REPAIR', 'LEMMA_PROVING', 'LEMMA_REVIEW'] },
-  { key: 'lean', en: 'Lean check', enHint: 'Machine-checked by the Lean kernel', states: ['FORMAL_VERIFICATION'] },
-  { key: 'paper', en: 'Paper & review', enHint: 'Three independent final reviews', states: ['MANUSCRIPT_GENERATION', 'FINAL_REVIEW'] },
+  { key: 'review', en: 'Review', enHint: 'Errors found and repaired', states: ['ADVERSARIAL_REVIEW', 'PROOF_REPAIR', 'LEMMA_PROVING', 'LEMMA_REVIEW'] },
+  { key: 'lean', en: 'Lean', enHint: 'Machine-checked by the Lean kernel', states: ['FORMAL_VERIFICATION'] },
+  { key: 'paper', en: 'Paper', enHint: 'Written, then reviewed', states: ['MANUSCRIPT_GENERATION', 'FINAL_REVIEW'] },
   { key: 'novelty', en: 'Novelty', enHint: 'Compared with known results', states: ['NOVELTY_AUDIT'] },
-  { key: 'approve', en: 'Your approval', enHint: 'You approve the export', states: ['WAITING_FOR_HUMAN', 'READY_FOR_EXPORT', 'COMPLETED'] },
+  { key: 'approve', en: 'Approval', enHint: 'You approve the export', states: ['WAITING_FOR_HUMAN', 'READY_FOR_EXPORT', 'COMPLETED'] },
 ];
 const stageOf = (state?: string | null) => STAGES.findIndex((s) => s.states.includes(state ?? ''));
 
