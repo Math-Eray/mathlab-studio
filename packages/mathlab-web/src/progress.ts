@@ -10,8 +10,8 @@ export interface Stage { key: string; zh: string; en: string; zhHint: string; en
 export const STAGES: Stage[] = [
   { key: 'understand', zh: '理解问题', en: 'Understand', zhHint: '规划模型读题，固定定义、量词和假设，拆成小问题', enHint: 'Planner fixes definitions, quantifiers and hypotheses', states: ['CREATED', 'PLANNING'] },
   { key: 'literature', zh: '查文献', en: 'Literature', zhHint: '检索 arXiv、zbMATH 等数据库，并请 Muse 补充', enHint: 'Databases plus your Muse agent', states: ['LITERATURE_RESEARCH', 'WAITING_FOR_LITERATURE'] },
-  { key: 'prove', zh: '求证', en: 'Prove', zhHint: '一个模型给出证明，并先找反例', enHint: 'One model proves, after looking for counterexamples', states: ['FORMALIZING_PROBLEM', 'PARALLEL_PROVING', 'CANDIDATE_SELECTION', 'COUNTEREXAMPLE_SEARCH'] },
-  { key: 'review', zh: '挑错修复', en: 'Review', zhHint: '审稿模型严格挑错，有错就针对性修复', enHint: 'Errors found and repaired', states: ['ADVERSARIAL_REVIEW', 'PROOF_REPAIR', 'LEMMA_PROVING', 'LEMMA_REVIEW'] },
+  { key: 'prove', zh: '写证明草稿', en: 'Draft proof', zhHint: '先写出候选证明初稿并粗查反例（尚未通过审稿）', enHint: 'Draft a candidate proof and check for counterexamples (unreviewed)', states: ['FORMALIZING_PROBLEM', 'PARALLEL_PROVING', 'CANDIDATE_SELECTION', 'COUNTEREXAMPLE_SEARCH'] },
+  { key: 'review', zh: '审稿与修复', en: 'Review & repair', zhHint: '审稿模型严格挑错，未通过会持续修复或退回重写', enHint: 'Referee checks rigorously; failures trigger repair or rewrite', states: ['ADVERSARIAL_REVIEW', 'PROOF_REPAIR', 'LEMMA_PROVING', 'LEMMA_REVIEW'] },
   { key: 'lean', zh: 'Lean 验证', en: 'Lean', zhHint: '把证明写成 Lean 4，由内核机器检查', enHint: 'Machine-checked by the Lean kernel', states: ['FORMAL_VERIFICATION'] },
   { key: 'paper', zh: '论文与终审', en: 'Paper', zhHint: '写成论文，三个模型分别独立审稿', enHint: 'Written, then reviewed', states: ['MANUSCRIPT_GENERATION', 'FINAL_REVIEW'] },
   { key: 'novelty', zh: '原创性审核', en: 'Novelty', zhHint: '和已有文献比对，判断是否已知', enHint: 'Compared with known results', states: ['NOVELTY_AUDIT'] },
@@ -19,7 +19,7 @@ export const STAGES: Stage[] = [
 ];
 const stageOf = (state?: string | null) => STAGES.findIndex((s) => s.states.includes(state ?? ''));
 
-export type StageStatus = 'done' | 'current' | 'blocked' | 'failed' | 'todo' | 'skipped';
+export type StageStatus = 'done' | 'current' | 'blocked' | 'rework' | 'failed' | 'todo' | 'skipped';
 export type Tone = 'run' | 'wait' | 'ok' | 'bad' | 'idle';
 
 export interface Progress {
@@ -57,7 +57,7 @@ export function computeProgress(r: { state: string; resume_state?: string | null
     if (r.state === 'COMPLETED') status = 'done';
     else if (i < cur) status = stage.key === 'lean' && !leanVisited && !strict ? 'skipped' : 'done';
     else if (i === cur) status = r.state === 'REFUTED' || r.state === 'FAILED' ? 'failed' : tone === 'wait' ? 'blocked' : r.state === 'CREATED' && !r.running ? 'todo' : 'current';
-    else if (i <= maxReached) status = 'done'; // reached before, now looping back
+    else if (i <= maxReached) status = 'rework'; // reached before, rejected and looped back
     let note: string | undefined;
     if (stage.key === 'review' && p.repairs) note = L(`修复 ${p.repairs} 次`, `${p.repairs} repairs`);
     if (stage.key === 'paper' && p.finalRounds > 1) note = L(`终审 ${p.finalRounds} 轮`, `${p.finalRounds} review rounds`);
@@ -81,7 +81,7 @@ const DOING: Record<string, [string, string]> = {
   LITERATURE_RESEARCH: ['正在检索文献数据库', 'Searching literature databases'],
   WAITING_FOR_LITERATURE: ['正在等 Muse 的文献报告', 'Waiting for the Muse literature report'],
   FORMALIZING_PROBLEM: ['正在把命题写成 Lean，并独立检查是否和原题一致', 'Writing the Lean statement and checking it matches'],
-  PARALLEL_PROVING: ['正在求证', 'Proving'],
+  PARALLEL_PROVING: ['正在写证明草稿', 'Drafting a candidate proof'],
   CANDIDATE_SELECTION: ['正在比较候选证明', 'Comparing candidate proofs'],
   COUNTEREXAMPLE_SEARCH: ['正在沙箱里做计算、找反例', 'Running sandboxed computations and counterexample search'],
   ADVERSARIAL_REVIEW: ['正在严格审稿、找错误', 'Refereeing the proof'],
