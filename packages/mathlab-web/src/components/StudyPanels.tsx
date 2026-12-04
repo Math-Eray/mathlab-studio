@@ -4,12 +4,13 @@
  * the conversation with the research.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { MessageSquare, Send, X } from 'lucide-react';
+import { GitCommitHorizontal, MessageSquare, Play, RotateCcw, Send, Sparkles, X } from 'lucide-react';
 import { api, fmtTime, useResource, type AgentEvent, type LiveEvent } from '../api';
 import { Badge, Button, Tex, cn, fieldClass } from '../ui';
 import { L, STAGES } from '../progress';
 import { stateLabel } from '../i18n';
 import { RosterEditor, useModelChoices, type Slot } from './RosterEditor';
+import { go } from '../App';
 
 /** Which roster roles work in each of the eight stages. */
 export const STAGE_ROLES: Record<string, string[]> = {
@@ -51,7 +52,7 @@ export function StepModels({ id, r, stageKey, reload }: { id: string; r: any; st
   );
 }
 
-const SUBSTEP = new Set(['node.started', 'node.finished', 'node.failed', 'state.transition', 'candidate.saved', 'review.saved', 'lean.result', 'selection.picked', 'counterexample.found', 'guidance.added', 'config.slots_changed', 'recovery.imported', 'discovery.started', 'run.stopped', 'run.error', 'chat.answered']);
+const SUBSTEP = new Set(['node.started', 'node.finished', 'node.failed', 'state.transition', 'candidate.saved', 'review.saved', 'lean.result', 'selection.picked', 'counterexample.found', 'guidance.added', 'config.slots_changed', 'recovery.imported', 'discovery.started', 'run.continued', 'run.stopped', 'run.error', 'chat.answered']);
 const subTitle = (e: LiveEvent): string => {
   const p = e.payload ?? {};
   switch (e.type) {
@@ -61,6 +62,7 @@ const subTitle = (e: LiveEvent): string => {
     case 'recovery.imported': return L(`从仓库导入：${p.verified ?? 0} 条已验证、${p.unverified ?? 0} 条待验证、${p.open ?? 0} 个开放问题`, `Imported from the repository: ${p.verified ?? 0} verified, ${p.unverified ?? 0} unverified, ${p.open ?? 0} open`);
     case 'discovery.started': return L('从 Muse 候选开始研究', 'Started from a Muse candidate');
     case 'chat.answered': return L('回答了你的提问', 'Answered your question');
+    case 'run.continued': return L(`你继续了研究：${stateLabel(p.from)} → ${stateLabel(p.to)}`, `Continued by you: ${p.from} → ${p.to}`);
     case 'state.transition': return L(`${stateLabel(p.from)} → ${stateLabel(p.to)}${p.note ? `：${p.note}` : ''}`, `${p.from} → ${p.to}${p.note ? `: ${p.note}` : ''}`);
     case 'candidate.saved': return L(`收到证明候选（${p.slot}，${p.verdict}）`, `Candidate from ${p.slot} (${p.verdict})`);
     case 'review.saved': return L(`审稿意见：${p.verdict ?? ''}`, `Review: ${p.verdict ?? ''}`);
@@ -140,14 +142,198 @@ export function StudySources({ id }: { id: string }) {
   );
 }
 
+/** Action workbench when a study stops in PARTIAL_RESULT / STAGNATED / BUDGET_EXCEEDED / FAILED: show what AI can still do, guide AI to continue, or commit partial results to Git. */
+export function StuckRecoveryPanel({ id, r, onOpenChat, onDone }: { id: string; r: any; onOpenChat: () => void; onDone: () => void }) {
+  const [guidance, setGuidance] = useState('');
+  const [target, setTarget] = useState<'repair' | 'prove' | 'plan'>(() => (r.working?.selectedCandidate ? 'repair' : 'prove'));
+  const [selectedOpt, setSelectedOpt] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string>();
+  const [aiSuggest, setAiSuggest] = useState<{ diagnosis: string; model?: string; options: Array<{ id: string; badge: string; title: string; summary: string; target: 'repair' | 'prove' | 'plan'; guidance: string; source: 'local' | 'ai' }> }>();
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiErr, setAiErr] = useState<string>();
+  const [gitBusy, setGitBusy] = useState(false);
+  const [gitMsg, setGitMsg] = useState<{ ok: boolean; text: string; url?: string }>();
+  const { data: localNext } = useResource<{ diagnosis: string; options: Array<{ id: string; badge: string; title: string; summary: string; target: 'repair' | 'prove' | 'plan'; guidance: string; source: 'local' | 'ai' }> }>(`/research/${id}/next-options`, 0);
+  const { data: syncStatus, reload: reloadSync } = useResource<any>('/github-sync/status', 0);
+  const { data: syncJobs, reload: reloadJobs } = useResource<any[]>('/github-sync/jobs', 0);
+
+  const activeNext = aiSuggest ?? localNext;
+  const studyJobs = (syncJobs ?? []).filter((j) => j.research_id === id);
+  const latestJob = studyJobs[0];
+  const cfg = syncStatus?.config;
+  const bound = !!cfg?.bound;
+
+  const pickOption = (o: { id: string; target: 'repair' | 'prove' | 'plan'; guidance: string }) => {
+    setSelectedOpt(o.id);
+    setTarget(o.target);
+    setGuidance(o.guidance);
+  };
+
+  const askAiOptions = async () => {
+    setAiBusy(true); setAiErr(undefined);
+    try {
+      const res = await api<any>(`/research/${id}/suggest-next`, { method: 'POST', json: {} });
+      setAiSuggest(res);
+    } catch (e) { setAiErr((e as Error).message); } finally { setAiBusy(false); }
+  };
+
+  const continueRun = async () => {
+    setBusy(true); setErr(undefined);
+    try {
+      await api(`/research/${id}/continue`, { json: { target, guidance: guidance.trim() || undefined, extraRepairs: 5, extraRounds: 5 } });
+      setGuidance('');
+      onDone();
+    } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
+  };
+
+  const commitAndPush = async () => {
+    setGitBusy(true); setGitMsg(undefined);
+    try {
+      let job = latestJob && ['PENDING', 'AWAITING_APPROVAL', 'FAILED', 'BLOCKED'].includes(String(latestJob.status)) ? latestJob : null;
+      if (!job) {
+        job = await api<any>('/github-sync/enqueue', { json: { researchId: id, milestone: 'research-summary', title: `Partial results: ${String(r.title ?? id).slice(0, 120)}` } });
+      }
+      if (!job?.id) {
+        setGitMsg({ ok: false, text: L('没有可提交的新改动（可能已经同步过相同内容）。', 'No new changes to commit (identical content may already be synced).') });
+      } else {
+        const res = await api<any>(`/github-sync/jobs/${job.id}/commit-and-push`, { method: 'POST', json: {} });
+        if (res.status === 'PUSHED' || res.status === 'PR_OPENED') {
+          setGitMsg({ ok: true, text: L(`已提交并推送到 ${res.repo} (${res.branch})${res.commit_sha ? ` · ${String(res.commit_sha).slice(0, 7)}` : ''}`, `Committed & pushed to ${res.repo} (${res.branch})${res.commit_sha ? ` · ${String(res.commit_sha).slice(0, 7)}` : ''}`), url: res.pr_url ?? undefined });
+        } else if (res.status === 'DUPLICATE') {
+          setGitMsg({ ok: true, text: L('当前成果已经和远端研究分支一致，无需重复提交。', 'Current results already match the remote research branch.') });
+        } else {
+          setGitMsg({ ok: false, text: `${res.status}${res.error ? `：${res.error}` : ''}` });
+        }
+      }
+      reloadJobs(); reloadSync(); onDone();
+    } catch (e) { setGitMsg({ ok: false, text: (e as Error).message }); } finally { setGitBusy(false); }
+  };
+
+  const modes: Array<{ id: 'repair' | 'prove' | 'plan'; zh: string; en: string; descZh: string; descEn: string }> = [
+    { id: 'repair', zh: '继续修复 (+5 次)', en: 'Continue repair (+5)', descZh: '保留现有证明草稿，按你的指导继续修', descEn: 'Keep current draft, repair with your hint' },
+    { id: 'prove', zh: '换思路重新求证', en: 'Fresh proof attempt', descZh: '用你的新方向开一轮新求证', descEn: 'Start a fresh proving round with your direction' },
+    { id: 'plan', zh: '按指导重新规划', en: 'Re-plan from scratch', descZh: '让 Planner 按你的方向重拆子问题', descEn: 'Re-decompose subproblems with your guidance' },
+  ];
+  const modeTag = (m: 'repair' | 'prove' | 'plan') => (m === 'repair' ? L('继续修复', 'Repair') : m === 'prove' ? L('重新求证', 'Re-prove') : L('重新规划', 'Re-plan'));
+
+  return (
+    <div className="mt-4 flex flex-col gap-4 border-t border-line pt-4">
+      <div>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="text-[13px] font-semibold text-ink">{L('1. AI 还能怎么做（点选方案或自己写指导）', '1. What the AI can still do (pick an option or write guidance)')}</div>
+          <div className="flex items-center gap-1.5">
+            <Button size="sm" variant="outline" disabled={aiBusy} onClick={() => void askAiOptions()}>
+              <Sparkles size={13} /> {aiBusy ? L('AI 分析中…', 'Analyzing…') : aiSuggest ? L('重新让 AI 分析', 'Re-analyze with AI') : L('让 AI 深度分析破局思路', 'Ask AI for next moves')}
+            </Button>
+            <Button size="sm" variant="ghost" onClick={onOpenChat}><MessageSquare size={13} /> {L('打开对话框讨论', 'Open chat')}</Button>
+          </div>
+        </div>
+        {aiErr && <p className="mt-1.5 text-[12px] text-bad">{aiErr}</p>}
+        {activeNext && (
+          <div className="mt-2.5 flex flex-col gap-2">
+            <p className="text-[12.5px] leading-relaxed text-ink-2">
+              {activeNext.diagnosis}
+              {aiSuggest?.model && <span className="mono ml-2 text-[11px] text-ink-3">({aiSuggest.model})</span>}
+            </p>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              {activeNext.options.map((o) => (
+                <button
+                  key={o.id}
+                  type="button"
+                  onClick={() => pickOption(o)}
+                  className={cn(
+                    'rounded-[10px] border p-3 text-left transition',
+                    selectedOpt === o.id ? 'border-ink bg-panel shadow-xs ring-1 ring-ink' : 'border-line bg-panel hover:border-ink-3',
+                  )}
+                >
+                  <div className="flex items-center gap-1.5">
+                    <Badge tone={o.source === 'ai' ? 'accent' : 'plain'}>{o.badge}</Badge>
+                    <span className="ml-auto text-[11px] text-ink-3">{modeTag(o.target)}</span>
+                  </div>
+                  <div className="mt-1.5 text-[13px] font-semibold leading-snug text-ink">{o.title}</div>
+                  <p className="mt-1 line-clamp-2 text-[12px] leading-relaxed text-ink-2">{o.summary}</p>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+        <textarea
+          className={cn(fieldClass, 'mt-2.5 min-h-[72px] resize-y text-[13px]')}
+          value={guidance}
+          onChange={(e) => { setGuidance(e.target.value); setSelectedOpt(undefined); }}
+          placeholder={L('点上面任意方案会自动填好指导，你也可以直接修改或手写方向…', 'Click any option above to prefill guidance, or write your own…')}
+        />
+        <div className="mt-2 flex flex-wrap gap-1.5">
+          {modes.map((m) => (
+            <button
+              key={m.id}
+              type="button"
+              onClick={() => setTarget(m.id)}
+              title={L(m.descZh, m.descEn)}
+              className={cn('rounded-[8px] border px-2.5 py-1 text-[12px] transition', target === m.id ? 'border-ink bg-ink text-bg font-medium' : 'border-line bg-panel text-ink-2 hover:text-ink')}
+            >
+              {L(m.zh, m.en)}
+            </button>
+          ))}
+        </div>
+        <div className="mt-2.5 flex flex-wrap items-center gap-2">
+          <Button variant="primary" className="h-[34px] px-4" disabled={busy} onClick={() => void continueRun()}>
+            <Play size={14} /> {guidance.trim() ? L('带着指导继续研究', 'Continue with guidance') : L('增加额度继续研究', 'Extend budget & continue')}
+          </Button>
+          {err && <span className="text-[12px] text-bad">{err}</span>}
+        </div>
+      </div>
+
+      <div className="rounded-[10px] border border-line bg-panel px-3.5 py-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-[13px] font-semibold text-ink">
+            <GitCommitHorizontal size={15} className="text-ink-3" />
+            <span>{L('2. 先把当前阶段性结果提交到 Git', '2. Commit current partial results to Git')}</span>
+          </div>
+          {bound && <span className="mono text-[11.5px] text-ink-3">{cfg.repo} · {cfg.researchBranch}</span>}
+        </div>
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          {bound ? (
+            <>
+              <Button size="sm" variant="outline" disabled={gitBusy} onClick={() => void commitAndPush()}>
+                <GitCommitHorizontal size={13} />
+                {gitBusy ? L('正在提交并推送…', 'Committing & pushing…') : latestJob?.status === 'AWAITING_APPROVAL' ? L('立即推送待审提交', 'Push awaiting commit') : latestJob?.status === 'BLOCKED' || latestJob?.status === 'FAILED' ? L('重试提交并推送到 Git', 'Retry commit & push') : L('打包并提交到 Git', 'Commit & push to Git')}
+              </Button>
+              <Button size="sm" variant="ghost" onClick={() => go('sync')}>{L('打开 GitHub 同步页', 'Open GitHub Sync')}</Button>
+              {latestJob && <Badge tone={latestJob.status === 'PUSHED' || latestJob.status === 'PR_OPENED' ? 'ok' : latestJob.status === 'FAILED' || latestJob.status === 'BLOCKED' ? 'bad' : 'warn'}>{latestJob.status}{latestJob.commit_sha ? ` · ${String(latestJob.commit_sha).slice(0, 7)}` : ''}</Badge>}
+            </>
+          ) : (
+            <>
+              <span className="text-[12.5px] text-ink-2">{L('还没有绑定 GitHub 研究仓库。', 'No GitHub research repository bound yet.')}</span>
+              <Button size="sm" variant="outline" onClick={() => go('sync')}>{L('去绑定 GitHub 仓库', 'Bind GitHub repo')}</Button>
+            </>
+          )}
+        </div>
+        {!gitMsg && latestJob?.error && ['BLOCKED', 'FAILED', 'CONFLICT'].includes(String(latestJob.status)) && (
+          <p className="mt-2 text-[12px] text-bad">{L('上次同步被拦截：', 'Last sync blocked: ')}{latestJob.error}</p>
+        )}
+        {gitMsg && (
+          <p className={cn('mt-2 text-[12px]', gitMsg.ok ? 'text-ok' : 'text-bad')}>
+            {gitMsg.text}
+            {gitMsg.url && <> · <a href={gitMsg.url} target="_blank" rel="noreferrer" className="underline">PR</a></>}
+          </p>
+        )}
+      </div>
+    </div>
+  );
+}
+
 /** Conversation with the research (docked on the right of the study). */
-export function StudyChatPanel({ id, r, onClose }: { id: string; r: any; onClose: () => void }) {
+export function StudyChatPanel({ id, r, onClose, onContinued }: { id: string; r: any; onClose: () => void; onContinued?: () => void }) {
   const { data, reload } = useResource<{ messages: any[]; guidance: Array<{ id: string; text: string; at: string }> }>(`/research/${id}/chat`, 0);
   const choices = useModelChoices().filter((c) => c.billing !== 'manual');
   const planner = (r.config.slots as Slot[]).find((s) => s.role === 'planner');
   const [key, setKey] = useState<string>(); const [effort, setEffort] = useState<string>();
   const choice = choices.find((c) => c.key === key) ?? choices.find((c) => c.provider === planner?.provider && (c.base === planner?.model || (c.effortInId && planner?.model?.startsWith(c.base ?? '')))) ?? choices[0];
   const [text, setText] = useState(''); const [asGuidance, setAsGuidance] = useState(false); const [err, setErr] = useState<string>();
+  const [continuing, setContinuing] = useState(false);
+  const canContinue = !r.running && ['PARTIAL_RESULT', 'STAGNATED', 'BUDGET_EXCEEDED', 'FAILED', 'PAUSED'].includes(r.state);
   const pending = (data?.messages ?? []).some((m) => m.status === 'pending');
   useEffect(() => { if (!pending) return; const h = setInterval(reload, 2000); return () => clearInterval(h); }, [pending, reload]);
   const listRef = useRef<HTMLDivElement>(null);
@@ -157,6 +343,14 @@ export function StudyChatPanel({ id, r, onClose }: { id: string; r: any; onClose
     const e = effort && choice.efforts.includes(effort) ? effort : choice.efforts.includes('high') ? 'high' : choice.efforts.at(-1);
     try { await api(`/research/${id}/chat`, { json: { message: text.trim(), provider: choice.provider, model: choice.effortInId ? `${choice.base}-${e}` : choice.base, effort: choice.effortInId ? undefined : e, asGuidance } }); setText(''); setAsGuidance(false); reload(); }
     catch (x) { setErr((x as Error).message); }
+  };
+  const continueWith = async (extraGuidance?: string) => {
+    setContinuing(true); setErr(undefined);
+    try {
+      await api(`/research/${id}/continue`, { json: { target: r.working?.selectedCandidate ? 'repair' : 'prove', guidance: extraGuidance?.trim() || undefined, extraRepairs: 5, extraRounds: 5 } });
+      reload();
+      onContinued?.();
+    } catch (x) { setErr((x as Error).message); } finally { setContinuing(false); }
   };
   return (
     <aside className="flex h-full w-[400px] shrink-0 flex-col border-l border-line bg-panel max-[1100px]:fixed max-[1100px]:inset-y-0 max-[1100px]:right-0 max-[1100px]:z-40 max-[1100px]:w-[min(420px,100vw)] max-[1100px]:shadow-[var(--shadow)]">
@@ -170,14 +364,26 @@ export function StudyChatPanel({ id, r, onClose }: { id: string; r: any; onClose
           <ul className="mt-1.5 flex flex-col gap-1">{data!.guidance.map((g) => <li key={g.id} className="flex items-start gap-2 text-[12.5px] text-ink"><span className="min-w-0 flex-1"><Tex>{g.text}</Tex></span><button className="text-[11.5px] text-ink-3 hover:text-bad" onClick={() => void api(`/research/${id}/guidance/${g.id}`, { method: 'DELETE' }).then(reload)}>{L('移除', 'Remove')}</button></li>)}</ul>
         </div>
       )}
+      {canContinue && (
+        <div className="flex items-center justify-between gap-2 border-b border-line px-4 py-2.5" style={{ background: 'color-mix(in oklab, var(--warn) 7%, var(--panel))' }}>
+          <span className="text-[12px] text-ink-2">{L('研究已停下，讨论完可以直接带着指导继续跑。', 'Study stopped — continue with guidance when ready.')}</span>
+          <Button size="sm" variant="primary" disabled={continuing} onClick={() => void continueWith()}><RotateCcw size={12} /> {L('继续跑', 'Continue')}</Button>
+        </div>
+      )}
       <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
-        {!(data?.messages ?? []).length && <p className="text-[13px] leading-relaxed text-ink-3">{L('可以问它这一步卡在哪、某个引理为什么不成立、下一步该试什么；也可以给方向，勾上“作为研究指导”，之后每一步的模型都会看到。对话不会改动冻结的命题，也不会自己推进研究。', 'Ask where it is stuck, why a lemma fails, what to try next — or give direction and tick “as guidance” so every later step sees it. Chat never changes the frozen statement or moves the study by itself.')}</p>}
+        {!(data?.messages ?? []).length && <p className="text-[13px] leading-relaxed text-ink-3">{L('可以问它这一步卡在哪、某个引理为什么不成立、下一步该试什么；勾上“作为研究指导”后，后续每一步模型都会看到；研究停住时可以直接点「继续跑」带着你的指导接着推。', 'Ask where it is stuck, why a lemma fails, or what to try next. Tick “As guidance” so later steps see it, and click Continue to resume a stopped study with your guidance.')}</p>}
         {(data?.messages ?? []).map((m) => (
           <div key={m.id} className={cn('mb-3 flex', m.role === 'user' ? 'justify-end' : 'justify-start')}>
             <div className={cn('max-w-[92%] rounded-[12px] px-3.5 py-2.5 text-[13.5px] leading-relaxed', m.role === 'user' ? 'bg-ink text-bg' : 'border border-line bg-panel-2 text-ink')}>
               {m.status === 'pending' ? <span className="breathe text-ink-3">{L('思考中…', 'Thinking…')}</span> : m.status === 'failed' ? <span className="text-bad">{m.error}</span> : <Tex>{String(m.text)}</Tex>}
               {m.role === 'user' && m.guidance ? <div className="mt-1 text-[11px] opacity-70">{L('已作为研究指导', 'Added as guidance')}</div> : null}
-              {m.role === 'assistant' && m.status === 'done' && <div className="mt-1.5 flex items-center gap-3 text-[11px] text-ink-3"><span className="mono">{m.model ?? m.provider}</span><button className="hover:text-ink" onClick={() => void api(`/research/${id}/guidance`, { json: { text: String(m.text).slice(0, 4000) } }).then(reload)}>{L('采纳为研究指导', 'Use as guidance')}</button></div>}
+              {m.role === 'assistant' && m.status === 'done' && (
+                <div className="mt-1.5 flex flex-wrap items-center gap-3 text-[11px] text-ink-3">
+                  <span className="mono">{m.model ?? m.provider}</span>
+                  <button className="hover:text-ink" onClick={() => void api(`/research/${id}/guidance`, { json: { text: String(m.text).slice(0, 4000) } }).then(reload)}>{L('采纳为研究指导', 'Use as guidance')}</button>
+                  {canContinue && <button className="font-medium text-accent hover:underline" disabled={continuing} onClick={() => void continueWith(String(m.text).slice(0, 4000))}>{L('采纳并继续研究', 'Apply & continue')}</button>}
+                </div>
+              )}
             </div>
           </div>
         ))}

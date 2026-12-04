@@ -29,7 +29,13 @@ export interface ProjectFacts {
 
 export const blockBegin = (id: string) => `<!-- mathlab:begin ${id} -->`;
 export const blockEnd = (id: string) => `<!-- mathlab:end ${id} -->`;
-const esc = (s: string) => s.replace(/\|/g, '\\|').replace(/\n/g, ' ');
+const balanceMath = (s: string): string => {
+  const count = (s.replace(/\\\$/g, '').match(/\$/g) ?? []).length;
+  if (count % 2 === 0) return s;
+  const idx = s.lastIndexOf('$');
+  return idx >= 0 ? `${s.slice(0, idx)}${s.slice(idx + 1)}` : s;
+};
+const esc = (s: string) => balanceMath(s.replace(/\|/g, '\\|').replace(/\n/g, ' '));
 
 export function overviewMark(f: ProjectFacts): string {
   // A lemma passing Lean never marks the whole project as proved: only the original statement's status counts.
@@ -43,7 +49,7 @@ export function renderProjectBlock(f: ProjectFacts): string {
     `#### MathLab results${f.draft ? ' (DRAFT)' : ''}`, '',
     `Original conjecture status: **${f.mainStatus}** — ${esc(f.mainStatusText)}. Updated ${f.updated} from MathLab study \`${f.researchId}\`.`, '',
     ...(rows.length ? ['| Result | Status |', '|---|---|', ...rows, ''] : ['_No established results yet._', '']),
-    ...(f.open.length ? ['Open problems:', '', ...f.open.map((o) => `- ⬜ ${o}`), ''] : []),
+    ...(f.open.length ? ['Open problems:', '', ...f.open.map((o) => `- ⬜ ${balanceMath(o.replace(/\n/g, ' '))}`), ''] : []),
     ...(f.files.length ? ['Files: ' + f.files.map((x) => `[${x.label}](${x.path})`).join(' · '), ''] : []),
     ...(f.reproduce.length ? ['Reproduce:', '', '```sh', ...f.reproduce, '```', ''] : []),
     ...(f.references.length ? ['References:', '', ...f.references.map((r) => `- ${r}`), ''] : []),

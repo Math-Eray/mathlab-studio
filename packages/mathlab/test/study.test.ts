@@ -67,6 +67,58 @@ describe('talking to a study', () => {
     expect(() => engine.updateSlots(id, slots)).not.toThrow();
     expect(engine.config(id).slots.find((s) => s.role === 'planner')!.provider).toBe('mock-gpt');
   });
+
+  it('continues a stopped PARTIAL_RESULT study with researcher guidance and extended budget without altering the frozen statement', async () => {
+    const { engine } = setup(chatRouter);
+    const app = createApp(engine); const H = { host: '127.0.0.1:4747' }; const J = { ...H, 'content-type': 'application/json' };
+    const id = engine.create(problem, { slots: mockSlots(), budget: { maxRepairAttempts: 2 } });
+    const origHash = engine.research(id).statement_hash;
+    // Simulate a run that exhausted repairs and landed in PARTIAL_RESULT with a candidate.
+    const w = engine.working(id); w.selectedCandidate = 'cand_fake'; w.repairAttempts = 3; w.stagnation = 4; engine.store.saveWorking(id, w);
+    engine.store.run("UPDATE research SET state = 'PARTIAL_RESULT' WHERE id = ?", id);
+
+    const res = await app.request(`/api/v1/research/${id}/continue`, {
+      method: 'POST', headers: J,
+      body: JSON.stringify({ target: 'repair', guidance: 'Focus on S7 via 2-adic valuation.', extraRepairs: 5, start: false }),
+    });
+    expect(res.status).toBe(200);
+    const body = await res.json() as { continued: boolean; state: string; guidanceId?: string };
+    expect(body.continued).toBe(true);
+    expect(body.state).toBe('PROOF_REPAIR');
+    expect(body.guidanceId).toMatch(/^gd_/);
+    expect(engine.research(id).state).toBe('PROOF_REPAIR');
+    expect(engine.research(id).statement_hash).toBe(origHash);
+    expect(engine.config(id).budget.maxRepairAttempts).toBe(8);
+    expect(engine.working(id).stagnation).toBe(0);
+
+    // Switching to fresh proving from STAGNATED works; COMPLETED is refused.
+    engine.store.run("UPDATE research SET state = 'STAGNATED' WHERE id = ?", id);
+    expect(engine.prepareContinue(id, { target: 'prove' }).state).toBe('PARALLEL_PROVING');
+    engine.store.run("UPDATE research SET state = 'COMPLETED' WHERE id = ?", id);
+    const blocked = await app.request(`/api/v1/research/${id}/continue`, { method: 'POST', headers: J, body: JSON.stringify({ start: false }) });
+    expect(blocked.status).toBe(400);
+  });
+
+  it('returns concrete next-step options from open issues and supports AI suggest-next', async () => {
+    const suggestRouter: Router = (node, slot, call, prompt) => (node === 'SUGGEST'
+      ? JSON.stringify({ diagnosis: '卡在 S7 和 S8。', options: [{ badge: '攻 S7', title: '用 2-adic 估值约束 S7', summary: '先收掉偶数 3-素因子情形', target: 'repair', guidance: 'Focus on S7 with 2-adic bounds.' }] })
+      : defaultRouter(node, slot, call, prompt));
+    const { engine } = setup(suggestRouter);
+    const app = createApp(engine); const H = { host: '127.0.0.1:4747' }; const J = { ...H, 'content-type': 'application/json' };
+    const id = engine.create(problem, { slots: mockSlots() });
+    const w = engine.working(id); w.selectedCandidate = 'cand_1'; w.repairAttempts = 8; engine.store.saveWorking(id, w);
+    engine.store.run("UPDATE research SET state = 'PARTIAL_RESULT' WHERE id = ?", id);
+    engine.store.insert('issues', { id: 'iss_1', research_id: id, review_id: 'rev_1', severity: 'CRITICAL', category: 'unproved-lemma', location: 'S7, S8', description: 'S7 and S8 remain unproved.', evidence: 'none', required_repair: 'Prove S7 first.', status: 'OPEN', resolved_by: null, created_at: new Date().toISOString() });
+
+    const local = await (await app.request(`/api/v1/research/${id}/next-options`, { headers: H })).json() as { diagnosis: string; options: Array<{ title: string; target: string }> };
+    expect(local.diagnosis).toContain('S7, S8');
+    expect(local.options.some((o) => o.title.includes('S7, S8'))).toBe(true);
+    expect(local.options.some((o) => o.target === 'prove')).toBe(true);
+
+    const ai = await (await app.request(`/api/v1/research/${id}/suggest-next`, { method: 'POST', headers: J, body: JSON.stringify({}) })).json() as { diagnosis: string; options: Array<{ title: string; source: string }> };
+    expect(ai.diagnosis).toContain('S7');
+    expect(ai.options[0]?.source).toBe('ai');
+  });
 });
 
 describe('experience relevance', () => {

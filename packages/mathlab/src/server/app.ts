@@ -170,6 +170,22 @@ export function createApp(engine: ResearchEngine, opts: { staticDir?: string; ex
   const fire = (id: string, fn: () => Promise<unknown>) => { void fn().catch((e) => engine.event(id, 'run.error', { error: (e as Error).message })); };
   api.post('/research/:id/run', (c) => { const id = c.req.param('id'); if (engine.isRunning(id)) return c.json({ error: 'already running' }, 409); fire(id, () => engine.run(id)); return c.json({ started: true }); });
   api.post('/research/:id/resume', (c) => { const id = c.req.param('id'); if (engine.isRunning(id)) return c.json({ error: 'already running' }, 409); fire(id, () => engine.resume(id)); return c.json({ resumed: true }); });
+  api.post('/research/:id/continue', async (c) => {
+    const id = c.req.param('id');
+    if (engine.isRunning(id)) return c.json({ error: 'already running' }, 409);
+    const body = z.object({
+      target: z.enum(['repair', 'prove', 'plan']).optional(),
+      guidance: z.string().max(4000).optional(),
+      extraRepairs: z.number().int().min(1).max(50).optional(),
+      extraRounds: z.number().int().min(1).max(50).optional(),
+      start: z.boolean().optional(),
+    }).parse(await c.req.json().catch(() => ({})));
+    try {
+      const res = engine.prepareContinue(id, body);
+      if (body.start !== false) fire(id, () => engine.run(id));
+      return c.json({ continued: true, ...res });
+    } catch (e) { return err(c, e); }
+  });
   api.post('/research/:id/pause', (c) => { engine.pause(c.req.param('id')); return c.json({ paused: true }); });
   api.post('/research/:id/cancel', async (c) => { await engine.cancel(c.req.param('id')); return c.json({ cancelled: true }); });
   api.post('/research/:id/actions', async (c) => { try { await engine.humanAction(c.req.param('id'), await c.req.json()); return c.json({ ok: true }); } catch (e) { return err(c, e); } });

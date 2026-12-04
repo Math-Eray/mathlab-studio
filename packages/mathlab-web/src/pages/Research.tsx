@@ -7,7 +7,7 @@ import { WorkflowView, AgentsView, ProofView, ReviewsView, VerificationView, Lit
 import { HypergraphView, EvidenceView, ObservatoryView } from './views2';
 import { t, stateLabel } from '../i18n';
 import { Journey } from '../components/Journey';
-import { NowActivity, STAGE_ROLES, StepModels, StudyChatPanel, StudySources, modelLabel } from '../components/StudyPanels';
+import { NowActivity, STAGE_ROLES, StepModels, StuckRecoveryPanel, StudyChatPanel, StudySources, modelLabel } from '../components/StudyPanels';
 import { Team } from '../components/Team';
 import { computeProgress, L, STAGES } from '../progress';
 import { ReadinessBadge, ReadinessDetail } from '../components/Readiness';
@@ -65,7 +65,7 @@ export function Research({ id, tab }: { id: string; tab: string }) {
         <button onClick={() => go(`r/${id}/progress`)} className="shrink-0 border-b border-line px-7 py-2 text-left text-[12.5px] font-medium text-warn" style={{ background: 'color-mix(in oklab, var(--warn) 7%, var(--panel))' }}>{p.headline}{L('，去进度页处理', ' — open Progress to act')}</button>
       )}
       <div className="min-h-0 flex-1 overflow-hidden">
-        {cur === 'progress' && <ProgressView id={id} r={r} p={p} events={stream.events} agent={stream.agent} reload={reload} act={act} busy={busy} />}
+        {cur === 'progress' && <ProgressView id={id} r={r} p={p} events={stream.events} agent={stream.agent} reload={reload} act={act} busy={busy} onOpenChat={() => setChatOpen(true)} />}
         {cur === 'workflow' && <WorkflowView id={id} r={r} events={stream.events} />}
         {cur === 'agents' && <AgentsView id={id} r={r} agent={stream.agent} />}
         {cur === 'hypergraph' && <HypergraphView id={id} parked={['PAUSED', 'WAITING_FOR_HUMAN', 'COMPLETED', 'PARTIAL_RESULT', 'STAGNATED', 'REFUTED', 'FAILED', 'BUDGET_EXCEEDED'].includes(r.state)} />}
@@ -80,12 +80,12 @@ export function Research({ id, tab }: { id: string; tab: string }) {
         {cur === 'events' && <EventsView events={stream.events} connected={stream.connected} />}
       </div>
     </div>
-    {chatOpen && <StudyChatPanel id={id} r={r} onClose={() => setChatOpen(false)} />}
+    {chatOpen && <StudyChatPanel id={id} r={r} onClose={() => setChatOpen(false)} onContinued={reload} />}
     </div>
   );
 }
 
-function ProgressView({ id, r, p, events, agent, reload, act, busy }: { id: string; r: any; p: ReturnType<typeof computeProgress>; events: any[]; agent: Record<string, any[]>; reload: () => void; act: (path: string, json?: unknown) => Promise<void>; busy: boolean }) {
+function ProgressView({ id, r, p, events, agent, reload, act, busy, onOpenChat }: { id: string; r: any; p: ReturnType<typeof computeProgress>; events: any[]; agent: Record<string, any[]>; reload: () => void; act: (path: string, json?: unknown) => Promise<void>; busy: boolean; onOpenChat: () => void }) {
   const w = r.working ?? {};
   const [stepSel, setStepSel] = useState<string>();
   const stageKey = stepSel ?? STAGES[p.currentIndex]?.key ?? 'understand';
@@ -129,6 +129,7 @@ function ProgressView({ id, r, p, events, agent, reload, act, busy }: { id: stri
               </div>
             </div>
             {r.state === 'PAUSED' && !r.running && w.waiting?.kind === 'blocked' && <SwitchSubscription id={id} r={r} onDone={reload} />}
+            {!r.running && ['PARTIAL_RESULT', 'STAGNATED', 'BUDGET_EXCEEDED', 'FAILED'].includes(r.state) && <StuckRecoveryPanel id={id} r={r} onOpenChat={onOpenChat} onDone={reload} />}
             {parked && w.waiting && (w.waiting.kind === 'approval' || (w.waiting.handoffs ?? []).length > 0) && <div className="mt-4 border-t border-line pt-4"><WaitingBar id={id} r={r} onDone={reload} /></div>}
           </section>
 

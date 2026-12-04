@@ -228,6 +228,72 @@ export class ResearchEngine extends EventEmitter {
     return this.run(id);
   }
 
+  /**
+   * User-initiated continuation from a recoverable stopped state (PARTIAL_RESULT, STAGNATED,
+   * BUDGET_EXCEEDED, FAILED, or PAUSED). Optionally records new researcher guidance, extends
+   * exhausted budgets, resets stagnation, and transitions to the chosen next stage.
+   * Never alters the frozen statement or verification labels.
+   */
+  prepareContinue(id: string, opts: { target?: 'repair' | 'prove' | 'plan'; guidance?: string; extraRepairs?: number; extraRounds?: number } = {}): { state: ResearchState; guidanceId?: string } {
+    if (this.isRunning(id)) throw new Error('research is already running');
+    const r = this.research(id);
+    const recoverable: ResearchState[] = ['PARTIAL_RESULT', 'STAGNATED', 'BUDGET_EXCEEDED', 'FAILED', 'PAUSED'];
+    if (!recoverable.includes(r.state)) throw new Error(`cannot continue from state ${r.state}`);
+    const w = this.working(id) as Working & { guidance?: Array<{ id: string; text: string; at: string }> };
+    const cfg = this.config(id);
+
+    let guidanceId: string | undefined;
+    const text = opts.guidance?.trim();
+    if (text) {
+      const g = { id: newId('gd'), text: text.slice(0, 4000), at: nowIso() };
+      w.guidance = [...(w.guidance ?? []), g].slice(-12);
+      guidanceId = g.id;
+      this.event(id, 'guidance.added', { id: g.id, text: g.text.slice(0, 300) });
+    }
+
+    let next: ResearchState;
+    if (opts.target === 'plan') {
+      next = 'PLANNING';
+      w.roundOpen = false; w.candidatesThisRound = [];
+    } else if (opts.target === 'prove') {
+      next = 'PARALLEL_PROVING';
+      w.roundOpen = false; w.candidatesThisRound = [];
+    } else if (opts.target === 'repair') {
+      next = w.selectedCandidate ? 'PROOF_REPAIR' : 'PARALLEL_PROVING';
+      if (next === 'PARALLEL_PROVING') { w.roundOpen = false; w.candidatesThisRound = []; }
+    } else if (r.state === 'PAUSED' && r.resume_state) {
+      next = r.resume_state;
+    } else {
+      next = w.selectedCandidate ? 'PROOF_REPAIR' : 'PARALLEL_PROVING';
+    }
+
+    const extraRepairs = Math.max(1, Math.min(50, opts.extraRepairs ?? 5));
+    const extraRounds = Math.max(1, Math.min(50, opts.extraRounds ?? 5));
+    if (next === 'PROOF_REPAIR' || w.repairAttempts >= cfg.budget.maxRepairAttempts) {
+      cfg.budget.maxRepairAttempts = Math.max(cfg.budget.maxRepairAttempts, w.repairAttempts) + extraRepairs;
+    }
+    if (w.round >= cfg.budget.maxRounds) cfg.budget.maxRounds = w.round + extraRounds;
+    if (w.modelCalls >= cfg.budget.maxModelCalls) cfg.budget.maxModelCalls = w.modelCalls + 50;
+    if (w.toolExecutions >= cfg.budget.maxToolExecutions) cfg.budget.maxToolExecutions = w.toolExecutions + 100;
+    const elapsedMin = Math.ceil((Date.now() - Date.parse(w.startedAt)) / 60_000);
+    if (elapsedMin >= cfg.budget.maxRuntimeMinutes) cfg.budget.maxRuntimeMinutes = elapsedMin + 360;
+
+    w.stagnation = 0;
+    w.repairsThisSolver = 0;
+    delete w.waiting;
+    this.store.saveWorking(id, w);
+    const note = text ? `continued by user with guidance (${opts.target ?? 'auto'})` : `continued by user (${opts.target ?? 'auto'})`;
+    this.store.run('UPDATE research SET config_json = ?, state = ?, resume_state = NULL, status_note = ?, updated_at = ? WHERE id = ?', JSON.stringify(cfg), next, note, nowIso(), id);
+    this.event(id, 'run.continued', { from: r.state, to: next, target: opts.target ?? 'auto', guidanceId: guidanceId ?? null, maxRepairAttempts: cfg.budget.maxRepairAttempts, maxRounds: cfg.budget.maxRounds });
+    this.event(id, 'state.transition', { from: r.state, to: next, note, resumeState: null });
+    return { state: next, guidanceId };
+  }
+
+  async continueResearch(id: string, opts: { target?: 'repair' | 'prove' | 'plan'; guidance?: string; extraRepairs?: number; extraRounds?: number } = {}): Promise<ResearchState> {
+    this.prepareContinue(id, opts);
+    return this.run(id);
+  }
+
   /** Human actions (spec §6, §16, §23): import handoff answers, approve/reject, skip a blocked slot, confirm statement. */
   async humanAction(id: string, a: { type: 'import-handoff'; provider: string; handoffId: string; answer: string; reportedModel?: string } | { type: 'approve' | 'reject'; note?: string } | { type: 'skip-slot'; slot: string; reason: string } | { type: 'waive-literature'; reason: string } | { type: 'confirm-statement'; leanStatement?: string }): Promise<void> {
     const r = this.research(id); const w = this.working(id);

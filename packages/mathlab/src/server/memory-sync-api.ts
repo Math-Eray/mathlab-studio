@@ -104,6 +104,15 @@ export function mountMemorySyncRoutes(api: Hono, engine: ResearchEngine, svc: { 
   api.get('/github-sync/jobs', (c) => c.json(svc.sync.jobs().map(({ diff, ...j }) => ({ ...j, hasDiff: !!diff }))));
   api.get('/github-sync/jobs/:id', (c) => { const j = svc.sync.job(c.req.param('id')); return j ? c.json(j) : c.json({ error: 'not found' }, 404); });
   api.post('/github-sync/jobs/:id/approve', async (c) => c.json(await svc.sync.push(c.req.param('id'))));
+  api.post('/github-sync/jobs/:id/commit-and-push', async (c) => {
+    const id = c.req.param('id');
+    let j = svc.sync.job(id);
+    if (!j) return c.json({ error: 'not found' }, 404);
+    if (String(j.status) === 'BLOCKED') engine.store.run("UPDATE sync_jobs SET status = 'PENDING', error = NULL WHERE id = ?", id);
+    if (['PENDING', 'FAILED', 'BLOCKED'].includes(String(j.status))) j = await svc.sync.process(id);
+    if (String(j.status) === 'AWAITING_APPROVAL') j = await svc.sync.push(id);
+    return c.json(j);
+  });
   api.post('/github-sync/jobs/:id/retry', async (c) => c.json(await svc.sync.process(c.req.param('id'))));
   api.post('/github-sync/jobs/:id/discard', (c) => { svc.sync.discard(c.req.param('id')); return c.json(svc.sync.job(c.req.param('id'))); });
   api.post('/github-sync/retry-failed', async (c) => c.json({ retried: await svc.sync.retryFailed() }));
