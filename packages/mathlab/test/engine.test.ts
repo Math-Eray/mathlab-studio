@@ -120,6 +120,23 @@ describe('research workflow (mock providers, real tools)', () => {
     expect(engine.working(id).round).toBe(1);
   });
 
+  it('after a usage limit the user can move the blocked slot to another subscription and resume', async () => {
+    const router: Router = (node, slot, call, prompt) => {
+      if (node === 'PARALLEL_PROVING' && slot === 'solver:gemini') return new ProviderError('USAGE_LIMIT', 'You have hit your usage limit.');
+      return defaultRouter(node, slot, call, prompt);
+    };
+    let moved = false;
+    const { engine, slots, store } = setup((n, s, c, p) => (moved ? defaultRouter(n, s, c, p) : router(n, s, c, p)));
+    const id = engine.create(problem, { slots });
+    expect(await engine.run(id)).toBe('PAUSED');
+    expect(engine.working(id).waiting?.detail).toMatch(/\(mock-gemini\) USAGE_LIMIT/);
+    engine.updateSlots(id, slots.map((s) => (s.provider === 'mock-gemini' ? { ...s, provider: 'mock-claude' } : s)));
+    moved = true;
+    expect(await engine.resume(id)).toBe('WAITING_FOR_HUMAN');
+    const run = store.get<{ provider: string; status: string }>("SELECT provider, status FROM node_runs WHERE research_id = ? AND node = 'PARALLEL_PROVING' AND slot = 'solver:gemini'", id);
+    expect(run).toMatchObject({ provider: 'mock-claude', status: 'SUCCEEDED' });
+  });
+
   it('manual handoff: a missing Gemini reviewer parks the research until the user imports an answer', async () => {
     const slots = mockSlots().map((s) => (s.slot === 'final:gemini' ? { ...s, provider: 'gemini-handoff', billing: 'manual' as const } : s));
     const { engine } = setup(defaultRouter, { slots });
