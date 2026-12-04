@@ -119,6 +119,29 @@ describe('talking to a study', () => {
     expect(ai.diagnosis).toContain('S7');
     expect(ai.options[0]?.source).toBe('ai');
   });
+
+  it('reports 5-hour and 7-day subscription quotas from provider snapshots and local usage', async () => {
+    const { engine } = setup(defaultRouter);
+    const app = createApp(engine); const H = { host: '127.0.0.1:4747' };
+    const id = engine.create(problem, { slots: mockSlots() });
+    const future = new Date(Date.now() + 3600_000).toISOString();
+    engine.saveQuotaSnapshot('claude-cli', {
+      state: 'ok',
+      windows: {
+        five_hour: { state: 'ok', utilization: 0.35, resetsAt: future, observedAt: new Date().toISOString() },
+        seven_day: { state: 'warning', utilization: 0.8, resetsAt: future, observedAt: new Date().toISOString() },
+      },
+    });
+    engine.store.recordUsage({ researchId: id, provider: 'antigravity-cli', model: 'gemini-4-neon-medium', slot: 'repairer:gemini', tokens: 12000, costUsd: 0, billing: 'subscription' });
+    const q = await (await app.request('/api/v1/quotas', { headers: H })).json() as { items: Array<{ provider: string; fiveHour: { remainingPct: number | null; calls: number }; weekly: { remainingPct: number | null; tokens: number } }> };
+    const claude = q.items.find((x) => x.provider === 'claude-cli')!;
+    expect(claude.fiveHour.remainingPct).toBe(65);
+    expect(claude.weekly.remainingPct).toBe(20);
+    const agy = q.items.find((x) => x.provider === 'antigravity-cli')!;
+    expect(agy.fiveHour.remainingPct).toBeNull();
+    expect(agy.fiveHour.calls).toBe(1);
+    expect(agy.weekly.tokens).toBe(12000);
+  });
 });
 
 describe('experience relevance', () => {

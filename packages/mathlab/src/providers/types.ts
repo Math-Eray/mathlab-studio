@@ -15,12 +15,20 @@ export interface AutomationPolicy {
   sources: string[];
 }
 
+export interface QuotaWindowStatus {
+  state: 'ok' | 'warning' | 'limited';
+  utilization?: number;
+  resetsAt?: string;
+  observedAt: string;
+}
+
 export interface UsageStatus {
   state: 'ok' | 'warning' | 'limited' | 'unknown';
   detail?: string;
   resetsAt?: string;
   utilization?: number;
   window?: string;
+  windows?: Record<string, QuotaWindowStatus>;
   observedAt?: string;
 }
 

@@ -86,7 +86,13 @@ export class ClaudeCliProvider extends BaseProvider {
           if (e.message?.model) reportedModel = e.message.model;
         } else if (e.type === 'rate_limit_event') {
           const i = e.rate_limit_info ?? {};
-          this.usage = { state: i.status === 'allowed' ? 'ok' : i.status === 'allowed_warning' ? 'warning' : 'limited', utilization: i.utilization, window: i.rateLimitType, resetsAt: i.resetsAt ? new Date(i.resetsAt * 1000).toISOString() : undefined, observedAt: new Date().toISOString() };
+          const now = new Date().toISOString();
+          const st: 'ok' | 'warning' | 'limited' = i.status === 'allowed' ? 'ok' : i.status === 'allowed_warning' ? 'warning' : 'limited';
+          const resetsAt = i.resetsAt ? new Date(i.resetsAt * 1000).toISOString() : undefined;
+          const rawKey = String(i.rateLimitType ?? 'five_hour').toLowerCase();
+          const winKey = /week|7d|seven/.test(rawKey) ? 'seven_day' : /5h|five/.test(rawKey) ? 'five_hour' : rawKey;
+          const windows = { ...(this.usage.windows ?? {}), [winKey]: { state: st, utilization: typeof i.utilization === 'number' ? i.utilization : undefined, resetsAt, observedAt: now } };
+          this.usage = { state: st, utilization: i.utilization, window: winKey, resetsAt, windows, observedAt: now };
           req.onEvent?.({ type: 'usage', status: this.usage });
         } else if (e.type === 'result') result = e;
       },

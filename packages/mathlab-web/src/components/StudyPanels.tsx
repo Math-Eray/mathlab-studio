@@ -75,20 +75,62 @@ const subTitle = (e: LiveEvent): string => {
   }
 };
 
-/** What is happening right now: internal step, model, elapsed time, live output, recent sub-steps. */
+/** Infer human-readable phase and clean snippet from a live streaming JSON/prose buffer without layout jitter. */
+function summarizeStream(raw: string): { phase: string; bytes: number; lines: number; snippet: string } {
+  const bytes = raw.length;
+  const lines = raw ? raw.split('\n').length : 0;
+  const fieldPhases: Array<[RegExp, [string, string]]> = [
+    [/"verdictOnStatement"|"verdict"\s*:/, ['正在汇总结论与判定', 'Finalizing verdict']],
+    [/"unresolvedObligations"|"knownLimitations"\s*:/, ['正在整理未解决项与局限', 'Listing open obligations & limitations']],
+    [/"computationsRequested"|"sympy"|"Rational\(/, ['正在编写 SymPy 验证脚本', 'Writing SymPy verification script']],
+    [/"leanProof"|"leanStatement"|"theorem\s+/, ['正在编写 Lean 4 形式化代码', 'Writing Lean 4 formalization']],
+    [/"issues"\s*:\s*\[/, ['正在逐条检查审稿问题', 'Checking review issues']],
+    [/"proofLatex"|"proof"\s*:/, ['正在撰写证明推导', 'Drafting proof derivation']],
+    [/"steps"|"lemmas"|"subproblems"\s*:/, ['正在整理引理与证明步骤', 'Structuring lemmas and steps']],
+    [/"restatement"|"summary"|"definitions"\s*:/, ['正在梳理题面与思路', 'Summarizing problem & strategy']],
+  ];
+  let phase = L('正在思考并生成内容', 'Thinking and generating output');
+  let bestIdx = -1;
+  for (const [re, label] of fieldPhases) {
+    const matches = [...raw.matchAll(new RegExp(re.source, 'g'))];
+    const last = matches.at(-1);
+    if (last && (last.index ?? -1) > bestIdx) {
+      bestIdx = last.index ?? -1;
+      phase = L(label[0], label[1]);
+    }
+  }
+  const clean = raw
+    .slice(-600)
+    .replace(/\\n/g, '\n')
+    .replace(/\\t/g, ' ')
+    .replace(/\\"/g, '"')
+    .replace(/[{}[\]]/g, ' ')
+    .split('\n')
+    .map((s) => s.trim())
+    .filter((s) => s.length > 6 && !/^"[a-zA-Z0-9_]+"?\s*:?$/.test(s));
+  const snippet = clean.slice(-2).join(' · ').slice(0, 180);
+  return { phase, bytes, lines, snippet };
+}
+
+/** What is happening right now: internal step, model, elapsed time, stable live summary, recent sub-steps. */
 export function NowActivity({ r, events, agent }: { r: any; events: LiveEvent[]; agent: Record<string, AgentEvent[]> }) {
   const lastStart = [...events].reverse().find((e) => e.type === 'node.started');
   const finished = lastStart && events.some((e) => e.seq > lastStart.seq && (e.type === 'node.finished' || e.type === 'node.failed') && (e.payload?.node ?? e.node) === lastStart.payload?.node);
   const active = r.running && lastStart && !finished ? lastStart : null;
   const [now, setNow] = useState(Date.now());
+  const [showRaw, setShowRaw] = useState(false);
+  const [autoScroll, setAutoScroll] = useState(true);
   useEffect(() => { if (!active) return; const h = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(h); }, [active]);
   const live = useMemo(() => {
     if (!active) return '';
     const evs = (agent[active.payload.slot] ?? []).filter((x) => x.node === active.payload.node);
-    return evs.map((x) => x.event.text ?? x.event.message ?? '').join('').slice(-1800);
+    return evs.map((x) => x.event.text ?? x.event.message ?? '').join('');
   }, [active, agent]);
+  const summary = useMemo(() => summarizeStream(live), [live]);
   const outRef = useRef<HTMLDivElement>(null);
-  useEffect(() => { outRef.current?.scrollTo({ top: outRef.current.scrollHeight }); }, [live]);
+  useEffect(() => {
+    if (showRaw && autoScroll && outRef.current) outRef.current.scrollTop = outRef.current.scrollHeight;
+  }, [live, showRaw, autoScroll]);
   const recent = events.filter((e) => SUBSTEP.has(e.type)).slice(-8).reverse();
   const secs = active ? Math.max(0, Math.round((now - Date.parse(active.ts)) / 1000)) : 0;
   return (
@@ -106,7 +148,37 @@ export function NowActivity({ r, events, agent }: { r: any; events: LiveEvent[];
             <span className="mono ml-auto text-[12px] text-ink-3">{Math.floor(secs / 60)}:{String(secs % 60).padStart(2, '0')}</span>
           </div>
           <div className="mt-1 text-[12px] text-ink-3">{L(`第 ${active.payload.attempt ?? 1} 次尝试 · 上下文约 ${active.payload.contextTokens ?? '?'} tokens`, `attempt ${active.payload.attempt ?? 1} · context ≈ ${active.payload.contextTokens ?? '?'} tokens`)}</div>
-          <div ref={outRef} className="mono mt-3 max-h-[220px] overflow-y-auto whitespace-pre-wrap rounded-[10px] border border-line bg-panel-2 p-3 text-[11.5px] leading-relaxed text-ink-2">{live || L('模型在思考，还没有输出文字（有的模型只在最后一次性给出答案）。', 'The model is working; no text yet (some models only answer at the end).')}</div>
+          <div className="mt-3 rounded-[10px] border border-line bg-panel-2 px-3.5 py-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-[13px] font-medium text-ink">
+                <Badge tone="run">{summary.phase}</Badge>
+                {summary.bytes > 0 && <span className="mono text-[11.5px] text-ink-3">{(summary.bytes / 1024).toFixed(1)} KB</span>}
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowRaw((v) => !v)}
+                className="text-[11.5px] text-ink-3 hover:text-ink"
+              >
+                {showRaw ? L('收起原始流', 'Hide raw stream') : L('查看原始流', 'Show raw stream')}
+              </button>
+            </div>
+            <p className="mt-2 h-[38px] overflow-hidden text-[12px] leading-[19px] text-ink-2 line-clamp-2">
+              {summary.snippet || L('模型正在后台推理，尚未吐出可读片段（部分模型在最后一次性返回）。', 'Model is reasoning; no readable fragment yet (some models return at the end).')}
+            </p>
+            {showRaw && (
+              <div className="mt-2.5 border-t border-line pt-2">
+                <div className="mb-1.5 flex items-center justify-between text-[11px] text-ink-3">
+                  <span>{L('原始输出流（固定高度，不晃动页面）', 'Raw output stream (fixed height)')}</span>
+                  <button type="button" onClick={() => setAutoScroll((v) => !v)} className="hover:text-ink">
+                    {autoScroll ? L('暂停自动滚动', 'Pause scroll') : L('恢复自动滚动', 'Resume scroll')}
+                  </button>
+                </div>
+                <div ref={outRef} className="mono h-[190px] overflow-y-auto whitespace-pre-wrap rounded-[8px] border border-line bg-panel p-2.5 text-[11.5px] leading-relaxed text-ink-2">
+                  {live.slice(-4000) || L('暂无输出…', 'No output yet…')}
+                </div>
+              </div>
+            )}
+          </div>
         </div>
       ) : <p className="mt-3 text-[13px] text-ink-2">{r.running ? L('正在两步之间切换…', 'Moving between steps…') : L('现在没有模型在运行。', 'No model is running right now.')}</p>}
       {recent.length > 0 && (
@@ -300,13 +372,13 @@ export function StuckRecoveryPanel({ id, r, onOpenChat, onDone }: { id: string; 
                 <GitCommitHorizontal size={13} />
                 {gitBusy ? L('正在提交并推送…', 'Committing & pushing…') : latestJob?.status === 'AWAITING_APPROVAL' ? L('立即推送待审提交', 'Push awaiting commit') : latestJob?.status === 'BLOCKED' || latestJob?.status === 'FAILED' ? L('重试提交并推送到 Git', 'Retry commit & push') : L('打包并提交到 Git', 'Commit & push to Git')}
               </Button>
-              <Button size="sm" variant="ghost" onClick={() => go('sync')}>{L('打开 GitHub 同步页', 'Open GitHub Sync')}</Button>
+              <Button size="sm" variant="ghost" onClick={() => go('github')}>{L('打开 GitHub 同步页', 'Open GitHub Sync')}</Button>
               {latestJob && <Badge tone={latestJob.status === 'PUSHED' || latestJob.status === 'PR_OPENED' ? 'ok' : latestJob.status === 'FAILED' || latestJob.status === 'BLOCKED' ? 'bad' : 'warn'}>{latestJob.status}{latestJob.commit_sha ? ` · ${String(latestJob.commit_sha).slice(0, 7)}` : ''}</Badge>}
             </>
           ) : (
             <>
               <span className="text-[12.5px] text-ink-2">{L('还没有绑定 GitHub 研究仓库。', 'No GitHub research repository bound yet.')}</span>
-              <Button size="sm" variant="outline" onClick={() => go('sync')}>{L('去绑定 GitHub 仓库', 'Bind GitHub repo')}</Button>
+              <Button size="sm" variant="outline" onClick={() => go('github')}>{L('去绑定 GitHub 仓库', 'Bind GitHub repo')}</Button>
             </>
           )}
         </div>

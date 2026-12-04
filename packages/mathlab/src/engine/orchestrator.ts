@@ -879,7 +879,14 @@ export class ResearchEngine extends EventEmitter {
       this.event(id, 'node.started', { node, slot: slot.slot, provider: slot.provider, model: slot.model, effort: slot.effort, attempt, contextTokens: built.tokens, omitted: built.omitted.length }, node);
       const aid = this.actions.begin({ researchId: id, kind: 'model', name: node, statementHash: this.research(id).statement_hash, executor: { slot: slot.slot, role: slot.role, provider: slot.provider }, model: slot.model ?? null, policyVersion: `${ENGINE_POLICY_VERSION}+system:${sha256(system).slice(0, 12)}`, contextHash: sha256(`${system}\n${prompt}`), idemKey: key, attempt, input: { tag: `${node}-${slot.slot}`, effort: slot.effort ?? null, contextTokens: built.tokens, omitted: built.omitted.length } });
       try {
-        const result = await provider.execute({ system, prompt, jsonSchema, model: slot.model, effort: slot.effort, timeoutMs: 45 * 60_000, signal, researchId: id, tag: `${node}-${slot.slot}`, onEvent: (e) => this.emit('agent', { researchId: id, node, slot: slot.slot, event: e }) });
+        const result = await provider.execute({
+          system, prompt, jsonSchema, model: slot.model, effort: slot.effort, timeoutMs: 45 * 60_000, signal, researchId: id, tag: `${node}-${slot.slot}`,
+          onEvent: (e) => {
+            if (e.type === 'usage' && e.status) this.saveQuotaSnapshot(slot.provider, e.status as unknown as Record<string, unknown>);
+            this.emit('agent', { researchId: id, node, slot: slot.slot, event: e });
+          },
+        });
+        if (result.usage) this.saveQuotaSnapshot(slot.provider, result.usage as unknown as Record<string, unknown>);
         this.store.recordUsage({ researchId: id, provider: slot.provider, model: result.reportedModel ?? slot.model, slot: slot.slot, tokens: result.tokens, costUsd: result.costUsd, limitStatus: result.usage?.state, billing: slot.billing });
         const totalCost = this.store.incr(id, 'costUsd', result.costUsd);
         if (cfg.budget.maxApiCostUsd >= 0 && totalCost > cfg.budget.maxApiCostUsd && result.costUsd > 0) throw new BudgetStop('BUDGET_EXCEEDED', `API cost budget $${cfg.budget.maxApiCostUsd} exceeded`);
@@ -914,6 +921,7 @@ export class ResearchEngine extends EventEmitter {
           throw new NodeBlocked('handoff', `${slot.slot}: waiting for manual handoff (${slot.provider})`, { handoffs: [{ slot: slot.slot, provider: slot.provider, handoffId: paths.id, promptPath: paths.prompt }], remedy: 'Run the prepared prompt in the official client and import the answer.' });
         }
         if (pe.kind === 'USAGE_LIMIT' || pe.kind === 'AUTH' || pe.kind === 'POLICY' || pe.kind === 'NOT_INSTALLED' || pe.kind === 'CONFIG') {
+          if (pe.kind === 'USAGE_LIMIT') this.saveQuotaSnapshot(slot.provider, { state: 'limited', detail: pe.message.slice(0, 300), resetsAt: pe.extra.resetsAt, observedAt: nowIso() });
           throw new NodeBlocked('blocked', `${slot.slot} (${slot.provider}) ${pe.kind}: ${pe.message.slice(0, 400)}`, { remedy: pe.extra.remedy ?? (pe.kind === 'USAGE_LIMIT' ? `Wait until the plan resets${pe.extra.resetsAt ? ` (${pe.extra.resetsAt})` : ''} and resume. Paid API fallback is disabled.` : undefined), resetsAt: pe.extra.resetsAt });
         }
         if (!pe.retryable || attempt === 3) throw e;
@@ -936,6 +944,18 @@ export class ResearchEngine extends EventEmitter {
   event(id: string, type: string, payload: unknown, node?: string): void {
     const seq = this.store.appendEvent(id, type, payload, node);
     this.emit('event', { researchId: id, seq, type, payload, node, ts: nowIso() });
+  }
+
+  /** Persist observed provider quota/rate-limit snapshots (5h & 7d windows) across server restarts. */
+  saveQuotaSnapshot(providerId: string, snap: Record<string, unknown>): void {
+    try {
+      const key = `quota:${providerId}`;
+      const prevRow = this.store.get<{ v: string }>('SELECT v FROM meta WHERE k = ?', key);
+      const prev = prevRow ? (JSON.parse(prevRow.v) as Record<string, any>) : {};
+      const mergedWindows = { ...(prev.windows ?? {}), ...((snap.windows as Record<string, unknown>) ?? {}) };
+      const merged = { ...prev, ...snap, windows: mergedWindows, observedAt: snap.observedAt ?? nowIso() };
+      this.store.run('INSERT INTO meta (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v', key, JSON.stringify(merged));
+    } catch { /* non-fatal */ }
   }
 
   private checkBudget(id: string): void {

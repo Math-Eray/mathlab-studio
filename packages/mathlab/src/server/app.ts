@@ -80,6 +80,53 @@ export function createApp(engine: ResearchEngine, opts: { staticDir?: string; ex
     }));
     return c.json(out.filter((p: any) => !p.capabilities?.is_mock || process.env.MATHLAB_TEST === '1'));
   });
+  api.get('/quotas', (c) => {
+    const now = Date.now();
+    const since5h = new Date(now - 5 * 3600_000).toISOString();
+    const since7d = new Date(now - 7 * 86400_000).toISOString();
+    const subs: Array<{ id: string; label: string }> = [
+      { id: 'claude-cli', label: 'Claude' },
+      { id: 'codex-cli', label: 'Codex (GPT)' },
+      { id: 'antigravity-cli', label: 'Gemini (AGY)' },
+    ];
+    const items = subs.map(({ id, label }) => {
+      const u5 = engine.store.get<{ calls: number; tokens: number }>('SELECT count(*) AS calls, COALESCE(sum(tokens), 0) AS tokens FROM usage WHERE provider = ? AND ts >= ?', id, since5h) ?? { calls: 0, tokens: 0 };
+      const u7 = engine.store.get<{ calls: number; tokens: number }>('SELECT count(*) AS calls, COALESCE(sum(tokens), 0) AS tokens FROM usage WHERE provider = ? AND ts >= ?', id, since7d) ?? { calls: 0, tokens: 0 };
+      const row = engine.store.get<{ v: string }>('SELECT v FROM meta WHERE k = ?', `quota:${id}`);
+      const snap = row ? (JSON.parse(row.v) as Record<string, any>) : {};
+      const wins = (snap.windows ?? {}) as Record<string, { state?: string; utilization?: number; resetsAt?: string; observedAt?: string }>;
+      const fmtWin = (w: { state?: string; utilization?: number; resetsAt?: string; observedAt?: string } | undefined, local: { calls: number; tokens: number }) => {
+        const expired = !!(w?.resetsAt && Date.parse(w.resetsAt) <= now);
+        const util = !expired && typeof w?.utilization === 'number' ? Math.max(0, Math.min(1, w.utilization)) : null;
+        return {
+          state: expired ? 'ok' : (w?.state ?? 'unknown'),
+          remainingPct: util !== null ? Math.round((1 - util) * 100) : null,
+          utilization: util,
+          resetsAt: expired ? null : (w?.resetsAt ?? null),
+          observedAt: w?.observedAt ?? null,
+          calls: local.calls,
+          tokens: local.tokens,
+          source: util !== null ? 'provider' : 'local-usage',
+        };
+      };
+      const fiveHour = fmtWin(wins.five_hour, u5);
+      const weekly = fmtWin(wins.seven_day, u7);
+      const topExpired = !!(snap.resetsAt && Date.parse(snap.resetsAt) <= now);
+      const state = fiveHour.state === 'limited' || weekly.state === 'limited' || (!topExpired && snap.state === 'limited')
+        ? 'limited'
+        : fiveHour.state === 'warning' || weekly.state === 'warning' || snap.state === 'warning'
+          ? 'warning'
+          : snap.state === 'ok' || u7.calls > 0 ? 'ok' : 'unknown';
+      return {
+        provider: id, label, state,
+        fiveHour, weekly,
+        resetsAt: topExpired ? null : (snap.resetsAt ?? fiveHour.resetsAt ?? weekly.resetsAt ?? null),
+        detail: topExpired ? null : (snap.detail ?? null),
+        observedAt: snap.observedAt ?? null,
+      };
+    });
+    return c.json({ updatedAt: new Date(now).toISOString(), items });
+  });
   api.post('/antigravity/acknowledge', async (c) => {
     const { accept } = (await c.req.json()) as { accept: boolean };
     const s = loadSettings();
