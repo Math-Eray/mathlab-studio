@@ -6,7 +6,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { GitCommitHorizontal, MessageSquare, Play, RotateCcw, Send, Sparkles, X } from 'lucide-react';
 import { api, fmtTime, useResource, type AgentEvent, type LiveEvent } from '../api';
-import { Badge, Button, Tex, cn, fieldClass } from '../ui';
+import { Badge, Button, SelectMenu, Tex, cn, fieldClass } from '../ui';
 import { L, STAGES } from '../progress';
 import { stateLabel } from '../i18n';
 import { RosterEditor, useModelChoices, type Slot } from './RosterEditor';
@@ -462,12 +462,19 @@ export function StudyChatPanel({ id, r, onClose, onContinued }: { id: string; r:
       </div>
       <div className="border-t border-line p-3">
         <div className="mb-2 grid grid-cols-[minmax(0,1fr)_112px] gap-2">
-          <select aria-label={L('对话模型', 'Model')} className={cn(fieldClass, 'h-[32px] py-1 text-[12.5px]')} value={choice?.key ?? ''} onChange={(e) => setKey(e.target.value)}>
-            {[...new Set(choices.map((c) => c.group))].map((g) => <optgroup key={g} label={g}>{choices.filter((c) => c.group === g).map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}</optgroup>)}
-          </select>
-          <select aria-label={L('推理程度', 'Effort')} className={cn(fieldClass, 'h-[32px] py-1 text-[12.5px]')} disabled={!choice?.efforts.length} value={effort ?? (choice?.efforts.includes('high') ? 'high' : choice?.efforts.at(-1) ?? '')} onChange={(e) => setEffort(e.target.value)}>
-            {!choice?.efforts.length && <option value="">—</option>}{choice?.efforts.map((x) => <option key={x} value={x}>{x}</option>)}
-          </select>
+          <SelectMenu
+            ariaLabel={L('对话模型', 'Model')}
+            value={choice?.key ?? ''}
+            options={choices.map((c) => ({ value: c.key, label: c.label, group: c.group }))}
+            onChange={(v) => setKey(v)}
+          />
+          <SelectMenu
+            ariaLabel={L('推理程度', 'Effort')}
+            disabled={!choice?.efforts.length}
+            value={effort ?? (choice?.efforts.includes('high') ? 'high' : choice?.efforts.at(-1) ?? '')}
+            options={(choice?.efforts ?? []).map((x) => ({ value: x, label: x }))}
+            onChange={(v) => setEffort(v)}
+          />
         </div>
         <textarea className={cn(fieldClass, 'min-h-[76px] resize-y text-[13.5px]')} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) void send(); }} placeholder={L('问点什么，或者给研究一个方向…（⌘↩ 发送）', 'Ask something, or give direction… (⌘↩ to send)')} />
         <div className="mt-2 flex items-center gap-2">

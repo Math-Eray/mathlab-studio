@@ -1,7 +1,8 @@
 import { clsx } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 import katex from 'katex';
-import { useMemo, type ButtonHTMLAttributes, type ReactNode } from 'react';
+import { Check, ChevronDown } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
 
 export type { Tone };
 export const cn = (...a: Array<string | false | null | undefined>) => twMerge(clsx(a));
@@ -133,6 +134,102 @@ export function ScoreBar({ value, className }: { value: number; className?: stri
 }
 
 export const fieldClass = 'w-full rounded-[10px] border border-line-strong bg-panel px-3 py-2 text-[13.5px] text-ink outline-none transition-colors placeholder:text-ink-3 focus:border-accent';
+
+export interface SelectOption { value: string; label: string; group?: string; hint?: string }
+
+/** Custom styled dropdown menu (replaces native OS `<select>` popups). */
+export function SelectMenu({
+  value,
+  options,
+  onChange,
+  disabled,
+  placeholder = '—',
+  ariaLabel,
+  className,
+}: {
+  value: string;
+  options: SelectOption[];
+  onChange: (value: string) => void;
+  disabled?: boolean;
+  placeholder?: string;
+  ariaLabel?: string;
+  className?: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const onDoc = (e: MouseEvent) => { if (!rootRef.current?.contains(e.target as Node)) setOpen(false); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); };
+    document.addEventListener('mousedown', onDoc);
+    document.addEventListener('keydown', onKey);
+    return () => { document.removeEventListener('mousedown', onDoc); document.removeEventListener('keydown', onKey); };
+  }, [open]);
+
+  const current = options.find((o) => o.value === value);
+  const groups = useMemo(() => {
+    const out: Array<{ group?: string; items: SelectOption[] }> = [];
+    for (const o of options) {
+      const last = out.at(-1);
+      if (last && last.group === o.group) last.items.push(o);
+      else out.push({ group: o.group, items: [o] });
+    }
+    return out;
+  }, [options]);
+
+  return (
+    <div ref={rootRef} className={cn('relative w-full', className)}>
+      <button
+        type="button"
+        aria-label={ariaLabel}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        disabled={disabled}
+        onClick={() => !disabled && setOpen((v) => !v)}
+        className={cn(
+          'flex h-[32px] w-full items-center justify-between gap-2 rounded-[8px] border border-line bg-panel px-2.5 text-left text-[12.5px] text-ink outline-none transition-colors',
+          !disabled && 'hover:border-line-strong focus:border-accent',
+          open && 'border-accent ring-1 ring-accent/20',
+          disabled && 'cursor-not-allowed opacity-55',
+        )}
+      >
+        <span className="min-w-0 flex-1 truncate">{current ? current.label : placeholder}</span>
+        <ChevronDown size={13} className={cn('shrink-0 text-ink-3 transition-transform', open && 'rotate-180')} />
+      </button>
+      {open && (
+        <div
+          role="listbox"
+          className="absolute right-0 z-50 mt-1 max-h-[280px] min-w-full w-max max-w-[300px] overflow-y-auto rounded-[10px] border border-line-strong bg-panel p-1 shadow-[var(--shadow)]"
+        >
+          {groups.map((g, gi) => (
+            <div key={g.group ?? `g-${gi}`} className={cn(gi > 0 && 'mt-1 border-t border-line pt-1')}>
+              {g.group && <div className="px-2.5 py-1 text-[10.5px] font-medium text-ink-3">{g.group}</div>}
+              {g.items.map((o) => {
+                const active = o.value === value;
+                return (
+                  <button
+                    key={o.value}
+                    type="button"
+                    role="option"
+                    aria-selected={active}
+                    onClick={() => { onChange(o.value); setOpen(false); }}
+                    className={cn(
+                      'flex w-full items-center gap-2 rounded-[7px] px-2.5 py-1.5 text-left text-[12.5px] transition-colors',
+                      active ? 'bg-ink text-bg font-medium' : 'text-ink hover:bg-panel-2',
+                    )}
+                  >
+                    <span className="min-w-0 flex-1 truncate">{o.label}</span>
+                    {active && <Check size={12} className="shrink-0" />}
+                  </button>
+                );
+              })}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
 
 export function Tabs<T extends string>({ tabs, value, onChange, className }: { tabs: Array<{ id: T; label: ReactNode; count?: number }>; value: T; onChange: (v: T) => void; className?: string }) {
   return (

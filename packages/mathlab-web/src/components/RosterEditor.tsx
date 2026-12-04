@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import { useResource } from '../api';
 import { L } from '../progress';
+import { SelectMenu } from '../ui';
 
 export interface Slot { slot: string; role: string; provider: string; model?: string; effort?: string; billing: 'subscription' | 'api' | 'manual' }
 export interface Choice { key: string; provider: string; base?: string; label: string; group: string; efforts: string[]; effortInId: boolean; billing: Slot['billing'] }
@@ -75,25 +76,32 @@ function policyNote(s: Slot, slots: Slot[], p?: RosterPolicy): [string, string] 
 
 export function RosterEditor({ slots, onChange, policy, compact }: { slots: Slot[]; onChange: (s: Slot[]) => void; policy?: RosterPolicy; compact?: boolean }) {
   const choices = useModelChoices();
-  const groups = [...new Set(choices.map((c) => c.group))];
-  const field = 'h-[32px] w-full rounded-[8px] border border-line bg-panel px-2 text-[12.5px] text-ink outline-none focus:border-accent';
+  const modelOptions = useMemo(() => choices.map((c) => ({ value: c.key, label: c.label, group: c.group })), [choices]);
   const set = (i: number, c: Choice, effort?: string) => onChange(slots.map((x, j) => (j === i ? withChoice(x, c, effort) : x)));
   if (!choices.length) return <p className="p-4 text-[12.5px] text-ink-3">{L('正在读取可用模型…', 'Loading models…')}</p>;
   return (
     <div className="divide-y divide-line">
       {slots.map((s, i) => {
         const c = choiceOf(s, choices); const e = effortOf(s); const role = ROLE[s.role] ?? [s.role, s.role, '', ''];
+        const effortOptions = (c?.efforts ?? []).map((x) => ({ value: x, label: L(EFFORT[x]?.[0] ?? x, EFFORT[x]?.[1] ?? x) }));
         return (
           <div key={s.slot} className={compact ? 'grid grid-cols-1 items-center gap-2 px-4 py-3' : 'grid grid-cols-[minmax(0,1fr)_128px] items-center gap-x-2 gap-y-1.5 px-4 py-2.5'}>
             <div className={compact ? undefined : 'col-span-2'}><div className="text-[13px] font-semibold text-ink">{L(role[0], role[1])}{s.slot.includes(':') && <span className="ml-1 text-[11.5px] font-normal text-ink-3">{s.slot.split(':')[1]}</span>}</div><div className="text-[11.5px] text-ink-3">{(() => { const n = policyNote(s, slots, policy); return n ? L(n[0], n[1]) : L(role[2], role[3]); })()}</div></div>
-            <select aria-label={L('模型', 'Model')} className={field} value={c?.key ?? ''} onChange={(ev) => { const nc = choices.find((x) => x.key === ev.target.value); if (nc) set(i, nc, e); }}>
-              {!c && <option value="">{s.provider}{s.model ? ` / ${s.model}` : ''}</option>}
-              {groups.map((g) => <optgroup key={g} label={g}>{choices.filter((x) => x.group === g).map((x) => <option key={x.key} value={x.key}>{x.label}</option>)}</optgroup>)}
-            </select>
-            <select aria-label={L('推理程度', 'Reasoning level')} className={field} disabled={!c?.efforts.length} value={e ?? ''} onChange={(ev) => c && set(i, c, ev.target.value)}>
-              {!c?.efforts.length && <option value="">{L('不适用', 'n/a')}</option>}
-              {c?.efforts.map((x) => <option key={x} value={x}>{L(EFFORT[x]?.[0] ?? x, EFFORT[x]?.[1] ?? x)}</option>)}
-            </select>
+            <SelectMenu
+              ariaLabel={L('模型', 'Model')}
+              value={c?.key ?? ''}
+              placeholder={`${s.provider}${s.model ? ` / ${s.model}` : ''}`}
+              options={modelOptions}
+              onChange={(val) => { const nc = choices.find((x) => x.key === val); if (nc) set(i, nc, e); }}
+            />
+            <SelectMenu
+              ariaLabel={L('推理程度', 'Reasoning level')}
+              value={e ?? ''}
+              disabled={!c?.efforts.length}
+              placeholder={L('不适用', 'n/a')}
+              options={effortOptions}
+              onChange={(val) => c && set(i, c, val)}
+            />
           </div>
         );
       })}
