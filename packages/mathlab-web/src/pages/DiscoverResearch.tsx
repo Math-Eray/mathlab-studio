@@ -128,11 +128,27 @@ function RequestDetail({ id, onChange }: { id: string; onChange: () => void }) {
                       {lit && <Badge tone={lit[2]}>{L(lit[0], lit[1])}</Badge>}
                       <Badge>{L(CAND[c.status]?.[0] ?? c.status, CAND[c.status]?.[1] ?? c.status)}</Badge>
                       <Badge>{L('难度 ', 'difficulty ')}{c.candidate.difficulty}</Badge>
-                      {c.total != null && <span className="ml-1 inline-flex items-center gap-2 text-[12px] text-ink-3"><ScoreBar value={Number(c.total)} /><span className="mono">{Number(c.total).toFixed(2)}</span></span>}
+                      {c.total != null && (
+                        <span
+                          className="ml-1 inline-flex items-center gap-2 text-[12px] text-ink-3"
+                          title={L('启发式综合推荐分（0–100，按研究价值 25% + 经验契合 25% + 阶段成果可行性 20% + 原创性 15% + 形式化 10% + 效率 5% 加权；不是解出概率，点「看依据与前人进展」看明细）', 'Heuristic priority score (0–100 across 6 weighted criteria; not a solving probability — open Evidence & prior work for breakdown)')}
+                        >
+                          <span>{L('综合推荐分', 'Score')}</span>
+                          <ScoreBar value={Number(c.total)} />
+                          <span className="mono font-medium text-ink-2">{Math.round(Number(c.total) * 100)}/100</span>
+                        </span>
+                      )}
                     </div>
                     {c.reject_reason && <p className="mt-2 text-[12.5px] text-ink-3">{c.reject_reason}</p>}
                     <div className="mt-3 flex flex-wrap gap-2">
-                      <Button size="sm" variant="ghost" onClick={() => setOpen(c.id)}>{L('看依据与前人进展', 'Evidence & prior work')}</Button>
+                      {c.status !== 'STARTED' && c.status !== 'REJECTED' && c.status !== 'PROPOSED' && (
+                        <Button size="sm" variant="primary" disabled={!!busy} onClick={() => void act(`start_${c.id}`, async () => {
+                          const r = await api<any>(`/discovery/candidates/${c.id}/start`, { json: { force: false } });
+                          if (r?.duplicateOf) setOpen(c.id);
+                          else if (r?.researchId) go(`r/${r.researchId}`);
+                        })}>{busy === `start_${c.id}` ? L('正在创建…', 'Starting…') : L('开始研究', 'Start research')}</Button>
+                      )}
+                      <Button size="sm" variant="outline" onClick={() => setOpen(c.id)}>{L('看依据与前人进展', 'Evidence & prior work')}</Button>
                       {c.status === 'STARTED' && c.research_id && <Button size="sm" variant="outline" onClick={() => go(`r/${c.research_id}`)}>{L('打开研究', 'Open study')}</Button>}
                     </div>
                   </div>

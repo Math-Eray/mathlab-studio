@@ -156,8 +156,60 @@ export function Tex({ children, className, block }: { children: string; classNam
   return <Tag className={cn('leading-relaxed', className)} dangerouslySetInnerHTML={{ __html: html }} />;
 }
 const escapeHtml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-/** Escaped prose with **bold** and `code` (applied after escaping, so it cannot inject HTML). */
-const prose = (s: string) => escapeHtml(s).replace(/\*\*([^*\n]+?)\*\*/g, '<strong>$1</strong>').replace(/`([^`\n]+?)`/g, '<code class="mono text-[0.92em]">$1</code>').replace(/\[([^\]\n]+)\]\(([^)\s]+)\)/g, '<span class="underline decoration-[var(--line-strong)] underline-offset-2">$1</span>');
+const katexInline = (expr: string, display = false): string => {
+  const normalized = expr.replace(/<=/g, '\\le ').replace(/>=/g, '\\ge ').replace(/!=/g, '\\neq ').replace(/\.\.\./g, '\\ldots ');
+  try { return katex.renderToString(normalized, { displayMode: display, throwOnError: false, trust: false, strict: 'ignore', maxExpand: 500 }); }
+  catch { return escapeHtml(expr); }
+};
+
+/**
+ * Auto-render unwrapped math (bare LaTeX commands, equations like `x_k = s(x_{k-1} + x_{k-2})`,
+ * inequalities like `t >= 0`, and subscripted/superscripted variables like `S_{m+1}`, `Y^k`)
+ * while preserving prose, URLs, and snake_case identifiers.
+ */
+const BARE_MATH_RE = new RegExp([
+  String.raw`\\(?:frac|sqrt|sum|prod|int|lim|mathrm|mathbb|mathcal|text|pmod|bmod|binom|overline|underline|hat|tilde|vec|left|right|ge|le|geq|leq|neq|ne|approx|equiv|iff|implies|to|mapsto|infty|cdot|times|pm|mp|mid|nmid|in|notin|subset|subseteq|cup|cap|forall|exists|omega|sigma|tau|phi|varphi|psi|pi|alpha|beta|gamma|delta|epsilon|lambda|mu|nu|rho|theta|zeta)(?:\s*(?:_|\^)?(?:\{[^{}]*\}|[A-Za-z0-9]))*`,
+  String.raw`(?<![A-Za-z0-9_])(?:[A-Za-z]{1,4}\([^()\n]{1,36}\)|[A-Za-z]{1,2}(?:_\{[^{}\n]{1,24}\}|_[0-9a-zA-Z]|\^\{[^{}\n]{1,24}\}|\^[0-9a-zA-Z])+|[A-Za-z0-9]+)(?:\s*(?:=|\+|-|\*|\/|>=|<=|!=|<|>)\s*(?:[A-Za-z]{1,4}\([^()\n]{1,36}\)|[A-Za-z0-9]{1,3}(?:_\{[^{}\n]{1,24}\}|_[0-9a-zA-Z]|\^\{[^{}\n]{1,24}\}|\^[0-9a-zA-Z])*)(?:\s+[A-Za-z0-9](?:_\{[^{}\n]{1,24}\}|_[0-9a-zA-Z]|\^\{[^{}\n]{1,24}\}|\^[0-9a-zA-Z])+)*)+(?![A-Za-z0-9_])`,
+  String.raw`(?<![A-Za-z0-9_])[A-Za-z]{1,2}(?:_\{[^{}\n]{1,24}\}|_[0-9ijkmnst]|\^\{[^{}\n]{1,24}\}|\^[0-9a-zA-Z])+(?:\s*,\s*(?:\.\.\.|…)\s*,\s*[A-Za-z]{1,2}(?:_\{[^{}\n]{1,24}\}|_[0-9ijkmnst]|\^\{[^{}\n]{1,24}\}|\^[0-9a-zA-Z])+)?(?![A-Za-z0-9_])`,
+].join('|'), 'g');
+
+function renderProseSegment(text: string): string {
+  const out: string[] = [];
+  let last = 0; let m: RegExpExecArray | null;
+  BARE_MATH_RE.lastIndex = 0;
+  while ((m = BARE_MATH_RE.exec(text))) {
+    const tok = m[0];
+    const hasMath = /[=<>^_\\]/.test(tok);
+    const isWordHyphen = /^[A-Za-z]{2,}\s*-\s*[A-Za-z]{2,}$/.test(tok) || /^[0-9]+-[0-9]+$/.test(tok);
+    const isSlashWords = /^[A-Za-z]{2,}\s*\/\s*[A-Za-z]{2,}$/.test(tok);
+    if (!hasMath || isWordHyphen || isSlashWords) continue;
+    out.push(escapeHtml(text.slice(last, m.index)));
+    out.push(katexInline(tok, false));
+    last = m.index + tok.length;
+  }
+  out.push(escapeHtml(text.slice(last)));
+  return out.join('');
+}
+
+/** Escaped prose with **bold**, `code`, links, and auto-rendered bare LaTeX/math (applied safely without executing HTML). */
+const prose = (s: string) => {
+  const tokenRe = /(`[^`\n]+?`|\*\*[^*\n]+?\*\*|\[[^\]\n]+\]\([^)\s]+\)|https?:\/\/\S+|arXiv:[0-9.]+|doi:\S+)/g;
+  const parts: string[] = [];
+  let last = 0; let m: RegExpExecArray | null;
+  while ((m = tokenRe.exec(s))) {
+    if (m.index > last) parts.push(renderProseSegment(s.slice(last, m.index)));
+    const t = m[0];
+    if (t.startsWith('`')) parts.push(`<code class="mono text-[0.92em]">${escapeHtml(t.slice(1, -1))}</code>`);
+    else if (t.startsWith('**')) parts.push(`<strong>${renderProseSegment(t.slice(2, -2))}</strong>`);
+    else if (t.startsWith('[')) {
+      const lm = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(t);
+      parts.push(lm ? `<span class="underline decoration-[var(--line-strong)] underline-offset-2">${escapeHtml(lm[1]!)}</span>` : escapeHtml(t));
+    } else parts.push(escapeHtml(t));
+    last = m.index + t.length;
+  }
+  if (last < s.length) parts.push(renderProseSegment(s.slice(last)));
+  return parts.join('');
+};
 export function renderMixed(src: string): string {
   const out: string[] = [];
   const re = /\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\]|\$([^$\n]+?)\$|\\\(([\s\S]+?)\\\)/g;
@@ -166,7 +218,7 @@ export function renderMixed(src: string): string {
     out.push(prose(src.slice(last, m.index)));
     const display = m[1] !== undefined || m[2] !== undefined;
     const expr = (m[1] ?? m[2] ?? m[3] ?? m[4])!;
-    try { out.push(katex.renderToString(expr, { displayMode: display, throwOnError: false, trust: false, strict: 'ignore', maxExpand: 500 })); } catch { out.push(escapeHtml(m[0])); }
+    out.push(katexInline(expr, display));
     last = m.index + m[0].length;
   }
   out.push(prose(src.slice(last)));
