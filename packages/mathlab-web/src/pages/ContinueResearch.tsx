@@ -6,7 +6,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { FileText, FolderGit2, RefreshCw } from 'lucide-react';
 import { api, fmtTime, useResource } from '../api';
-import { Badge, Button, Code, Drawer, Empty, Entry, PageHeader, StatStrip, Tabs, Tex, cn, fieldClass, type Tone } from '../ui';
+import { Badge, Button, Code, Drawer, Empty, Entry, PageHeader, SelectMenu, StatStrip, Tabs, Tex, cn, fieldClass, type Tone } from '../ui';
 import { L } from '../progress';
 import { go } from '../App';
 
@@ -54,12 +54,10 @@ export function ContinueResearch() {
             <datalist id="repo-list">{(repos?.repos ?? []).map((r) => <option key={r.repo} value={r.repo}>{r.private ? L('私有', 'private') : ''}</option>)}</datalist>
           </label>
           {scan && (
-            <label className="flex w-[200px] flex-col gap-1.5">
+            <div className="flex w-[200px] flex-col gap-1.5">
               <span className="text-[12.5px] text-ink-2">{L('分支', 'Branch')}</span>
-              <select className={fieldClass} value={branch} onChange={(e) => { setBranch(e.target.value); void read(e.target.value); }}>
-                {scan.branches.map((b: string) => <option key={b} value={b}>{b}</option>)}
-              </select>
-            </label>
+              <SelectMenu ariaLabel={L('分支', 'Branch')} value={branch ?? ''} options={scan.branches.map((b: string) => ({ value: b, label: b }))} onChange={(v) => { setBranch(v); void read(v); }} />
+            </div>
           )}
           <Button variant="primary" disabled={!/^[\w.-]+\/[\w.-]+$/.test(repo.trim()) || busy === 'scan'} onClick={() => void read(branch)}>
             <RefreshCw size={14} className={cn(busy === 'scan' && 'animate-spin')} />{scan ? L('重新读取', 'Read again') : L('读取仓库', 'Read repository')}

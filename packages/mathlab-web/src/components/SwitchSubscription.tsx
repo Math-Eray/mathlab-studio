@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { ArrowLeftRight } from 'lucide-react';
 import { api, useResource } from '../api';
-import { Button, fieldClass, cn } from '../ui';
+import { Button, SelectMenu } from '../ui';
 import { L } from '../progress';
 import { EFFORT, ROLE, effortOf, useModelChoices, withChoice, type Slot } from './RosterEditor';
 
@@ -48,14 +48,24 @@ export function SwitchSubscription({ id, r, onDone }: { id: string; r: any; onDo
       <p className="mt-0.5 text-[12.5px] text-ink-2">{L(`这项研究里用 ${from} 的 ${affected.length} 个角色（${roles.join('、')}）会一起改用：`, `All ${affected.length} roles on ${from} in this study (${roles.join(', ')}) move to:`)}</p>
       {providers && !choices.length ? <p className="mt-2 text-[12.5px] text-bad">{L('现在没有其他可用的订阅。请到「设置」里检查登录状态。', 'No other subscription is available. Check sign-in under Settings.')}</p> : (
         <div className="mt-3 flex flex-wrap items-center gap-2">
-          <select aria-label={L('换成的模型', 'Replacement model')} className={cn(fieldClass, 'h-[34px] w-[230px] py-0')} value={chosen?.key ?? ''} onChange={(e) => setKey(e.target.value)}>
-            {!chosen && <option value="">{L('正在读取可用订阅…', 'Loading subscriptions…')}</option>}
-            {groups.map((g) => <optgroup key={g} label={g}>{choices.filter((c) => c.group === g).map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}</optgroup>)}
-          </select>
+          <div className="w-[230px]">
+            <SelectMenu
+              ariaLabel={L('换成的模型', 'Replacement model')}
+              value={chosen?.key ?? ''}
+              placeholder={L('正在读取可用订阅…', 'Loading subscriptions…')}
+              options={choices.map((c) => ({ value: c.key, label: c.label, group: c.group }))}
+              onChange={(v) => setKey(v)}
+            />
+          </div>
           {!!chosen?.efforts.length && picked && (
-            <select aria-label={L('推理程度', 'Reasoning level')} className={cn(fieldClass, 'h-[34px] w-[120px] py-0')} value={effortOf(picked) ?? ''} onChange={(e) => setEffort(e.target.value)}>
-              {chosen.efforts.map((x) => <option key={x} value={x}>{L(EFFORT[x]?.[0] ?? x, EFFORT[x]?.[1] ?? x)}</option>)}
-            </select>
+            <div className="w-[120px]">
+              <SelectMenu
+                ariaLabel={L('推理程度', 'Reasoning level')}
+                value={effortOf(picked) ?? ''}
+                options={chosen.efforts.map((x) => ({ value: x, label: L(EFFORT[x]?.[0] ?? x, EFFORT[x]?.[1] ?? x) }))}
+                onChange={(v) => setEffort(v)}
+              />
+            </div>
           )}
           <Button variant="primary" className="h-[34px]" disabled={!chosen || busy || r.running} onClick={() => void go()}><ArrowLeftRight size={14} /> {L('换过去并继续', 'Switch and continue')}</Button>
         </div>

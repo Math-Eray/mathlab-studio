@@ -3,7 +3,7 @@ import { ReactFlow, Background, Controls, MarkerType, Handle, Position, type Edg
 import dagre from '@dagrejs/dagre';
 import { BookOpen, Cpu, FileText, GitBranch, ShieldCheck } from 'lucide-react';
 import { useResource, fmtNum, fmtTime, type LiveEvent, type AgentEvent } from '../api';
-import { Badge, Code, Dot, Empty, KV, Panel, Tabs, Tex, cn, statusTone } from '../ui';
+import { Badge, Code, Dot, Empty, KV, Panel, SelectMenu, Tabs, Tex, cn, statusTone } from '../ui';
 import { t, stateLabel } from '../i18n';
 
 // ─── Workflow graph ─────────────────────────────────────────────────────────────
@@ -182,7 +182,14 @@ export function ProofView({ id, selected }: { id: string; selected?: string }) {
         <div className="absolute left-4 right-4 top-3 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-[7px] border border-line bg-panel px-2.5 py-1.5 text-[10.5px] text-ink-3 sm:right-auto">
           {[['VERIFIED', 'verified'], ['VERIFYING', 'reviewed / verifying'], ['UNPROVED', 'unproved'], ['ERROR', 'error'], ['NOT_STARTED', 'not started']].map(([s, l]) => <span key={s} className="flex items-center gap-1 whitespace-nowrap"><Dot tone={statusTone(s!)} />{t(l!)}</span>)}
           <label className="ml-2 flex items-center gap-1 whitespace-nowrap"><input type="checkbox" checked={hideSuperseded} onChange={(e) => setHide(e.target.checked)} /> {t('hide superseded')}</label>
-          <select aria-label={t('Candidate')} className="mono ml-2 shrink-0 rounded-[5px] border border-line bg-panel-2 py-0.5 pl-1 pr-5 text-[10.5px] text-ink-2" value={shown ?? ''} onChange={(e) => setCand(e.target.value)}>{candidates.map((c) => <option key={c} value={c}>{c}{c === selected ? ` ${t('(selected)')}` : ''}</option>)}</select>
+          <div className="ml-2 w-[180px] shrink-0">
+            <SelectMenu
+              ariaLabel={t('Candidate')}
+              value={shown ?? ''}
+              options={candidates.map((c) => ({ value: c, label: `${c}${c === selected ? ` ${t('(selected)')}` : ''}` }))}
+              onChange={(v) => setCand(v)}
+            />
+          </div>
         </div>
       </div>
       <aside className="overflow-y-auto border-l border-line bg-panel p-3">

@@ -7,7 +7,7 @@
 import { useEffect, useState } from 'react';
 import { Copy, Search } from 'lucide-react';
 import { api, fmtTime, useResource } from '../api';
-import { Badge, Button, Code, Drawer, Empty, PageHeader, ScoreBar, Tex, Timeline, cn, fieldClass, type Tone } from '../ui';
+import { Badge, Button, Code, Drawer, Empty, PageHeader, ScoreBar, SelectMenu, Tex, Timeline, cn, fieldClass, type Tone } from '../ui';
 import { L } from '../progress';
 import { go } from '../App';
 
@@ -46,7 +46,7 @@ export function DiscoverResearch({ requestId }: { requestId?: string }) {
         <div className="mt-8 grid gap-8 xl:grid-cols-[340px_minmax(0,1fr)]">
           <section className="flex flex-col gap-4 self-start rounded-[14px] border border-line bg-panel p-5">
             <label className="flex items-start gap-3"><input type="checkbox" className="mt-1 accent-[var(--ink)]" checked={cfg.automatic} onChange={(e) => setCfg({ ...cfg, automatic: e.target.checked })} /><span><span className="block text-[13.5px] font-medium text-ink">{L('自动发现', 'Automatic discovery')}</span><span className="block text-[12.5px] text-ink-2">{L('不用给问题，也不限领域，让 Muse 结合经验自己选。', 'No problem or domain needed; Muse chooses using MathLab’s experience.')}</span></span></label>
-            {!cfg.automatic && <label className="flex flex-col gap-1.5"><span className="text-[12.5px] text-ink-2">{L('领域', 'Domain')}</span><select className={fieldClass} value={cfg.domain} onChange={(e) => setCfg({ ...cfg, domain: e.target.value })}>{DOMAINS.map(([v, zh, en]) => <option key={v} value={v}>{L(zh, en)}</option>)}</select></label>}
+            {!cfg.automatic && <div className="flex flex-col gap-1.5"><span className="text-[12.5px] text-ink-2">{L('领域', 'Domain')}</span><SelectMenu ariaLabel={L('领域', 'Domain')} value={cfg.domain} options={DOMAINS.map(([v, zh, en]) => ({ value: v, label: L(zh, en) }))} onChange={(v) => setCfg({ ...cfg, domain: v })} /></div>}
             <div className="flex flex-col gap-1.5"><span className="text-[12.5px] text-ink-2">{L('难度', 'Difficulty')}</span>{seg('difficulty', [['any', '不限', 'Any'], ['low', '低', 'Low'], ['medium', '中', 'Medium'], ['high', '高', 'High']])}</div>
             <div className="flex flex-col gap-1.5"><span className="text-[12.5px] text-ink-2">{L('偏好', 'Preference')}</span>{seg('preference', [['balanced', '均衡', 'Balanced'], ['theory', '理论证明', 'Proofs'], ['computation', '计算数学', 'Computation']])}</div>
             <div className="flex flex-col gap-1.5"><span className="text-[12.5px] text-ink-2">{L('问题来源', 'Kind of problem')}</span>{seg('originality', [['balanced', '都可以', 'Either'], ['original', '原创猜想', 'Original'], ['extensions', '已有结果的推广', 'Extensions']])}</div>

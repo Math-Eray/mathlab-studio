@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { KeyRound, Mail, RefreshCw, ShieldAlert, Terminal } from 'lucide-react';
 import { api, useResource } from '../api';
-import { Badge, Button, Dot, Panel, Code, cn } from '../ui';
+import { Badge, Button, Dot, Panel, Code, SelectMenu, cn } from '../ui';
 import { RosterEditor, type Slot } from '../components/RosterEditor';
 import { L } from '../progress';
 import { t, stateLabel, getLang } from '../i18n';
@@ -63,9 +63,14 @@ export function Settings() {
           </Panel>
           <Panel title={t('API keys')} sub={t('stored in the OS credential store')} bodyClass="flex flex-col gap-2 p-3">
             <div className="flex gap-2">
-              <select className="h-[30px] rounded-[7px] border border-line bg-panel-2 px-2 text-[12px]" value={keyName} onChange={(e) => setKeyName(e.target.value)}>
-                <option value="gemini_api_key">{t('Gemini API')}</option><option value="openai_api_key">{t('OpenAI API')}</option><option value="meta_api_key">{t('Meta Model API (Muse)')}</option>
-              </select>
+              <div className="w-[170px] shrink-0">
+                <SelectMenu
+                  ariaLabel={t('API keys')}
+                  value={keyName}
+                  options={[{ value: 'gemini_api_key', label: t('Gemini API') }, { value: 'openai_api_key', label: t('OpenAI API') }, { value: 'meta_api_key', label: t('Meta Model API (Muse)') }]}
+                  onChange={(v) => setKeyName(v)}
+                />
+              </div>
               <input type="password" autoComplete="off" className="h-[30px] flex-1 rounded-[7px] border border-line bg-panel-2 px-2 text-[12px] outline-none focus:border-accent" value={keyValue} onChange={(e) => setKeyValue(e.target.value)} placeholder={t('Paste key (never logged)')} />
               <Button variant="primary" disabled={!keyValue} onClick={saveKey}><KeyRound size={13} /> {t('Store')}</Button>
             </div>
@@ -124,7 +129,12 @@ function MuseEmailPanel({ settings, onChange }: { settings: any; onChange: () =>
         <span className="text-ink-3">{t('Muse address')}</span><input className={input} placeholder="yourmuse@muse.ai" value={f.museAddress} onChange={(e) => setForm({ ...f, museAddress: e.target.value })} />
         <span className="text-ink-3">{t('Your address')}</span><input className={input} placeholder="you@gmail.com" value={f.userAddress} onChange={(e) => setForm({ ...f, userAddress: e.target.value })} />
         <span className="text-ink-3">{t('Send / read via')}</span>
-        <select className={input} value={f.transport} onChange={(e) => setForm({ ...f, transport: e.target.value })}><option value="gmail">{t('Gmail (IMAP/SMTP, app password)')}</option><option value="mail-app">{t('macOS Mail.app (no password)')}</option></select>
+        <SelectMenu
+          ariaLabel={t('Send / read via')}
+          value={f.transport}
+          options={[{ value: 'gmail', label: t('Gmail (IMAP/SMTP, app password)') }, { value: 'mail-app', label: t('macOS Mail.app (no password)') }]}
+          onChange={(v) => setForm({ ...f, transport: v })}
+        />
         {f.transport === 'gmail' && <><span className="text-ink-3">{t('App password')}</span><div className="flex gap-1.5"><input type="password" autoComplete="off" className={cn(input, 'flex-1')} placeholder={settings?.secrets?.email_app_password ? t('stored in Keychain — paste to replace') : 'myaccount.google.com/apppasswords'} value={pw} onChange={(e) => setPw(e.target.value)} /><Button size="sm" variant="outline" disabled={!pw} onClick={() => api('/secrets/email_app_password', { json: { value: pw } }).then(() => { setPw(''); setMsg(t('App password stored in the Keychain.')); onChange(); })}>{t('Store')}</Button></div></>}
       </div>
       <div className="flex flex-wrap items-center gap-2">
@@ -156,11 +166,15 @@ function DefaultRoster({ settings, onSaved }: { settings: any; onSaved: () => vo
   return (
     <Panel title={L('默认分工与推理程度', 'Default roles and reasoning level')} sub={L('新建研究时会用这里的设置', 'Used for new studies')} actions={<Button size="sm" variant="primary" disabled={!dirty} onClick={async () => { await api('/settings', { method: 'PUT', json: { defaultSlots: cur, solverStrategy: 'escalate', finalReviewers: curFinals } }); setSlots(null); setFinals(null); setMsg(L('已保存', 'Saved')); onSaved(); }}>{L('保存', 'Save')}</Button>}>
       <div className="grid grid-cols-1 gap-2 border-b border-line px-4 py-3 sm:grid-cols-2">
-        <label className="text-[12.5px] text-ink-2">{L('终审', 'Final review')}
-          <select aria-label={L('终审', 'Final review')} className={`${field} mt-1 w-full`} value={finalKey} onChange={(e) => setFinals(FINAL_CHOICES.find((c) => c.key === e.target.value)!.slots)}>
-            {FINAL_CHOICES.map((c) => <option key={c.key} value={c.key}>{L(c.zh, c.en)}</option>)}
-          </select>
-        </label>
+        <div className="flex flex-col gap-1 text-[12.5px] text-ink-2">
+          <span>{L('终审', 'Final review')}</span>
+          <SelectMenu
+            ariaLabel={L('终审', 'Final review')}
+            value={finalKey}
+            options={FINAL_CHOICES.map((c) => ({ value: c.key, label: L(c.zh, c.en) }))}
+            onChange={(v) => setFinals(FINAL_CHOICES.find((c) => c.key === v)!.slots)}
+          />
+        </div>
         <p className="text-[11.5px] text-ink-3 sm:col-span-2">{L('只用一个求证模型。终审不投票：选中的终审都要通过；结果包里会写明用了哪种终审。', 'A single prover is used. Final review is not a vote: every selected reviewer must pass, and the package states which policy was used.')}</p>
       </div>
       <RosterEditor slots={cur} onChange={setSlots} policy={{ solverStrategy: 'escalate', finalReviewers: curFinals }} />

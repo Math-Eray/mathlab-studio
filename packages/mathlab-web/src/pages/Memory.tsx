@@ -5,7 +5,7 @@
 import { useState } from 'react';
 import { BookMarked, GitBranch, GitPullRequest } from 'lucide-react';
 import { api, useResource, fmtTime } from '../api';
-import { Badge, Button, Code, Empty, KV, Panel, Stat, Tex, cn } from '../ui';
+import { Badge, Button, Code, Empty, KV, Panel, SelectMenu, Stat, Tex, cn } from '../ui';
 import { L } from '../progress';
 
 const field = 'rounded-[7px] border border-line bg-panel-2 px-2.5 py-1.5 text-[12.5px] text-ink outline-none focus:border-accent';
@@ -47,11 +47,11 @@ export function ExperiencePage() {
           <label className={cn('inline-flex h-7 cursor-pointer items-center rounded-[7px] border border-line px-2.5 text-[12px] hover:bg-panel-2', busy && 'pointer-events-none opacity-50')}>{L('导入 zip', 'Import zip')}<input type="file" accept=".zip" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) void importZip(f); e.target.value = ''; }} /></label>
         </div>
         <p className="mt-1 text-[12px] text-ink-3">{L('每次研究结束或有新证据时自动提炼。只有 Lean 验证、精确计算、文献支持的条目算“可信”；其余只作线索，模型看到时也会标明。导入的条目一律先当作未验证。', 'Distilled automatically when studies change state. Only Lean-verified, exactly computed or source-backed entries are trusted; everything else is a lead and is labelled as such for the models. Imported entries always start unverified.')} {meta && <span className="mono">{meta.memoryDir}</span>}</p>
-        <div className="mt-2 flex flex-wrap gap-2">
-          <select aria-label={L('类别', 'Category')} className={field} value={cat} onChange={(e) => setCat(e.target.value)}><option value="">{L('全部类别', 'All categories')}</option>{meta?.categories.map((c) => <option key={c} value={c}>{L(CAT_ZH[c] ?? c, CAT_LABEL[c] ?? c)}</option>)}</select>
-          <select aria-label={L('领域', 'Domain')} className={field} value={dom} onChange={(e) => setDom(e.target.value)}><option value="">{L('全部领域', 'All domains')}</option>{DOMAINS.map(([k, zh, en]) => <option key={k} value={k}>{L(zh, en)}</option>)}</select>
-          <select aria-label={L('验证状态', 'Status')} className={field} value={st} onChange={(e) => setSt(e.target.value)}><option value="">{L('全部状态', 'All statuses')}</option>{meta?.statuses.map((x) => <option key={x} value={x}>{statusText(x)}</option>)}</select>
-          <select aria-label={L('来源项目', 'Project')} className={field} value={proj} onChange={(e) => setProj(e.target.value)}><option value="">{L('全部项目', 'All projects')}</option>{meta?.projects.map((p) => <option key={p.id} value={p.id}>{(p.title ?? p.id).slice(0, 50)}</option>)}</select>
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <div className="w-[140px]"><SelectMenu ariaLabel={L('类别', 'Category')} value={cat} options={[{ value: '', label: L('全部类别', 'All categories') }, ...(meta?.categories ?? []).map((c) => ({ value: c, label: L(CAT_ZH[c] ?? c, CAT_LABEL[c] ?? c) }))]} onChange={setCat} /></div>
+          <div className="w-[140px]"><SelectMenu ariaLabel={L('领域', 'Domain')} value={dom} options={[{ value: '', label: L('全部领域', 'All domains') }, ...DOMAINS.map(([k, zh, en]) => ({ value: k, label: L(zh, en) }))]} onChange={setDom} /></div>
+          <div className="w-[140px]"><SelectMenu ariaLabel={L('验证状态', 'Status')} value={st} options={[{ value: '', label: L('全部状态', 'All statuses') }, ...(meta?.statuses ?? []).map((x) => ({ value: x, label: statusText(x) }))]} onChange={setSt} /></div>
+          <div className="w-[180px]"><SelectMenu ariaLabel={L('来源项目', 'Project')} value={proj} options={[{ value: '', label: L('全部项目', 'All projects') }, ...(meta?.projects ?? []).map((p) => ({ value: p.id, label: (p.title ?? p.id).slice(0, 50) }))]} onChange={setProj} /></div>
           <label className="inline-flex items-center gap-1.5 text-[12px] text-ink-2"><input type="checkbox" checked={revoked} onChange={(e) => setRevoked(e.target.checked)} />{L('显示已撤销', 'Show revoked')}</label>
         </div>
       </header>
@@ -178,9 +178,9 @@ export function GitHubSyncPage() {
           </div>
         </Panel>}
 
-        <Panel bodyClass="px-4 py-1" title={L('同步队列', 'Sync queue')} actions={<div className="flex flex-wrap gap-2">
-          <select aria-label={L('研究', 'Study')} className={cn(field, 'w-[230px]')} value={manual.researchId} onChange={(e) => setManual({ ...manual, researchId: e.target.value })}><option value="">{L('选一个研究手动归档…', 'Archive a study manually…')}</option>{(studies ?? []).map((r) => <option key={r.id} value={r.id}>{String(r.title).slice(0, 40)}</option>)}</select>
-          <select aria-label={L('里程碑', 'Milestone')} className={field} value={manual.milestone} onChange={(e) => setManual({ ...manual, milestone: e.target.value })}>{Object.keys(MILESTONE_ZH).map((m) => <option key={m} value={m}>{L(MILESTONE_ZH[m]!, MILESTONE_LABEL[m]!)}</option>)}</select>
+        <Panel bodyClass="px-4 py-1" title={L('同步队列', 'Sync queue')} actions={<div className="flex flex-wrap items-center gap-2">
+          <div className="w-[230px]"><SelectMenu ariaLabel={L('研究', 'Study')} value={manual.researchId} options={[{ value: '', label: L('选一个研究手动归档…', 'Archive a study manually…') }, ...(studies ?? []).map((r) => ({ value: r.id, label: String(r.title).slice(0, 40) }))]} onChange={(v) => setManual({ ...manual, researchId: v })} /></div>
+          <div className="w-[150px]"><SelectMenu ariaLabel={L('里程碑', 'Milestone')} value={manual.milestone} options={Object.keys(MILESTONE_ZH).map((m) => ({ value: m, label: L(MILESTONE_ZH[m]!, MILESTONE_LABEL[m]!) }))} onChange={(v) => setManual({ ...manual, milestone: v })} /></div>
           <Button size="sm" variant="outline" disabled={!manual.researchId || busy} onClick={() => void act(async () => { const r = await api('/github-sync/enqueue', { json: manual }); return L(JOB_ZH[r.status] ?? r.status, JOB_LABEL[r.status] ?? r.status); })}>{L('加入队列', 'Queue')}</Button>
           <Button size="sm" variant="ghost" disabled={busy} onClick={() => void act(async () => L(`重试了 ${(await api('/github-sync/retry-failed', { json: {} })).retried} 个`, 'Retried failed jobs'))}>{L('重试失败项', 'Retry failed')}</Button>
         </div>}>
