@@ -65,11 +65,11 @@ describe('Muse email bridge', () => {
     expect((await p.health_check()).detail).toMatch(/not ready/);
   });
 
-  it('default roster: Gemini Neon high leads solving, GPT Sol high and Claude Opus high', async () => {
+  it('default roster: a single Gemini Neon high prover, GPT Sol high formalizer and Claude Opus high', async () => {
     const { defaultSlots } = await import('../src/providers/registry.ts');
     const d = defaultSlots();
-    expect(d.filter((x) => x.role === 'solver')[0]).toMatchObject({ provider: 'antigravity-cli', model: 'gemini-4-neon-high' });
-    expect(d.find((x) => x.slot === 'solver:gpt')).toMatchObject({ model: 'gpt-6.2-sol', effort: 'high' });
+    expect(d.filter((x) => x.role === 'solver')).toMatchObject([{ provider: 'antigravity-cli', model: 'gemini-4-neon-high' }]);
+    expect(d.find((x) => x.slot === 'formalizer')).toMatchObject({ model: 'gpt-6.2-sol', effort: 'high' });
     expect(d.find((x) => x.slot === 'reviewer:claude')).toMatchObject({ model: 'claude-opus-5-5', effort: 'high' });
     expect(d.filter((x) => x.role === 'literature' || x.role === 'novelty').every((x) => x.provider === 'muse-email')).toBe(true);
   });

@@ -9,7 +9,7 @@ import { t, stateLabel } from '../i18n';
 // ─── Workflow graph ─────────────────────────────────────────────────────────────
 const LAYOUT: Record<string, [number, number, string]> = {
   PLANNING: [0, 120, 'Research Planner'], LITERATURE_RESEARCH: [220, 120, 'Literature'], WAITING_FOR_LITERATURE: [220, 0, 'Muse handoff'],
-  FORMALIZING_PROBLEM: [441, 120, 'Formalize statement'], PARALLEL_PROVING: [661, 120, 'Parallel research'], CANDIDATE_SELECTION: [882, 120, 'Candidate proofs'],
+  FORMALIZING_PROBLEM: [441, 120, 'Formalize statement'], PARALLEL_PROVING: [661, 120, 'Proving'], CANDIDATE_SELECTION: [882, 120, 'Candidate proofs'],
   COUNTEREXAMPLE_SEARCH: [1102, 120, 'Counterexample search'], ADVERSARIAL_REVIEW: [1322, 120, 'Adversarial review'], PROOF_REPAIR: [1212, 260, 'Proof repair'], LEMMA_PROVING: [1212, 380, 'Lemma proving'], LEMMA_REVIEW: [1438, 380, 'Lemma review'],
   FORMAL_VERIFICATION: [1543, 120, 'Lean verification'], MANUSCRIPT_GENERATION: [1543, 300, 'Manuscript'], FINAL_REVIEW: [1322, 420, 'Triple review'],
   NOVELTY_AUDIT: [1102, 420, 'Novelty audit'], WAITING_FOR_HUMAN: [882, 420, 'Human approval'], READY_FOR_EXPORT: [661, 420, 'Research export'], COMPLETED: [441, 420, 'Completed'],

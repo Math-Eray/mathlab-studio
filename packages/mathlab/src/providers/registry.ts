@@ -37,8 +37,7 @@ export interface MathlabSettings {
 
 export function settingsPath(): string { return join(mathlabHome(), 'settings.json'); }
 export function defaultSlots(): AgentSlot[] {
-  // User defaults (2026-12-01): Gemini 4 Neon (high) leads the solving work; GPT-6.2 Sol (high) is the
-  // independent second solver and Lean formalizer; Claude Opus 5.5 (high) plans, reviews and writes;
+  // User defaults (2026-12-04): one prover only, Gemini 4 Neon (high); GPT-6.2 Sol (high) is the Lean formalizer; Claude Opus 5.5 (high) plans, reviews and writes;
   // Muse is reached by email. Effort for Gemini is encoded in the agy model id.
   const gemini = { provider: 'antigravity-cli', model: 'gemini-4-neon-high', billing: 'subscription' as const };
   const gpt = { provider: 'codex-cli', model: 'gpt-6.2-sol', effort: 'high', billing: 'subscription' as const };
@@ -46,7 +45,6 @@ export function defaultSlots(): AgentSlot[] {
   return [
     { slot: 'planner', role: 'planner', ...claude },
     { slot: 'solver:gemini', role: 'solver', ...gemini },
-    { slot: 'solver:gpt', role: 'solver', ...gpt },
     { slot: 'reviewer:claude', role: 'reviewer', ...claude },
     { slot: 'repairer:gemini', role: 'repairer', ...gemini },
     { slot: 'formalizer', role: 'formalizer', ...gpt },
@@ -61,7 +59,7 @@ export function defaultSlots(): AgentSlot[] {
   ];
 }
 export function loadSettings(): MathlabSettings {
-  // User preference (2026-12-01): one solver at a time with escalation; final review by Claude only (Muse optional).
+  // User preference: a single prover (never several in parallel); final review by Claude only (Muse optional).
   const base: MathlabSettings = { workspaceRoot: join(mathlabHome(), 'research-projects'), runMode: 'subscription', defaultSlots: defaultSlots(), solverStrategy: 'escalate', finalReviewers: ['final:claude'] };
   if (!existsSync(settingsPath())) return base;
   try { return { ...base, ...JSON.parse(readFileSync(settingsPath(), 'utf8')) }; } catch { return base; }

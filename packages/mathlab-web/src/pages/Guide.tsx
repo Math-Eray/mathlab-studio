@@ -6,7 +6,7 @@ import { go } from '../App';
 const DETAIL: Record<string, [string, string]> = {
   understand: ['Claude 先复述题目：哪些是定义、量词怎么排、有哪些前提。题目有歧义时会列出来，但不会擅自改题。', 'Claude restates definitions, quantifiers and hypotheses, and lists ambiguities without changing the problem.'],
   literature: ['自动检索 arXiv、OpenAlex、zbMATH、Semantic Scholar，再给你的 Muse 发邮件要文献报告。没有 DOI 的文献会标成「未核实」。', 'Databases are searched automatically and your Muse is emailed; references without identifiers stay unverified.'],
-  prove: ['Gemini 和 GPT 互相看不到对方，各自尝试多种证明方法，并先找反例。数值计算只在沙箱里跑，只算证据不算证明。', 'Gemini and GPT work blind to each other; computations run in a sandbox and count only as evidence.'],
+  prove: ['一个求证模型尝试多种证明方法，并先找反例。数值计算只在沙箱里跑，只算证据不算证明。', 'One prover tries several approaches after looking for counterexamples; computations run in a sandbox and count only as evidence.'],
   review: ['Claude 扮演严格的期刊审稿人专门挑错。发现问题就把具体位置和原因交回去针对性修复，可能来回好几轮。', 'Claude referees the proof; issues go back for targeted repair, possibly several rounds.'],
   lean: ['把证明写成 Lean 4，由 Lean 内核机器检查。禁止 sorry、自定义公理、偷换命题；严格模式下必须通过。', 'The proof is written in Lean 4 and kernel-checked; sorry, axioms and swapped statements are rejected.'],
   paper: ['写成 LaTeX 论文并冻结（算哈希），GPT、Gemini、Claude 三个全新会话分别独立终审，必须三票都通过，不投票。', 'A frozen LaTeX paper is reviewed independently by three fresh sessions; all three must pass.'],

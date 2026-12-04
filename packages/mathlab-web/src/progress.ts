@@ -10,7 +10,7 @@ export interface Stage { key: string; zh: string; en: string; zhHint: string; en
 export const STAGES: Stage[] = [
   { key: 'understand', zh: '理解问题', en: 'Understand', zhHint: 'Claude 读题，固定定义、量词和假设，拆成小问题', enHint: 'Claude fixes definitions, quantifiers and hypotheses', states: ['CREATED', 'PLANNING'] },
   { key: 'literature', zh: '查文献', en: 'Literature', zhHint: '检索 arXiv、zbMATH 等数据库，并请 Muse 补充', enHint: 'Databases plus your Muse agent', states: ['LITERATURE_RESEARCH', 'WAITING_FOR_LITERATURE'] },
-  { key: 'prove', zh: '独立求证', en: 'Prove', zhHint: 'Gemini 和 GPT 各自独立证明，并先找反例', enHint: 'Gemini and GPT work independently', states: ['FORMALIZING_PROBLEM', 'PARALLEL_PROVING', 'CANDIDATE_SELECTION', 'COUNTEREXAMPLE_SEARCH'] },
+  { key: 'prove', zh: '求证', en: 'Prove', zhHint: '一个模型给出证明，并先找反例', enHint: 'One model proves, after looking for counterexamples', states: ['FORMALIZING_PROBLEM', 'PARALLEL_PROVING', 'CANDIDATE_SELECTION', 'COUNTEREXAMPLE_SEARCH'] },
   { key: 'review', zh: '挑错修复', en: 'Review', zhHint: 'Claude 当严格审稿人找错，有错就针对性修复', enHint: 'Errors found and repaired', states: ['ADVERSARIAL_REVIEW', 'PROOF_REPAIR', 'LEMMA_PROVING', 'LEMMA_REVIEW'] },
   { key: 'lean', zh: 'Lean 验证', en: 'Lean', zhHint: '把证明写成 Lean 4，由内核机器检查', enHint: 'Machine-checked by the Lean kernel', states: ['FORMAL_VERIFICATION'] },
   { key: 'paper', zh: '论文与终审', en: 'Paper', zhHint: '写成论文，三个模型分别独立审稿', enHint: 'Written, then reviewed', states: ['MANUSCRIPT_GENERATION', 'FINAL_REVIEW'] },
@@ -81,7 +81,7 @@ const DOING: Record<string, [string, string]> = {
   LITERATURE_RESEARCH: ['正在检索文献数据库', 'Searching literature databases'],
   WAITING_FOR_LITERATURE: ['正在等 Muse 的文献报告', 'Waiting for the Muse literature report'],
   FORMALIZING_PROBLEM: ['正在把命题写成 Lean，并独立检查是否和原题一致', 'Writing the Lean statement and checking it matches'],
-  PARALLEL_PROVING: ['Gemini 和 GPT 正在各自独立证明', 'Gemini and GPT are proving independently'],
+  PARALLEL_PROVING: ['正在求证', 'Proving'],
   CANDIDATE_SELECTION: ['正在比较候选证明', 'Comparing candidate proofs'],
   COUNTEREXAMPLE_SEARCH: ['正在沙箱里做计算、找反例', 'Running sandboxed computations and counterexample search'],
   ADVERSARIAL_REVIEW: ['Claude 正在严格审稿、找错误', 'Claude is refereeing the proof'],

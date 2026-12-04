@@ -6,10 +6,10 @@
 export interface ResearchModePreset { id: string; zh: string; en: string; descriptionZh: string; descriptionEn: string; available: boolean; reason?: string; config: Record<string, unknown> }
 
 export const RESEARCH_MODES: ResearchModePreset[] = [
-  { id: 'quick-solve', zh: '快速求解', en: 'Quick Solve', descriptionZh: '一个模型先做，卡住才换；轮数和调用上限较小。', descriptionEn: 'One solver at a time, switching only when stuck; small round and call limits.', available: true,
+  { id: 'quick-solve', zh: '快速求解', en: 'Quick Solve', descriptionZh: '轮数和调用上限较小。', descriptionEn: 'Small round and call limits.', available: true,
     config: { mode: 'exploratory', solverStrategy: 'escalate', searchPolicy: 'v1-linear', budget: { maxRounds: 3, maxModelCalls: 40 } } },
-  { id: 'deep-solve', zh: '深度求解', en: 'Deep Solve', descriptionZh: '多个模型并行独立求解；审稿不过时由调度器在局部修补、换路线和整体修补之间选择；按验证记录选模型。', descriptionEn: 'Solvers in parallel; after a failed review the scheduler chooses between local repair, another route and a full repair; models routed by verification record.', available: true,
-    config: { mode: 'exploratory', solverStrategy: 'parallel', searchPolicy: 'best-first', routingPolicy: 'calibrated' } },
+  { id: 'deep-solve', zh: '深度求解', en: 'Deep Solve', descriptionZh: '一个模型求证；审稿不过时由调度器在局部修补、换路线和整体修补之间选择；按验证记录选模型。', descriptionEn: 'One prover; after a failed review the scheduler chooses between local repair, another route and a full repair; models routed by verification record.', available: true,
+    config: { mode: 'exploratory', solverStrategy: 'escalate', searchPolicy: 'best-first', routingPolicy: 'calibrated' } },
   { id: 'formal-proof', zh: '形式化证明', en: 'Formal Proof', descriptionZh: '必须有 Lean 证明；形式化命题由两家模型独立写出并核对等价，盲反译核对含义。', descriptionEn: 'A Lean proof is required; the formal statement is written independently twice and checked for equivalence, plus a blind back-translation.', available: true,
     config: { mode: 'strict-formal', formalAlignment: 'ai-reverse', independentFormalization: true, searchPolicy: 'best-first' } },
   { id: 'counterexample-search', zh: '反例搜索', en: 'Counterexample Search', descriptionZh: '', descriptionEn: '', available: false, reason: 'no separate disproof-first workflow yet; every study already checks claimed counterexamples in the sandbox' , config: {} },

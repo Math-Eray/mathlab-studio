@@ -126,7 +126,7 @@ export function StudySources({ id }: { id: string }) {
       <h3 className="text-[14px] font-semibold text-ink">{L('这项研究用到的经验与策略', 'Experience and strategy in use')}</h3>
       <dl className="mt-3 grid grid-cols-[96px_minmax(0,1fr)] gap-x-3 gap-y-1.5 text-ink-2">
         <dt className="text-ink-3">{L('策略版本', 'Strategy')}</dt><dd className="mono text-[11.5px]">{data.strategy.production}{Object.keys(data.strategy.params).length ? ` ${JSON.stringify(data.strategy.params)}` : L('（默认）', ' (defaults)')}</dd>
-        <dt className="text-ink-3">{L('求证方式', 'Provers')}</dt><dd>{data.policy.solverStrategy === 'escalate' ? L('一次一位，卡住再换下一位', 'One at a time, escalate when stuck') : L('多位同时独立求证', 'In parallel')}</dd>
+        <dt className="text-ink-3">{L('求证方式', 'Provers')}</dt><dd>{data.policy.solverStrategy === 'escalate' ? L('一次一位', 'One at a time') : L('多位同时独立求证', 'In parallel')}</dd>
         <dt className="text-ink-3">{L('终审', 'Final review')}</dt><dd>{data.policy.finalReviewers ? data.policy.finalReviewers.join(', ') : L('三位都要通过（原规则）', 'All three must pass')}</dd>
         <dt className="text-ink-3">{L('技能', 'Skills')}</dt><dd>{data.skills.map((s: any) => s.name).join('、') || '—'}</dd>
         <dt className="text-ink-3">{L('其他上下文', 'Other context')}</dt><dd>{[data.recovery && L('仓库恢复报告', 'recovery report'), data.priorWork && L('前人进展', 'prior work'), data.guidance && L(`${data.guidance} 条你的指导`, `${data.guidance} guidance note(s)`)].filter(Boolean).join('、') || '—'}</dd>

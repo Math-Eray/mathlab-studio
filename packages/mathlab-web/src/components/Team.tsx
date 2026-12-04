@@ -5,7 +5,7 @@ import { L } from '../progress';
 /** The research team in plain words: who does what, and whether they can work right now. */
 const MEMBERS = [
   { id: 'antigravity-cli', name: 'Gemini 4 Neon', zh: '主力求证、修复证明', en: 'Main prover and repair' },
-  { id: 'codex-cli', name: 'GPT-6.2 Sol', zh: '独立求证、Lean 形式化、终审', en: 'Second prover, Lean, final review' },
+  { id: 'codex-cli', name: 'GPT-6.2 Sol', zh: 'Lean 形式化、终审', en: 'Lean and final review' },
   { id: 'claude-cli', name: 'Claude Opus 5.5', zh: '规划、严格审稿、写论文、终审', en: 'Planning, refereeing, writing' },
   { id: 'muse-email', name: 'Muse', zh: '文献检索、原创性审核（邮件）', en: 'Literature and novelty (email)' },
 ];
