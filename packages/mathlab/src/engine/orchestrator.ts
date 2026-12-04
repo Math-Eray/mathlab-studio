@@ -294,8 +294,8 @@ export class ResearchEngine extends EventEmitter {
     return this.run(id);
   }
 
-  /** Human actions (spec §6, §16, §23): import handoff answers, approve/reject, skip a blocked slot, confirm statement. */
-  async humanAction(id: string, a: { type: 'import-handoff'; provider: string; handoffId: string; answer: string; reportedModel?: string } | { type: 'approve' | 'reject'; note?: string } | { type: 'skip-slot'; slot: string; reason: string } | { type: 'waive-literature'; reason: string } | { type: 'confirm-statement'; leanStatement?: string }): Promise<void> {
+  /** Human actions (spec §6, §16, §23): import handoff answers, approve/reject, skip a blocked slot, confirm statement, or waive Lean in exploratory mode. */
+  async humanAction(id: string, a: { type: 'import-handoff'; provider: string; handoffId: string; answer: string; reportedModel?: string } | { type: 'approve' | 'reject'; note?: string } | { type: 'skip-slot'; slot: string; reason: string } | { type: 'waive-literature'; reason: string } | { type: 'confirm-statement'; leanStatement?: string } | { type: 'skip-formal'; reason?: string }): Promise<void> {
     const r = this.research(id); const w = this.working(id);
     this.event(id, 'human.action', { ...a, answer: 'answer' in a ? `[${a.answer.length} chars]` : undefined });
     if (a.type === 'import-handoff') {
@@ -313,6 +313,13 @@ export class ResearchEngine extends EventEmitter {
       if (a.leanStatement && w.formal) { w.formal = { ...w.formal, statement: a.leanStatement, hash: sha256(a.leanStatement), aligned: true, alignment: human }; }
       else if (w.formal) { w.formal.aligned = true; w.formal.alignment = human; }
       this.store.saveWorking(id, w); return;
+    }
+    if (a.type === 'skip-formal') {
+      if (this.config(id).mode === 'strict-formal') throw new Error('cannot skip Lean formalization in strict-formal mode');
+      if (w.plan) w.plan.needsLean = false;
+      delete w.waiting;
+      this.store.saveWorking(id, w);
+      return;
     }
     if (r.state !== 'WAITING_FOR_HUMAN' || w.waiting?.kind !== 'approval') throw new Error('nothing is waiting for approval');
     delete w.waiting; this.store.saveWorking(id, w);
@@ -404,7 +411,12 @@ export class ResearchEngine extends EventEmitter {
     const StatementOnly = z.object({ leanStatement: z.string(), usesMathlib: z.boolean(), notes: z.string() });
     const ctx = this.baseContext(id, `Write ONLY the Lean 4 theorem statement (no proof) for the ORIGINAL RESEARCH STATEMENT, starting with \`theorem ${THEOREM_NAME}\` and ending right before \`:=\`. It must be faithful: same quantifiers, domains and hypotheses. ${mathlibStatus().ready ? `Mathlib ${MATHLIB.tag} is available (set usesMathlib true if the statement needs it).` : 'Mathlib is NOT available: the statement must use the Lean 4 core library only.'}`);
     const { value } = await this.callModel(id, 'FORMALIZE_STATEMENT', formalizer, SYSTEM.formalizer!, ctx, StatementOnly, signal);
-    const statement = value.leanStatement.replace(/\s*:=[\s\S]*$/, '').trim();
+    const stripMainProof = (src: string) => {
+      const idx = src.search(new RegExp(`\\btheorem\\s+${THEOREM_NAME}\\b`));
+      if (idx < 0) return src.replace(/\s*:=\s*(?:by\b|sorry\b)[\s\S]*$/, '').trim();
+      return (src.slice(0, idx) + src.slice(idx).replace(/\s*:=[\s\S]*$/, '')).trim();
+    };
+    const statement = stripMainProof(value.leanStatement);
     // Independent alignment check: a different slot, fresh session, sees only the two statements.
     const aligner = this.slot(id, 'reviewer');
     const actx = new ContextBuilder(this.config(id).budget.maxContextTokens)
@@ -429,7 +441,7 @@ export class ResearchEngine extends EventEmitter {
     if (cfg.independentFormalization && checks.every((c) => c.equivalent)) {
       const second = other([formalizer.provider]);
       const { value: v2 } = await this.callModel(id, 'FORMALIZE_STATEMENT_2', second, SYSTEM.formalizer!, ctx, StatementOnly, signal, { freshSession: true });
-      const statement2 = v2.leanStatement.replace(/\s*:=[\s\S]*$/, '').trim();
+      const statement2 = stripMainProof(v2.leanStatement);
       const ml = mathlibStatus(); const useMl = (value.usesMathlib || v2.usesMathlib) && ml.ready;
       this.bumpTool(id);
       const eq = await this.tool(id, 'LEAN_EQUIVALENCE', { a: sha256(statement), b: sha256(statement2) }, () => checkEquivalence(statement, statement2, { workDir: join(this.research(id).workspace, 'formalization', 'equivalence'), trustedAxioms: cfg.trustedAxioms, allowMathlib: useMl, mathlib: ml, signal, imports: useMl ? 'import Mathlib' : undefined }), { output: (x) => ({ status: x.status, tactic: x.tactic ?? null }), ok: (x) => x.status === 'IDENTICAL' || x.status === 'PROVED_EQUIVALENT', evidence: 'formal' });

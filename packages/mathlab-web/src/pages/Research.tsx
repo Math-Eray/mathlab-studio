@@ -123,7 +123,16 @@ function ProgressView({ id, r, p, events, agent, reload, act, busy, onOpenChat }
                 <div className="mt-4 flex flex-wrap gap-2">
                   {p.action === 'start' && <Button variant="primary" className="h-[34px] px-4" disabled={busy} onClick={() => act('run')}><Play size={14} /> {t('Start')}</Button>}
                   {p.action === 'resume' && !r.running && <Button variant="primary" className="h-[34px] px-4" disabled={busy} onClick={() => act('resume')}><RotateCcw size={14} /> {t('Resume')}</Button>}
-                  {p.action === 'statement' && <Button variant="outline" className="h-[34px]" onClick={() => go(`r/${id}/verification`)}>{L('去验证页确认 Lean 命题', 'Review the Lean statement')}</Button>}
+                  {p.action === 'statement' && (
+                    <>
+                      <Button variant="outline" className="h-[34px]" onClick={() => go(`r/${id}/verification`)}>{L('去验证页确认 Lean 命题', 'Review the Lean statement')}</Button>
+                      {r.config?.mode !== 'strict-formal' && (
+                        <Button variant="primary" className="h-[34px] px-4" disabled={busy} onClick={() => void act('actions', { type: 'skip-formal', reason: 'user skipped Lean in exploratory mode' }).then(() => act('resume'))}>
+                          <Play size={14} /> {L('跳过 Lean，直接探索求证', 'Skip Lean & prove directly')}
+                        </Button>
+                      )}
+                    </>
+                  )}
                   {(r.state === 'PARTIAL_RESULT' || r.state === 'COMPLETED' || r.state === 'REFUTED' || r.state === 'STAGNATED') && <Button variant="outline" className="h-[34px]" onClick={() => go(`r/${id}/reviews`)}>{L('看审稿结果', 'See reviews')}</Button>}
                 </div>
               </div>
