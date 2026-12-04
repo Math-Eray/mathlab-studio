@@ -1,21 +1,22 @@
 import { useMemo } from 'react';
 import { useResource } from '../api';
+import { L } from '../progress';
 
 export interface Slot { slot: string; role: string; provider: string; model?: string; effort?: string; billing: 'subscription' | 'api' | 'manual' }
 interface Choice { key: string; provider: string; base?: string; label: string; group: string; efforts: string[]; effortInId: boolean; billing: Slot['billing'] }
 
-const ROLE: Record<string, [string, string]> = {
-  planner: ['Planning', 'Fixes the statement and plan'],
-  solver: ['Prover', 'Independent proof'],
-  reviewer: ['Referee', 'Hunts for errors'],
-  repairer: ['Repair', 'Fixes reviewed issues'],
-  formalizer: ['Lean', 'Writes the Lean proof'],
-  writer: ['Writer', 'Writes the paper'],
-  'final-reviewer': ['Final review', 'Independent final review'],
-  literature: ['Literature', 'Literature search'],
-  novelty: ['Novelty', 'Novelty audit'],
+const ROLE: Record<string, [string, string, string, string]> = {
+  planner: ['规划', 'Planning', '读题、拆解问题', 'Fixes the statement and plan'],
+  solver: ['求证', 'Prover', '独立给出证明', 'Independent proof'],
+  reviewer: ['审稿', 'Referee', '严格挑错', 'Hunts for errors'],
+  repairer: ['修复', 'Repair', '按审稿意见修证明', 'Fixes reviewed issues'],
+  formalizer: ['Lean 形式化', 'Lean', '把证明写成 Lean 4', 'Writes the Lean proof'],
+  writer: ['写论文', 'Writer', '撰写 LaTeX 论文', 'Writes the paper'],
+  'final-reviewer': ['终审', 'Final review', '独立终审', 'Independent final review'],
+  literature: ['文献', 'Literature', '文献检索', 'Literature search'],
+  novelty: ['原创性', 'Novelty', '原创性审核', 'Novelty audit'],
 };
-const EFFORT: Record<string, string> = { ultra: 'ultra (auto-delegates)' };
+const EFFORT: Record<string, [string, string]> = { minimal: ['最低', 'minimal'], low: ['低', 'low'], medium: ['中', 'medium'], high: ['高', 'high'], xhigh: ['很高', 'xhigh'], max: ['最高', 'max'], ultra: ['极限（会自动分派子任务）', 'ultra (auto-delegates)'] };
 const pretty = (id: string) => id.replace(/^gemini-4-/, 'Gemini 4 ').replace(/^claude-(opus|sonnet|haiku|fable)-(\d)-(\d)$/, (_m, a: string, b, c) => `Claude ${a[0]!.toUpperCase()}${a.slice(1)} ${b}.${c}`).replace(/\b([a-z])/g, (m) => m.toUpperCase());
 
 export function useModelChoices(): Choice[] {
@@ -29,17 +30,17 @@ export function useModelChoices(): Choice[] {
         const bases = new Map<string, string[]>();
         for (const m of caps.available_models ?? []) { const mm = /^(gemini-4-[a-z]+)-(low|medium|high|xhigh)$/.exec(m.id); if (mm) bases.set(mm[1]!, [...(bases.get(mm[1]!) ?? []), mm[2]!]); }
         const order = ['low', 'medium', 'high', 'xhigh'];
-        for (const [base, efforts] of bases) out.push({ key: `${p.id}:${base}`, provider: p.id, base, label: pretty(base), group: 'Gemini (agy subscription)', efforts: order.filter((e) => efforts.includes(e)), effortInId: true, billing });
+        for (const [base, efforts] of bases) out.push({ key: `${p.id}:${base}`, provider: p.id, base, label: pretty(base), group: 'Gemini（agy 订阅）', efforts: order.filter((e) => efforts.includes(e)), effortInId: true, billing });
       } else if (p.id === 'codex-cli') {
-        for (const m of caps.available_models ?? []) out.push({ key: `${p.id}:${m.id}`, provider: p.id, base: m.id, label: m.displayName ?? m.id, group: 'GPT (Codex subscription)', efforts: m.efforts ?? [], effortInId: false, billing });
+        for (const m of caps.available_models ?? []) out.push({ key: `${p.id}:${m.id}`, provider: p.id, base: m.id, label: m.displayName ?? m.id, group: 'GPT（Codex 订阅）', efforts: m.efforts ?? [], effortInId: false, billing });
       } else if (p.id === 'claude-cli') {
         const ids = new Set<string>(['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5']);
         for (const m of caps.available_models ?? []) if (/^claude-(opus|sonnet|haiku|fable)-\d-\d$/.test(m.id)) ids.add(m.id);
-        for (const id of ids) out.push({ key: `${p.id}:${id}`, provider: p.id, base: id, label: pretty(id), group: 'Claude (Claude Code subscription)', efforts: ['low', 'medium', 'high', 'xhigh', 'max'], effortInId: false, billing });
+        for (const id of ids) out.push({ key: `${p.id}:${id}`, provider: p.id, base: id, label: pretty(id), group: 'Claude（Claude Code 订阅）', efforts: ['low', 'medium', 'high', 'xhigh', 'max'], effortInId: false, billing });
       } else if (billing === 'manual') {
-        out.push({ key: p.id, provider: p.id, label: p.id === 'muse-email' ? 'Muse (email)' : p.id === 'muse-handoff' ? 'Muse (manual)' : p.id === 'gemini-handoff' ? 'Gemini (manual)' : p.id, group: 'Muse and manual', efforts: [], effortInId: false, billing });
+        out.push({ key: p.id, provider: p.id, label: p.id === 'muse-email' ? L('Muse（邮件自动收发）', 'Muse (email)') : p.id === 'muse-handoff' ? L('Muse（手动交接）', 'Muse (manual)') : p.id === 'gemini-handoff' ? L('Gemini（手动交接）', 'Gemini (manual)') : p.id, group: L('Muse 与手动交接', 'Muse and manual'), efforts: [], effortInId: false, billing });
       } else if (p.health?.ok) {
-        for (const m of caps.available_models ?? []) out.push({ key: `${p.id}:${m.id}`, provider: p.id, base: m.id, label: m.id, group: `${p.id} (API, pay per use)`, efforts: m.efforts ?? [], effortInId: false, billing });
+        for (const m of caps.available_models ?? []) out.push({ key: `${p.id}:${m.id}`, provider: p.id, base: m.id, label: m.id, group: `${p.id}（API 按量计费）`, efforts: m.efforts ?? [], effortInId: false, billing });
       }
     }
     return out;
@@ -55,14 +56,14 @@ function effortOf(s: Slot): string | undefined { return s.provider === 'antigrav
 export interface RosterPolicy { solverStrategy?: 'parallel' | 'escalate'; finalReviewers?: string[] }
 
 /** What a slot does under the current solver / final-review policy (shown under the role name). */
-function policyNote(s: Slot, slots: Slot[], p?: RosterPolicy): string | null {
+function policyNote(s: Slot, slots: Slot[], p?: RosterPolicy): [string, string] | null {
   if (!p) return null;
   if (s.role === 'solver') {
     const i = slots.filter((x) => x.role === 'solver').findIndex((x) => x.slot === s.slot);
-    if (p.solverStrategy === 'escalate') return i === 0 ? 'Proves first' : `#${i + 1}: used only when the previous one is stuck`;
-    return 'Works in parallel, independently';
+    if (p.solverStrategy === 'escalate') return i === 0 ? ['先由这一位求证', 'Proves first'] : [`第 ${i + 1} 位：前一位卡壳时才启用`, `#${i + 1}: used only when the previous one is stuck`];
+    return ['与其他求证者同时独立求证（互不可见）', 'Works in parallel, independently'];
   }
-  if (s.role === 'final-reviewer' && p.finalReviewers) return p.finalReviewers.includes(s.slot) ? 'Must pass' : 'Not used by the final-review setting';
+  if (s.role === 'final-reviewer' && p.finalReviewers) return p.finalReviewers.includes(s.slot) ? ['必须通过', 'Must pass'] : ['当前终审设置未使用', 'Not used by the final-review setting'];
   return null;
 }
 
@@ -75,21 +76,21 @@ export function RosterEditor({ slots, onChange, policy, compact }: { slots: Slot
     const next: Slot = { ...slots[i]!, provider: c.provider, billing: c.billing, model: c.effortInId ? `${c.base}-${e}` : c.base, effort: c.effortInId ? undefined : c.efforts.length ? e : undefined };
     onChange(slots.map((x, j) => (j === i ? next : x)));
   };
-  if (!choices.length) return <p className="p-4 text-[12.5px] text-ink-3">{'Loading models…'}</p>;
+  if (!choices.length) return <p className="p-4 text-[12.5px] text-ink-3">{L('正在读取可用模型…', 'Loading models…')}</p>;
   return (
     <div className="divide-y divide-line">
       {slots.map((s, i) => {
-        const c = choiceOf(s, choices); const e = effortOf(s); const role = ROLE[s.role] ?? [s.role, ''];
+        const c = choiceOf(s, choices); const e = effortOf(s); const role = ROLE[s.role] ?? [s.role, s.role, '', ''];
         return (
           <div key={s.slot} className={compact ? 'grid grid-cols-1 items-center gap-2 px-4 py-3' : 'grid grid-cols-[minmax(0,1fr)_128px] items-center gap-x-2 gap-y-1.5 px-4 py-2.5'}>
-            <div className={compact ? undefined : 'col-span-2'}><div className="text-[13px] font-semibold text-ink">{role[0]}{s.slot.includes(':') && <span className="ml-1 text-[11.5px] font-normal text-ink-3">{s.slot.split(':')[1]}</span>}</div><div className="text-[11.5px] text-ink-3">{(() => { const n = policyNote(s, slots, policy); return n ?? role[1]; })()}</div></div>
-            <select aria-label={'Model'} className={field} value={c?.key ?? ''} onChange={(ev) => { const nc = choices.find((x) => x.key === ev.target.value); if (nc) set(i, nc, e); }}>
+            <div className={compact ? undefined : 'col-span-2'}><div className="text-[13px] font-semibold text-ink">{L(role[0], role[1])}{s.slot.includes(':') && <span className="ml-1 text-[11.5px] font-normal text-ink-3">{s.slot.split(':')[1]}</span>}</div><div className="text-[11.5px] text-ink-3">{(() => { const n = policyNote(s, slots, policy); return n ? L(n[0], n[1]) : L(role[2], role[3]); })()}</div></div>
+            <select aria-label={L('模型', 'Model')} className={field} value={c?.key ?? ''} onChange={(ev) => { const nc = choices.find((x) => x.key === ev.target.value); if (nc) set(i, nc, e); }}>
               {!c && <option value="">{s.provider}{s.model ? ` / ${s.model}` : ''}</option>}
               {groups.map((g) => <optgroup key={g} label={g}>{choices.filter((x) => x.group === g).map((x) => <option key={x.key} value={x.key}>{x.label}</option>)}</optgroup>)}
             </select>
-            <select aria-label={'Reasoning level'} className={field} disabled={!c?.efforts.length} value={e ?? ''} onChange={(ev) => c && set(i, c, ev.target.value)}>
-              {!c?.efforts.length && <option value="">{'n/a'}</option>}
-              {c?.efforts.map((x) => <option key={x} value={x}>{EFFORT[x] ?? x}</option>)}
+            <select aria-label={L('推理程度', 'Reasoning level')} className={field} disabled={!c?.efforts.length} value={e ?? ''} onChange={(ev) => c && set(i, c, ev.target.value)}>
+              {!c?.efforts.length && <option value="">{L('不适用', 'n/a')}</option>}
+              {c?.efforts.map((x) => <option key={x} value={x}>{L(EFFORT[x]?.[0] ?? x, EFFORT[x]?.[1] ?? x)}</option>)}
             </select>
           </div>
         );

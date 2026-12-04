@@ -9,13 +9,13 @@ import { t, stateLabel } from '../i18n';
 import { Journey } from '../components/Journey';
 import { NowActivity, STAGE_ROLES, StepModels, StudyChatPanel, StudySources, modelLabel } from '../components/StudyPanels';
 import { Team } from '../components/Team';
-import { computeProgress, STAGES } from '../progress';
+import { computeProgress, L, STAGES } from '../progress';
 import { ReadinessBadge, ReadinessDetail } from '../components/Readiness';
 import { RosterEditor, type Slot } from '../components/RosterEditor';
 
 const TABS = ['progress', 'hypergraph', 'proof', 'reviews', 'verification', 'evidence', 'paper', 'literature', 'observatory', 'agents', 'workflow', 'memory', 'events'] as const;
 type Tab = (typeof TABS)[number];
-const TAB_LABEL: Record<Tab, string> = { progress: 'Progress', hypergraph: 'Graph', evidence: 'Evidence', observatory: 'Live', proof: 'Proof', reviews: 'Reviews', verification: 'Checks', paper: 'Paper', literature: 'Literature', agents: 'Models', workflow: 'Flow', memory: 'Memory', events: 'Log' };
+const TAB_LABEL: Record<Tab, [string, string]> = { progress: ['进度', 'Progress'], hypergraph: ['研究超图', 'Graph'], evidence: ['证据账本', 'Evidence'], observatory: ['行动观测', 'Live'], proof: ['证明结构', 'Proof'], reviews: ['审稿', 'Reviews'], verification: ['验证', 'Checks'], paper: ['论文', 'Paper'], literature: ['文献', 'Literature'], agents: ['模型调用', 'Models'], workflow: ['详细流程图', 'Flow'], memory: ['记忆', 'Memory'], events: ['日志', 'Log'] };
 const toneText = { run: 'text-accent', wait: 'text-warn', ok: 'text-ok', bad: 'text-bad', idle: 'text-ink-2' } as const;
 
 export function Research({ id, tab }: { id: string; tab: string }) {
@@ -40,28 +40,28 @@ export function Research({ id, tab }: { id: string; tab: string }) {
     <div className="flex min-w-0 flex-1 flex-col">
       <header className="shrink-0 border-b border-line bg-panel">
         <div className="flex items-center gap-4 px-7 pt-4">
-          <button aria-label={'Back'} onClick={() => go('')} className="rounded-[8px] p-1.5 text-ink-3 hover:bg-panel-2 hover:text-ink"><ArrowLeft size={16} /></button>
+          <button aria-label={L('返回研究台', 'Back')} onClick={() => go('')} className="rounded-[8px] p-1.5 text-ink-3 hover:bg-panel-2 hover:text-ink"><ArrowLeft size={16} /></button>
           <div className="min-w-0 flex-1">
             <h1 className="display truncate text-[21px] font-semibold leading-tight text-ink"><Tex>{r.title}</Tex></h1>
             <div className="mt-0.5 flex items-center gap-2 text-[12px] text-ink-3">
-              <span>{r.config.mode === 'strict-formal' ? 'Strict: Lean required' : 'Exploratory'}</span>
-              <span aria-hidden>/</span><span>{`created ${fmtTime(r.created_at)}`}</span>
+              <span>{r.config.mode === 'strict-formal' ? L('严格模式：必须通过 Lean 验证', 'Strict: Lean required') : L('探索模式：允许未形式化的草稿', 'Exploratory')}</span>
+              <span aria-hidden>/</span><span>{L(`创建于 ${fmtTime(r.created_at)}`, `created ${fmtTime(r.created_at)}`)}</span>
             </div>
           </div>
           <div className="flex shrink-0 items-center gap-2">
             {!r.running && !terminal && !parked && <Button variant="primary" className="h-[34px] px-4" disabled={busy} onClick={() => act('run')}><Play size={14} /> {t('Start')}</Button>}
             {!r.running && parked && w.waiting?.kind !== 'approval' && <Button variant="primary" className="h-[34px] px-4" disabled={busy} onClick={() => act('resume')}><RotateCcw size={14} /> {t('Resume')}</Button>}
             {r.running && <Button variant="outline" className="h-[34px]" disabled={busy} onClick={() => act('pause')}><Pause size={14} /> {t('Pause')}</Button>}
-            <Button variant={chatOpen ? 'primary' : 'outline'} className="h-[34px]" onClick={() => setChatOpen(!chatOpen)}><MessageSquare size={14} /> {'Talk'}</Button>
+            <Button variant={chatOpen ? 'primary' : 'outline'} className="h-[34px]" onClick={() => setChatOpen(!chatOpen)}><MessageSquare size={14} /> {L('和研究对话', 'Talk')}</Button>
             <Button variant="outline" className="h-[34px]" disabled={busy} onClick={() => act('export')}><Download size={14} /> {t('Export')}</Button>
             {!terminal && <Button variant="ghost" className="h-[34px] text-ink-3" disabled={busy} onClick={() => confirm(t('Cancel this research? A partial package will be exported.')) && act('cancel')}><Ban size={14} /> {t('Cancel')}</Button>}
           </div>
         </div>
         {err && <div className="mx-7 mt-2 text-[12px] text-bad">{err}</div>}
-        <Tabs className="mt-2 px-5" value={cur} onChange={(v) => go(`r/${id}/${v}`)} tabs={TABS.map((x) => ({ id: x, label: TAB_LABEL[x], count: x === 'reviews' ? r.counts.reviews : x === 'literature' ? r.counts.literature : undefined }))} />
+        <Tabs className="mt-2 px-5" value={cur} onChange={(v) => go(`r/${id}/${v}`)} tabs={TABS.map((x) => ({ id: x, label: L(TAB_LABEL[x][0], TAB_LABEL[x][1]), count: x === 'reviews' ? r.counts.reviews : x === 'literature' ? r.counts.literature : undefined }))} />
       </header>
       {cur !== 'progress' && parked && w.waiting && (
-        <button onClick={() => go(`r/${id}/progress`)} className="shrink-0 border-b border-line px-7 py-2 text-left text-[12.5px] font-medium text-warn" style={{ background: 'color-mix(in oklab, var(--warn) 7%, var(--panel))' }}>{p.headline}{' — open Progress to act'}</button>
+        <button onClick={() => go(`r/${id}/progress`)} className="shrink-0 border-b border-line px-7 py-2 text-left text-[12.5px] font-medium text-warn" style={{ background: 'color-mix(in oklab, var(--warn) 7%, var(--panel))' }}>{p.headline}{L('，去进度页处理', ' — open Progress to act')}</button>
       )}
       <div className="min-h-0 flex-1 overflow-hidden">
         {cur === 'progress' && <ProgressView id={id} r={r} p={p} events={stream.events} agent={stream.agent} reload={reload} act={act} busy={busy} />}
@@ -97,17 +97,17 @@ function ProgressView({ id, r, p, events, agent, reload, act, busy }: { id: stri
     <div className="h-full overflow-y-auto">
       <div className="mx-auto flex max-w-[1180px] flex-col gap-6 px-8 py-7">
         <section className="rounded-[14px] border border-line bg-panel px-5 py-4">
-          <div className="text-[12px] font-medium text-ink-3">{'Statement (frozen)'}</div>
+          <div className="text-[12px] font-medium text-ink-3">{L('要证明的命题（已冻结）', 'Statement (frozen)')}</div>
           <div className="display mt-1 text-[16.5px] leading-relaxed text-ink"><Tex>{r.statement}</Tex></div>
         </section>
 
         <section>
           <div className="mb-3 flex items-baseline justify-between">
-            <h2 className="display text-[18px] font-semibold text-ink">{'Route'}</h2>
-            <span className="text-[12.5px] text-ink-3">{`Step ${p.currentIndex + 1} of 8`}{p.loops.length ? `, ${p.loops[0]}` : ''}</span>
+            <h2 className="display text-[18px] font-semibold text-ink">{L('研究路线', 'Route')}</h2>
+            <span className="text-[12.5px] text-ink-3">{L(`第 ${p.currentIndex + 1} / 8 步`, `Step ${p.currentIndex + 1} of 8`)}{p.loops.length ? L(`，${p.loops[0]}`, `, ${p.loops[0]}`) : ''}</span>
           </div>
           <Journey p={p} selected={stageKey} onSelect={setStepSel} models={stageModels} />
-          <p className="mt-2 text-[12px] text-ink-3">{'Click any step to choose its model and reasoning level on the right; changes during a run apply from the next call.'}</p>
+          <p className="mt-2 text-[12px] text-ink-3">{L('点路线上的任意一步，在右边选这一步用哪个模型、什么推理程度；运行中也能改，从下一次调用开始生效。', 'Click any step to choose its model and reasoning level on the right; changes during a run apply from the next call.')}</p>
         </section>
 
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
@@ -116,14 +116,14 @@ function ProgressView({ id, r, p, events, agent, reload, act, busy }: { id: stri
             <div className="flex items-start gap-3">
               <span className={cn('mt-0.5', toneText[p.tone])}>{p.tone === 'wait' ? (w.waiting?.kind === 'approval' ? <CheckCheck size={20} /> : w.waiting?.kind === 'handoff' ? <Hand size={20} /> : <Clock size={20} />) : p.tone === 'ok' ? <CheckCheck size={20} /> : p.tone === 'bad' ? <X size={20} /> : <span className={cn('mt-1.5 block size-[10px] rounded-full bg-accent', r.running && 'pulse')} />}</span>
               <div className="min-w-0 flex-1">
-                <div className="text-[12px] font-medium text-ink-3">{'Now'}</div>
+                <div className="text-[12px] font-medium text-ink-3">{L('现在', 'Now')}</div>
                 <p className={cn('text-[17px] font-semibold leading-snug', toneText[p.tone])}>{p.headline}</p>
                 {p.detail && <p className="mt-1.5 text-[13.5px] leading-relaxed text-ink-2">{p.detail}</p>}
                 <div className="mt-4 flex flex-wrap gap-2">
                   {p.action === 'start' && <Button variant="primary" className="h-[34px] px-4" disabled={busy} onClick={() => act('run')}><Play size={14} /> {t('Start')}</Button>}
                   {p.action === 'resume' && !r.running && <Button variant="primary" className="h-[34px] px-4" disabled={busy} onClick={() => act('resume')}><RotateCcw size={14} /> {t('Resume')}</Button>}
-                  {p.action === 'statement' && <Button variant="outline" className="h-[34px]" onClick={() => go(`r/${id}/verification`)}>{'Review the Lean statement'}</Button>}
-                  {(r.state === 'PARTIAL_RESULT' || r.state === 'COMPLETED' || r.state === 'REFUTED' || r.state === 'STAGNATED') && <Button variant="outline" className="h-[34px]" onClick={() => go(`r/${id}/reviews`)}>{'See reviews'}</Button>}
+                  {p.action === 'statement' && <Button variant="outline" className="h-[34px]" onClick={() => go(`r/${id}/verification`)}>{L('去验证页确认 Lean 命题', 'Review the Lean statement')}</Button>}
+                  {(r.state === 'PARTIAL_RESULT' || r.state === 'COMPLETED' || r.state === 'REFUTED' || r.state === 'STAGNATED') && <Button variant="outline" className="h-[34px]" onClick={() => go(`r/${id}/reviews`)}>{L('看审稿结果', 'See reviews')}</Button>}
                 </div>
               </div>
             </div>
@@ -139,9 +139,9 @@ function ProgressView({ id, r, p, events, agent, reload, act, busy }: { id: stri
             <StudySources id={id} />
             <StudyTeam id={id} r={r} reload={reload} />
             <section className="rounded-[14px] border border-line bg-panel p-5">
-              <h3 className="display text-[15px] font-semibold text-ink">{'Key numbers'}</h3>
+              <h3 className="display text-[15px] font-semibold text-ink">{L('关键数字', 'Key numbers')}</h3>
               <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-3 text-[12px]">
-                {[['Rounds', w.round ?? 0], ['Repairs', r.progress?.repairs ?? 0], ['Open issues', r.counts.openIssues], ['Model calls', w.modelCalls ?? 0], ['Tokens', fmtNum(tokens)], ['Stagnation', `${w.stagnation ?? 0} / ${r.config.budget.stagnationThreshold}`]].map(([k, v]) => (
+                {[[L('求证轮次', 'Rounds'), w.round ?? 0], [L('修复次数', 'Repairs'), r.progress?.repairs ?? 0], [L('待解决问题', 'Open issues'), r.counts.openIssues], [L('模型调用', 'Model calls'), w.modelCalls ?? 0], [L('token 用量', 'Tokens'), fmtNum(tokens)], [L('停滞计数', 'Stagnation'), `${w.stagnation ?? 0} / ${r.config.budget.stagnationThreshold}`]].map(([k, v]) => (
                   <div key={String(k)}><dt className="text-ink-3">{k}</dt><dd className="display text-[18px] font-semibold text-ink">{v}</dd></div>
                 ))}
               </dl>
@@ -151,8 +151,8 @@ function ProgressView({ id, r, p, events, agent, reload, act, busy }: { id: stri
 
         <section className="rounded-[14px] border border-line bg-panel p-5">
           <div className="flex items-baseline justify-between">
-            <h3 className="display text-[15px] font-semibold text-ink">{'Recent steps'}</h3>
-            <button onClick={() => go(`r/${id}/workflow`)} className="text-[12px] text-accent hover:underline">{'Detailed flow'}</button>
+            <h3 className="display text-[15px] font-semibold text-ink">{L('最近经过的步骤', 'Recent steps')}</h3>
+            <button onClick={() => go(`r/${id}/workflow`)} className="text-[12px] text-accent hover:underline">{L('看详细流程图', 'Detailed flow')}</button>
           </div>
           <ol className="mt-3 flex flex-col">
             {transitions.map((e) => {
@@ -167,7 +167,7 @@ function ProgressView({ id, r, p, events, agent, reload, act, busy }: { id: stri
                 </li>
               );
             })}
-            {!transitions.length && <li className="py-2 text-[13px] text-ink-3">{'Not started yet.'}</li>}
+            {!transitions.length && <li className="py-2 text-[13px] text-ink-3">{L('还没有开始。', 'Not started yet.')}</li>}
           </ol>
         </section>
       </div>
@@ -223,7 +223,7 @@ function PublishPanel({ id, r }: { id: string; r: any }) {
   const [state, setState] = useState<{ busy?: boolean; url?: string; err?: string }>({});
   const target = gh ? `${gh.org}/${gh.prRepo}` : 'Math-Eray/001';
   const open = async () => {
-    if (!confirm(`Put this study's package on a new branch of ${target} and open a PR? main is not changed.`)) return;
+    if (!confirm(L(`把这项研究的成果包放到 ${target} 的一个新分支，并开一个 PR？\n不会直接改 main，合不合并由你在 GitHub 上决定。`, `Put this study's package on a new branch of ${target} and open a PR? main is not changed.`))) return;
     setState({ busy: true });
     try { const res = await api<{ url: string }>(`/research/${id}/github-pr`, { json: {} }); setState({ url: res.url }); }
     catch (e) { setState({ err: (e as Error).message }); }
@@ -231,15 +231,15 @@ function PublishPanel({ id, r }: { id: string; r: any }) {
   return (
     <section className="rounded-[14px] border border-line bg-panel p-5">
       <div className="flex items-center justify-between gap-2">
-        <h3 className="display text-[15px] font-semibold text-ink">{'Publishable?'}</h3>
+        <h3 className="display text-[15px] font-semibold text-ink">{L('能不能发表', 'Publishable?')}</h3>
         <ReadinessBadge r={r.progress.readiness} />
       </div>
       <div className="mt-3"><ReadinessDetail r={r.progress.readiness} compact /></div>
       <div className="mt-4 border-t border-line pt-3">
-        {state.url ? <a href={state.url} target="_blank" rel="noreferrer noopener" className="text-[12.5px] font-medium text-accent hover:underline">{'PR opened — view on GitHub'}</a>
-          : <Button variant="outline" size="sm" disabled={state.busy || gh?.ok === false} onClick={open}>{state.busy ? 'Opening…' : `Open a PR on ${target}`}</Button>}
+        {state.url ? <a href={state.url} target="_blank" rel="noreferrer noopener" className="text-[12.5px] font-medium text-accent hover:underline">{L('PR 已创建，去 GitHub 查看', 'PR opened — view on GitHub')}</a>
+          : <Button variant="outline" size="sm" disabled={state.busy || gh?.ok === false} onClick={open}>{state.busy ? L('正在提交…', 'Opening…') : L(`提交到 ${target}（开 PR）`, `Open a PR on ${target}`)}</Button>}
         {state.err && <p className="mt-2 text-[12px] text-bad">{state.err}</p>}
-        {gh?.ok === false && <p className="mt-2 text-[12px] text-ink-3">{'GitHub not connected: '}{gh.detail}</p>}
+        {gh?.ok === false && <p className="mt-2 text-[12px] text-ink-3">{L('GitHub 未连接：', 'GitHub not connected: ')}{gh.detail}</p>}
       </div>
     </section>
   );
@@ -251,11 +251,11 @@ function StudyTeam({ id, r, reload }: { id: string; r: any; reload: () => void }
   const [err, setErr] = useState<string>();
   if (edit) return (
     <section className="rounded-[14px] border border-accent bg-panel">
-      <div className="flex items-center justify-between px-4 pt-4"><h3 className="display text-[15px] font-semibold text-ink">{'Models for this study'}</h3></div>
+      <div className="flex items-center justify-between px-4 pt-4"><h3 className="display text-[15px] font-semibold text-ink">{L('这项研究用哪些模型', 'Models for this study')}</h3></div>
       <RosterEditor slots={slots} onChange={setSlots} policy={{ solverStrategy: (r.config as any).solverStrategy, finalReviewers: (r.config as any).finalReviewers }} />
       <div className="flex gap-2 px-4 pb-4">
-        <Button size="sm" variant="primary" onClick={async () => { setErr(undefined); try { await api(`/research/${id}/slots`, { method: 'PUT', json: { slots } }); setEdit(false); reload(); } catch (e) { setErr((e as Error).message); } }}>{'Save'}</Button>
-        <Button size="sm" onClick={() => { setSlots(r.config.slots); setEdit(false); }}>{'Cancel'}</Button>
+        <Button size="sm" variant="primary" onClick={async () => { setErr(undefined); try { await api(`/research/${id}/slots`, { method: 'PUT', json: { slots } }); setEdit(false); reload(); } catch (e) { setErr((e as Error).message); } }}>{L('保存', 'Save')}</Button>
+        <Button size="sm" onClick={() => { setSlots(r.config.slots); setEdit(false); }}>{L('取消', 'Cancel')}</Button>
       </div>
       {err && <p className="px-4 pb-3 text-[12px] text-bad">{err}</p>}
     </section>
@@ -263,8 +263,8 @@ function StudyTeam({ id, r, reload }: { id: string; r: any; reload: () => void }
   return (
     <section className="rounded-[14px] border border-line bg-panel p-5">
       <div className="flex items-baseline justify-between">
-        <h3 className="display text-[15px] font-semibold text-ink">{'Model team'}</h3>
-        <button disabled={r.running} title={r.running ? 'Pause first' : undefined} onClick={() => { setSlots(r.config.slots); setEdit(true); }} className="text-[12px] text-accent hover:underline disabled:text-ink-3 disabled:no-underline">{'Change models'}</button>
+        <h3 className="display text-[15px] font-semibold text-ink">{L('模型团队', 'Model team')}</h3>
+        <button disabled={r.running} title={r.running ? L('先暂停才能更换', 'Pause first') : undefined} onClick={() => { setSlots(r.config.slots); setEdit(true); }} className="text-[12px] text-accent hover:underline disabled:text-ink-3 disabled:no-underline">{L('更换模型', 'Change models')}</button>
       </div>
       <ul className="mt-3 flex flex-col gap-1.5 text-[12px]">
         {(r.config.slots as Slot[]).filter((s) => ['solver', 'reviewer', 'final-reviewer', 'literature'].includes(s.role)).map((s) => (

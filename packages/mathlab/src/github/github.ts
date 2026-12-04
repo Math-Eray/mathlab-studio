@@ -15,8 +15,8 @@ import { commonBinDirs, resolveBinary, runProcess } from '../util/system.ts';
 
 export interface Readiness {
   level: 'ready' | 'submitted' | 'partial' | 'educational' | 'not-ready' | 'refuted';
-  en: string;
-  reasons: Array<{ ok: boolean; en: string }>;
+  zh: string; en: string;
+  reasons: Array<{ ok: boolean; zh: string; en: string }>;
 }
 export interface RemoteProject {
   key: string; repo: string; org: string; id: string; title: string; conjecture: string; statusEmoji: string; statusText: string;
@@ -81,13 +81,13 @@ export function parseReadme(md: string, org: string, repo: string, leanFiles: st
     const total = counts.done + counts.computed + counts.partial + counts.open;
     const papers = [...section.matchAll(/\[([^\]]*?)\]\(([^)]+\.pdf)\)/g)].map((m) => m[2]!).filter((v, i, a) => a.indexOf(v) === i);
     const doi = /doi:\s*(10\.\d{4,9}\/[^\s；;,)]+)/i.exec(section)?.[1] ?? null;
-    const submitted = /已投稿\s*([A-Za-z.]+)?[^|]*?（?(\d{4}-\d{2}-\d{2})?/.exec(section) ? (/已投稿\s*([A-Za-z.]+)/.exec(section)?.[1] ?? 'a journal') : /submitted to ([A-Za-z. ]+)/i.exec(section)?.[1] ?? null;
+    const submitted = /已投稿\s*([A-Za-z.]+)?[^|]*?（?(\d{4}-\d{2}-\d{2})?/.exec(section) ? (/已投稿\s*([A-Za-z.]+)/.exec(section)?.[1] ?? '期刊') : /submitted to ([A-Za-z. ]+)/i.exec(section)?.[1] ?? null;
     const hasSorry = /sorry/.test(section);
     const projLean = leanFiles.filter((f) => f.toLowerCase().includes(id!.toLowerCase()));
     const p: RemoteProject = {
       key: `${org}/${repo}#${anchor}`, repo, org, id: id!, title, conjecture: conjecture!.trim(), statusEmoji: (status!.match(/[✅🔢🟨⬜]/u)?.[0]) ?? '', statusText: status!.replace(/[✅🔢🟨⬜]/gu, '').trim(),
       counts, fraction: total ? (counts.done + counts.computed + 0.5 * counts.partial) / total : 0, papers, doi, submitted, hasSorry, leanFiles: projLean,
-      url: `https://github.com/${org}/${repo}#${anchor}`, readiness: { level: 'not-ready', en: '', reasons: [] },
+      url: `https://github.com/${org}/${repo}#${anchor}`, readiness: { level: 'not-ready', zh: '', en: '', reasons: [] },
     };
     p.readiness = remoteReadiness(p, section);
     projects.push(p);
@@ -100,17 +100,17 @@ export function remoteReadiness(p: RemoteProject, section: string): Readiness {
   const conditional = /条件/.test(p.statusText) || /conditional/i.test(p.statusText);
   const leanDone = p.counts.done > 0 && (p.leanFiles.length > 0 || /Lean/.test(section));
   const reasons: Readiness['reasons'] = [
-    { ok: !mainOpen, en: mainOpen ? 'The main conjecture is still open' : 'Main result proved' },
-    { ok: leanDone, en: leanDone ? `${p.counts.done} items proved (with Lean)` : 'No Lean-verified result yet' },
-    { ok: !p.hasSorry, en: p.hasSorry ? 'A sorry remains in Lean' : 'No sorry mentioned' },
-    { ok: p.papers.length > 0, en: p.papers.length ? `${p.papers.length} paper PDF(s)` : 'No paper yet' },
+    { ok: !mainOpen, zh: mainOpen ? '主要猜想还没有完全解决' : '主要结论已证明', en: mainOpen ? 'The main conjecture is still open' : 'Main result proved' },
+    { ok: leanDone, zh: leanDone ? `有 ${p.counts.done} 项已证明（含 Lean 形式化）` : '还没有经过 Lean 验证的结果', en: leanDone ? `${p.counts.done} items proved (with Lean)` : 'No Lean-verified result yet' },
+    { ok: !p.hasSorry, zh: p.hasSorry ? (mainOpen ? 'Lean 里还有 sorry（对应仍开放的部分）' : 'Lean 里还有 sorry（未完成的证明）') : 'README 未提到残留的 sorry', en: p.hasSorry ? 'A sorry remains in Lean' : 'No sorry mentioned' },
+    { ok: p.papers.length > 0, zh: p.papers.length ? `已有论文稿（${p.papers.length} 份 PDF）` : '还没有论文稿', en: p.papers.length ? `${p.papers.length} paper PDF(s)` : 'No paper yet' },
   ];
-  if (conditional) reasons.push({ ok: false, en: 'Conditional on unproved hypotheses' });
-  if (p.submitted) return { level: 'submitted', en: `Submitted (${p.submitted}), under review`, reasons };
-  if (!mainOpen && !p.hasSorry && p.papers.length) return { level: 'ready', en: 'Could be submitted (have a human read it first)', reasons };
-  if (leanDone && (p.papers.length || p.counts.done >= 2)) return { level: 'partial', en: conditional ? 'Publishable as a conditional result' : 'Publishable as a partial result', reasons };
-  if (conditional && p.counts.done >= 2) return { level: 'partial', en: 'Could become a conditional-result paper; needs a draft and Lean', reasons };
-  return { level: 'not-ready', en: 'Not ready to publish yet', reasons };
+  if (conditional) reasons.push({ ok: false, zh: '目前是条件性结果：依赖尚未证明的条件', en: 'Conditional on unproved hypotheses' });
+  if (p.submitted) return { level: 'submitted', zh: `已投稿（${p.submitted}），等待审稿`, en: `Submitted (${p.submitted}), under review`, reasons };
+  if (!mainOpen && !p.hasSorry && p.papers.length) return { level: 'ready', zh: '可以考虑投稿（建议先请老师或同行读一遍）', en: 'Could be submitted (have a human read it first)', reasons };
+  if (leanDone && (p.papers.length || p.counts.done >= 2)) return { level: 'partial', zh: conditional ? '可以写成条件性结果，必须写清前提' : '可以发表部分结果，要写明主要猜想仍开放', en: conditional ? 'Publishable as a conditional result' : 'Publishable as a partial result', reasons };
+  if (conditional && p.counts.done >= 2) return { level: 'partial', zh: '可以整理成条件性结果，但还缺论文稿和 Lean 验证', en: 'Could become a conditional-result paper; needs a draft and Lean', reasons };
+  return { level: 'not-ready', zh: p.papers.length ? '还不够发表：已证明的部分还太少' : '还不够发表：缺论文稿和机器验证', en: 'Not ready to publish yet', reasons };
 }
 
 /** Readiness for a MathLab study, from its recorded verification facts. */
@@ -118,16 +118,16 @@ export function localReadiness(f: { state: string; leanVerified: boolean; strict
   const known = (f.novelty ?? []).some((c) => /KNOWN|IMPLIED/.test(c));
   const novel = (f.novelty ?? []).some((c) => /POSSIBLY_NOVEL/.test(c));
   const reasons: Readiness['reasons'] = [
-    { ok: f.leanVerified, en: f.leanVerified ? 'Lean kernel check passed' : 'No Lean check' },
-    { ok: f.strictTriple, en: f.strictTriple ? `All required final reviews passed (${f.finals})` : 'Final reviews incomplete' },
-    { ok: novel && !known, en: known ? 'Novelty: known result' : novel ? 'Novelty: possibly new' : 'Novelty not audited' },
-    { ok: f.citationProblems === 0, en: f.citationProblems === 0 ? 'Citations verified' : 'Citations not all verified' },
+    { ok: f.leanVerified, zh: f.leanVerified ? 'Lean 内核验证通过' : '没有 Lean 验证', en: f.leanVerified ? 'Lean kernel check passed' : 'No Lean check' },
+    { ok: f.strictTriple, zh: f.strictTriple ? `所有指定终审全部通过（${f.finals} 位）` : f.finals ? '指定终审没有全部通过' : '还没有终审', en: f.strictTriple ? `All required final reviews passed (${f.finals})` : 'Final reviews incomplete' },
+    { ok: novel && !known, zh: known ? '原创性审核：结果已知' : novel ? '原创性审核：可能是新结果' : '还没做原创性审核', en: known ? 'Novelty: known result' : novel ? 'Novelty: possibly new' : 'Novelty not audited' },
+    { ok: f.citationProblems === 0, zh: f.citationProblems === 0 ? '引用都已核实' : f.citationProblems == null ? '还没有论文' : `${f.citationProblems} 条引用未核实`, en: f.citationProblems === 0 ? 'Citations verified' : 'Citations not all verified' },
   ];
-  if (f.state === 'REFUTED') return { level: 'refuted', en: 'Refuted — a counterexample note may be possible', reasons };
-  if (known) return { level: 'educational', en: 'Known result — educational write-up only', reasons };
-  if (f.state === 'COMPLETED' && f.strictTriple && novel && (f.leanVerified || f.mode !== 'strict-formal') && f.citationProblems === 0) return { level: 'ready', en: 'Could be submitted (AI review is not peer review)', reasons };
-  if (f.leanVerified || f.strictTriple) return { level: 'partial', en: 'Not yet — some gates passed', reasons };
-  return { level: 'not-ready', en: 'Not ready to publish', reasons };
+  if (f.state === 'REFUTED') return { level: 'refuted', zh: '原命题被证伪，可以整理成反例短文（先查是否已有人发现）', en: 'Refuted — a counterexample note may be possible', reasons };
+  if (known) return { level: 'educational', zh: '结果是已知的：适合作学习或复现笔记，不适合当原创论文投稿', en: 'Known result — educational write-up only', reasons };
+  if (f.state === 'COMPLETED' && f.strictTriple && novel && (f.leanVerified || f.mode !== 'strict-formal') && f.citationProblems === 0) return { level: 'ready', zh: '可以考虑投稿（AI 审稿不等于同行评审，投稿前请人读一遍）', en: 'Could be submitted (AI review is not peer review)', reasons };
+  if (f.leanVerified || f.strictTriple) return { level: 'partial', zh: '还不够投稿：部分关卡已通过', en: 'Not yet — some gates passed', reasons };
+  return { level: 'not-ready', zh: '还不够发表', en: 'Not ready to publish', reasons };
 }
 
 /** Explicit user action: put a MathLab export on a new branch of org/repo and open a PR. */

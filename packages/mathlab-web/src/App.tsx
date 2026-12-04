@@ -12,8 +12,8 @@ import { Guide } from './pages/Guide';
 import { KnowledgePage, ArenaPage, StrategyPage } from './pages/Workspace';
 import { ExperiencePage, GitHubSyncPage } from './pages/Memory';
 import { MiniRoute } from './components/Journey';
-import { computeProgress } from './progress';
-import { t } from './i18n';
+import { computeProgress, L } from './progress';
+import { t, getLang, setLang, type Lang } from './i18n';
 
 function useHash(): string[] {
   const [h, setH] = useState(() => location.hash.replace(/^#\/?/, ''));
@@ -29,8 +29,11 @@ function Mark() {
 export function App() {
   const route = useHash();
   const [dark, setDark] = useState(() => localStorage.getItem('theme-v3') === 'dark');
+  const [lang, setLangState] = useState<Lang>(getLang());
   const [navOpen, setNavOpen] = useState(false);
   useEffect(() => { document.documentElement.classList.toggle('dark', dark); localStorage.setItem('theme-v3', dark ? 'dark' : 'light'); }, [dark]);
+  const chooseLang = (l: Lang) => { setLang(l); setLangState(l); };
+  useEffect(() => { setLang(getLang()); }, []);
   useEffect(() => { setNavOpen(false); }, [route.join('/')]);
   const { data: list } = useResource<any[]>('/research', 4000);
   const page = route[0] ?? '';
@@ -41,19 +44,19 @@ export function App() {
         <Mark />
         <div className="text-[15px] font-semibold tracking-tight text-ink">MathLab <span className="display text-[17px] font-normal italic text-ink-2">Studio</span></div>
       </div>
-      <nav className="flex flex-col gap-0.5 px-3" aria-label={'Main'}>
-        <NavItem icon={<LayoutGrid size={15} />} label={'Research desk'} active={page === ''} onClick={() => go('')} />
-        <NavItem icon={<Plus size={15} />} label={'New research'} active={page === 'new'} onClick={() => go('new')} />
-        <div className="mt-4 mb-1 px-2.5 text-[12px] text-ink-3">{'Library'}</div>
-        <NavItem icon={<BookMarked size={15} />} label={'Experience'} active={page === 'experience'} onClick={() => go('experience')} />
-        <NavItem icon={<Library size={15} />} label={'Knowledge bank'} active={page === 'knowledge'} onClick={() => go('knowledge')} />
-        <NavItem icon={<GitBranch size={15} />} label={'GitHub sync'} active={page === 'github'} onClick={() => go('github')} />
-        <div className="mt-4 mb-1 px-2.5 text-[12px] text-ink-3">{'Evaluation'}</div>
-        <NavItem icon={<BarChart3 size={15} />} label={'Benchmarks'} active={page === 'arena'} onClick={() => go('arena')} />
-        <NavItem icon={<FlaskConical size={15} />} label={'Strategy lab'} active={page === 'strategies'} onClick={() => go('strategies')} />
+      <nav className="flex flex-col gap-0.5 px-3" aria-label={L('主导航', 'Main')}>
+        <NavItem icon={<LayoutGrid size={15} />} label={L('研究台', 'Research desk')} active={page === ''} onClick={() => go('')} />
+        <NavItem icon={<Plus size={15} />} label={L('新建研究', 'New research')} active={page === 'new'} onClick={() => go('new')} />
+        <div className="mt-4 mb-1 px-2.5 text-[12px] text-ink-3">{L('资料', 'Library')}</div>
+        <NavItem icon={<BookMarked size={15} />} label={L('经验库', 'Experience')} active={page === 'experience'} onClick={() => go('experience')} />
+        <NavItem icon={<Library size={15} />} label={L('知识库', 'Knowledge bank')} active={page === 'knowledge'} onClick={() => go('knowledge')} />
+        <NavItem icon={<GitBranch size={15} />} label={L('GitHub 同步', 'GitHub sync')} active={page === 'github'} onClick={() => go('github')} />
+        <div className="mt-4 mb-1 px-2.5 text-[12px] text-ink-3">{L('评估', 'Evaluation')}</div>
+        <NavItem icon={<BarChart3 size={15} />} label={L('基准测试', 'Benchmarks')} active={page === 'arena'} onClick={() => go('arena')} />
+        <NavItem icon={<FlaskConical size={15} />} label={L('策略实验室', 'Strategy lab')} active={page === 'strategies'} onClick={() => go('strategies')} />
       </nav>
       <div className="mt-5 flex items-baseline justify-between px-5 pb-1.5">
-        <span className="text-[12px] text-ink-3">{'My studies'}</span>
+        <span className="text-[12px] text-ink-3">{L('我的研究', 'My studies')}</span>
         {list && <span className="mono text-[11px] text-ink-3">{list.length}</span>}
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-3">
@@ -66,29 +69,32 @@ export function App() {
             </button>
           );
         })}
-        {list && !list.length && <div className="px-2.5 py-2 text-[12.5px] text-ink-3">{'No studies yet.'}</div>}
+        {list && !list.length && <div className="px-2.5 py-2 text-[12.5px] text-ink-3">{L('还没有研究。', 'No studies yet.')}</div>}
       </div>
       <div className="flex items-center gap-1 border-t border-line px-3 py-2.5">
-        <button onClick={() => go('guide')} className={cn('flex items-center gap-1.5 rounded-[8px] px-2 py-1 text-[12.5px] text-ink-2 hover:bg-panel-2 hover:text-ink', page === 'guide' && 'text-ink')}><BookOpen size={13} />{'Guide'}</button>
-        <button onClick={() => go('settings')} className={cn('flex items-center gap-1.5 rounded-[8px] px-2 py-1 text-[12.5px] text-ink-2 hover:bg-panel-2 hover:text-ink', page === 'settings' && 'text-ink')}><Cog size={13} />{'Settings'}</button>
+        <button onClick={() => go('guide')} className={cn('flex items-center gap-1.5 rounded-[8px] px-2 py-1 text-[12.5px] text-ink-2 hover:bg-panel-2 hover:text-ink', page === 'guide' && 'text-ink')}><BookOpen size={13} />{L('说明', 'Guide')}</button>
+        <button onClick={() => go('settings')} className={cn('flex items-center gap-1.5 rounded-[8px] px-2 py-1 text-[12.5px] text-ink-2 hover:bg-panel-2 hover:text-ink', page === 'settings' && 'text-ink')}><Cog size={13} />{L('设置', 'Settings')}</button>
         <span className="flex-1" />
+        <div role="group" aria-label={t('Language')} className="flex rounded-[8px] border border-line p-0.5 text-[11.5px]">
+          {(['zh', 'en'] as const).map((l) => <button key={l} aria-pressed={lang === l} onClick={() => chooseLang(l)} className={cn('rounded-[6px] px-1.5 leading-[18px]', lang === l ? 'bg-ink text-bg' : 'text-ink-3 hover:text-ink')}>{l === 'zh' ? '中' : 'EN'}</button>)}
+        </div>
         <button aria-label={t('Toggle theme')} onClick={() => setDark(!dark)} className="rounded-[8px] p-1.5 text-ink-2 hover:bg-panel-2 hover:text-ink">{dark ? <Sun size={14} /> : <Moon size={14} />}</button>
       </div>
     </aside>
   );
 
   return (
-    <div className="flex h-full">
+    <div key={lang} className="flex h-full">
       <div className="hidden min-[900px]:flex">{sidebar}</div>
       {navOpen && (
         <div className="fixed inset-0 z-50 flex min-[900px]:hidden">
           <div className="drawer-in h-full shadow-[var(--shadow)]">{sidebar}</div>
-          <button aria-label={'Close menu'} className="flex-1 bg-ink/15" onClick={() => setNavOpen(false)} />
+          <button aria-label={L('关闭菜单', 'Close menu')} className="flex-1 bg-ink/15" onClick={() => setNavOpen(false)} />
         </div>
       )}
       <div className="flex min-w-0 flex-1 flex-col">
         <div className="flex h-[52px] shrink-0 items-center gap-2 border-b border-line px-4 min-[900px]:hidden">
-          <button aria-label={'Open menu'} onClick={() => setNavOpen(true)} className="rounded-[8px] p-1.5 text-ink-2 hover:bg-panel-2">{navOpen ? <X size={18} /> : <Menu size={18} />}</button>
+          <button aria-label={L('打开菜单', 'Open menu')} onClick={() => setNavOpen(true)} className="rounded-[8px] p-1.5 text-ink-2 hover:bg-panel-2">{navOpen ? <X size={18} /> : <Menu size={18} />}</button>
           <Mark /><span className="text-[14px] font-semibold">MathLab</span>
         </div>
         <main className="min-h-0 min-w-0 flex-1 overflow-hidden">
