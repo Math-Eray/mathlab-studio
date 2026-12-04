@@ -3,9 +3,9 @@ import { useResource } from '../api';
 import { L } from '../progress';
 
 export interface Slot { slot: string; role: string; provider: string; model?: string; effort?: string; billing: 'subscription' | 'api' | 'manual' }
-interface Choice { key: string; provider: string; base?: string; label: string; group: string; efforts: string[]; effortInId: boolean; billing: Slot['billing'] }
+export interface Choice { key: string; provider: string; base?: string; label: string; group: string; efforts: string[]; effortInId: boolean; billing: Slot['billing'] }
 
-const ROLE: Record<string, [string, string, string, string]> = {
+export const ROLE: Record<string, [string, string, string, string]> = {
   planner: ['规划', 'Planning', '读题、拆解问题', 'Fixes the statement and plan'],
   solver: ['求证', 'Prover', '独立给出证明', 'Independent proof'],
   reviewer: ['审稿', 'Referee', '严格挑错', 'Hunts for errors'],
@@ -16,7 +16,7 @@ const ROLE: Record<string, [string, string, string, string]> = {
   literature: ['文献', 'Literature', '文献检索', 'Literature search'],
   novelty: ['原创性', 'Novelty', '原创性审核', 'Novelty audit'],
 };
-const EFFORT: Record<string, [string, string]> = { minimal: ['最低', 'minimal'], low: ['低', 'low'], medium: ['中', 'medium'], high: ['高', 'high'], xhigh: ['很高', 'xhigh'], max: ['最高', 'max'], ultra: ['极限（会自动分派子任务）', 'ultra (auto-delegates)'] };
+export const EFFORT: Record<string, [string, string]> = { minimal: ['最低', 'minimal'], low: ['低', 'low'], medium: ['中', 'medium'], high: ['高', 'high'], xhigh: ['很高', 'xhigh'], max: ['最高', 'max'], ultra: ['极限（会自动分派子任务）', 'ultra (auto-delegates)'] };
 const pretty = (id: string) => id.replace(/^gemini-4-/, 'Gemini 4 ').replace(/^claude-(opus|sonnet|haiku|fable)-(\d)-(\d)$/, (_m, a: string, b, c) => `Claude ${a[0]!.toUpperCase()}${a.slice(1)} ${b}.${c}`).replace(/\b([a-z])/g, (m) => m.toUpperCase());
 
 export function useModelChoices(): Choice[] {
@@ -47,11 +47,17 @@ export function useModelChoices(): Choice[] {
   }, [data]);
 }
 
+/** The slot re-assigned to a model choice; keeps the effort when the new model offers it. */
+export function withChoice(s: Slot, c: Choice, effort?: string): Slot {
+  const e = effort && c.efforts.includes(effort) ? effort : c.efforts.includes('high') ? 'high' : c.efforts.at(-1);
+  return { ...s, provider: c.provider, billing: c.billing, model: c.effortInId ? `${c.base}-${e}` : c.base, effort: c.effortInId ? undefined : c.efforts.length ? e : undefined };
+}
+
 function choiceOf(s: Slot, choices: Choice[]): Choice | undefined {
   if (s.provider === 'antigravity-cli') { const base = s.model?.replace(/-(low|medium|high|xhigh)$/, ''); return choices.find((c) => c.provider === s.provider && c.base === base); }
   return choices.find((c) => c.provider === s.provider && (c.base === s.model || (!c.base && !s.model)));
 }
-function effortOf(s: Slot): string | undefined { return s.provider === 'antigravity-cli' ? /-(low|medium|high|xhigh)$/.exec(s.model ?? '')?.[1] : s.effort; }
+export function effortOf(s: Slot): string | undefined { return s.provider === 'antigravity-cli' ? /-(low|medium|high|xhigh)$/.exec(s.model ?? '')?.[1] : s.effort; }
 
 export interface RosterPolicy { solverStrategy?: 'parallel' | 'escalate'; finalReviewers?: string[] }
 
@@ -71,11 +77,7 @@ export function RosterEditor({ slots, onChange, policy, compact }: { slots: Slot
   const choices = useModelChoices();
   const groups = [...new Set(choices.map((c) => c.group))];
   const field = 'h-[32px] w-full rounded-[8px] border border-line bg-panel px-2 text-[12.5px] text-ink outline-none focus:border-accent';
-  const set = (i: number, c: Choice, effort?: string) => {
-    const e = effort && c.efforts.includes(effort) ? effort : c.efforts.includes('high') ? 'high' : c.efforts.at(-1);
-    const next: Slot = { ...slots[i]!, provider: c.provider, billing: c.billing, model: c.effortInId ? `${c.base}-${e}` : c.base, effort: c.effortInId ? undefined : c.efforts.length ? e : undefined };
-    onChange(slots.map((x, j) => (j === i ? next : x)));
-  };
+  const set = (i: number, c: Choice, effort?: string) => onChange(slots.map((x, j) => (j === i ? withChoice(x, c, effort) : x)));
   if (!choices.length) return <p className="p-4 text-[12.5px] text-ink-3">{L('正在读取可用模型…', 'Loading models…')}</p>;
   return (
     <div className="divide-y divide-line">

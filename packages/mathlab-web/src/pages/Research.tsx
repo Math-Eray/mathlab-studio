@@ -12,6 +12,7 @@ import { Team } from '../components/Team';
 import { computeProgress, L, STAGES } from '../progress';
 import { ReadinessBadge, ReadinessDetail } from '../components/Readiness';
 import { RosterEditor, type Slot } from '../components/RosterEditor';
+import { SwitchSubscription } from '../components/SwitchSubscription';
 
 const TABS = ['progress', 'hypergraph', 'proof', 'reviews', 'verification', 'evidence', 'paper', 'literature', 'observatory', 'agents', 'workflow', 'memory', 'events'] as const;
 type Tab = (typeof TABS)[number];
@@ -127,6 +128,7 @@ function ProgressView({ id, r, p, events, agent, reload, act, busy }: { id: stri
                 </div>
               </div>
             </div>
+            {r.state === 'PAUSED' && !r.running && w.waiting?.kind === 'blocked' && <SwitchSubscription id={id} r={r} onDone={reload} />}
             {parked && w.waiting && (w.waiting.kind === 'approval' || (w.waiting.handoffs ?? []).length > 0) && <div className="mt-4 border-t border-line pt-4"><WaitingBar id={id} r={r} onDone={reload} /></div>}
           </section>
 

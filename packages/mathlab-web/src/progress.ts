@@ -39,7 +39,8 @@ export function computeProgress(r: { state: string; resume_state?: string | null
   const p = r.progress ?? { visited: [], repairs: 0, finalRounds: 0, waiting: null, leanVerified: false };
   const parked = r.state === 'PAUSED' || r.state === 'WAITING_FOR_HUMAN';
   const effective = parked ? r.resume_state ?? r.state : r.state;
-  const visitedIdx = (p.visited as string[]).map(stageOf).filter((i) => i >= 0);
+  // WAITING_FOR_HUMAN is also used for literature and handoff waits, so it does not show the approval step was reached.
+  const visitedIdx = (p.visited as string[]).filter((s) => s !== 'WAITING_FOR_HUMAN').map(stageOf).filter((i) => i >= 0);
   const maxReached = Math.max(-1, ...visitedIdx);
   let cur = stageOf(effective);
   if (TERMINAL.has(r.state) && r.state !== 'COMPLETED') cur = stageOf(p.lastActive) >= 0 ? stageOf(p.lastActive) : Math.max(0, maxReached);
@@ -111,7 +112,7 @@ function describe(r: any, p: any, cur: number): { headline: string; detail?: str
   if (w?.kind === 'blocked' || r.state === 'PAUSED') {
     const note = String(w?.detail ?? r.status_note ?? '');
     const who = /codex|gpt/i.test(note) ? 'GPT' : /claude/i.test(note) ? 'Claude' : /antigravity|gemini|agy/i.test(note) ? 'Gemini' : /muse/i.test(note) ? 'Muse' : '';
-    if (/USAGE_LIMIT|usage limit|session limit/i.test(note)) return { headline: L(`卡在${where}：${who || '某个模型'} 的订阅额度用完了`, `Blocked at ${where}: ${who || 'a model'} hit its usage limit`), detail: L(`${w?.resetsAt ? `预计 ${w.resetsAt} 恢复，` : ''}恢复后点「继续」。不会自动换别的模型或付费 API 顶替。`, `${w?.resetsAt ? `Resets ${w.resetsAt}. ` : ''}Press Resume afterwards; nothing is substituted.`), action: 'resume' };
+    if (/USAGE_LIMIT|usage limit|session limit/i.test(note)) return { headline: L(`卡在${where}：${who || '某个模型'} 的订阅额度用完了`, `Blocked at ${where}: ${who || 'a model'} hit its usage limit`), detail: L(`${w?.resetsAt ? `预计 ${w.resetsAt} 恢复，` : ''}可以等恢复后点「继续」，也可以在下面换一个订阅。系统不会自己替换模型，也不会改用付费 API。`, `${w?.resetsAt ? `Resets ${w.resetsAt}. ` : ''}Resume after it resets, or switch subscription below. Nothing is substituted automatically and no paid API is used.`), action: 'resume' };
     if (/AUTH|sign in|log ?in/i.test(note)) return { headline: L(`卡在${where}：${who || '某个模型'} 需要重新登录`, `Blocked at ${where}: ${who || 'a model'} needs to sign in again`), detail: L('在终端里用官方 CLI 登录后点「继续」。', 'Sign in with the official CLI, then Resume.'), action: 'resume' };
     if (/paused by user/i.test(note)) return { headline: L(`你在${where}暂停了研究`, `You paused at ${where}`), action: 'resume' };
     return { headline: L(`停在${where}`, `Paused at ${where}`), detail: note || undefined, action: 'resume' };

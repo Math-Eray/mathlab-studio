@@ -808,7 +808,8 @@ export class ResearchEngine extends EventEmitter {
     for (let attempt = 1; attempt <= 3; attempt++) {
       if ((this.store.counters(id).modelCalls ?? 0) >= cfg.budget.maxModelCalls) throw new BudgetStop('BUDGET_EXCEEDED', `model call budget (${cfg.budget.maxModelCalls}) reached`);
       this.store.incr(id, 'modelCalls', 1);
-      this.store.run('UPDATE node_runs SET attempt = ?, status = ? WHERE id = ?', attempt, 'RUNNING', rid);
+      // A retry may run on another subscription (the user switched the slot): the run row names the one actually used.
+      this.store.run('UPDATE node_runs SET attempt = ?, status = ?, provider = ?, model = ?, effort = ? WHERE id = ?', attempt, 'RUNNING', slot.provider, slot.model ?? null, slot.effort ?? null, rid);
       this.event(id, 'node.started', { node, slot: slot.slot, provider: slot.provider, model: slot.model, effort: slot.effort, attempt, contextTokens: built.tokens, omitted: built.omitted.length }, node);
       const aid = this.actions.begin({ researchId: id, kind: 'model', name: node, statementHash: this.research(id).statement_hash, executor: { slot: slot.slot, role: slot.role, provider: slot.provider }, model: slot.model ?? null, policyVersion: `${ENGINE_POLICY_VERSION}+system:${sha256(system).slice(0, 12)}`, contextHash: sha256(`${system}\n${prompt}`), idemKey: key, attempt, input: { tag: `${node}-${slot.slot}`, effort: slot.effort ?? null, contextTokens: built.tokens, omitted: built.omitted.length } });
       try {
