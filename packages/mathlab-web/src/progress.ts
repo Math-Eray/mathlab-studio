@@ -8,10 +8,10 @@ export const L = (zh: string, en: string) => (getLang() === 'zh' ? zh : en);
 
 export interface Stage { key: string; zh: string; en: string; zhHint: string; enHint: string; states: string[] }
 export const STAGES: Stage[] = [
-  { key: 'understand', zh: '理解问题', en: 'Understand', zhHint: 'Claude 读题，固定定义、量词和假设，拆成小问题', enHint: 'Claude fixes definitions, quantifiers and hypotheses', states: ['CREATED', 'PLANNING'] },
+  { key: 'understand', zh: '理解问题', en: 'Understand', zhHint: '规划模型读题，固定定义、量词和假设，拆成小问题', enHint: 'Planner fixes definitions, quantifiers and hypotheses', states: ['CREATED', 'PLANNING'] },
   { key: 'literature', zh: '查文献', en: 'Literature', zhHint: '检索 arXiv、zbMATH 等数据库，并请 Muse 补充', enHint: 'Databases plus your Muse agent', states: ['LITERATURE_RESEARCH', 'WAITING_FOR_LITERATURE'] },
   { key: 'prove', zh: '求证', en: 'Prove', zhHint: '一个模型给出证明，并先找反例', enHint: 'One model proves, after looking for counterexamples', states: ['FORMALIZING_PROBLEM', 'PARALLEL_PROVING', 'CANDIDATE_SELECTION', 'COUNTEREXAMPLE_SEARCH'] },
-  { key: 'review', zh: '挑错修复', en: 'Review', zhHint: 'Claude 当严格审稿人找错，有错就针对性修复', enHint: 'Errors found and repaired', states: ['ADVERSARIAL_REVIEW', 'PROOF_REPAIR', 'LEMMA_PROVING', 'LEMMA_REVIEW'] },
+  { key: 'review', zh: '挑错修复', en: 'Review', zhHint: '审稿模型严格挑错，有错就针对性修复', enHint: 'Errors found and repaired', states: ['ADVERSARIAL_REVIEW', 'PROOF_REPAIR', 'LEMMA_PROVING', 'LEMMA_REVIEW'] },
   { key: 'lean', zh: 'Lean 验证', en: 'Lean', zhHint: '把证明写成 Lean 4，由内核机器检查', enHint: 'Machine-checked by the Lean kernel', states: ['FORMAL_VERIFICATION'] },
   { key: 'paper', zh: '论文与终审', en: 'Paper', zhHint: '写成论文，三个模型分别独立审稿', enHint: 'Written, then reviewed', states: ['MANUSCRIPT_GENERATION', 'FINAL_REVIEW'] },
   { key: 'novelty', zh: '原创性审核', en: 'Novelty', zhHint: '和已有文献比对，判断是否已知', enHint: 'Compared with known results', states: ['NOVELTY_AUDIT'] },
@@ -84,7 +84,7 @@ const DOING: Record<string, [string, string]> = {
   PARALLEL_PROVING: ['正在求证', 'Proving'],
   CANDIDATE_SELECTION: ['正在比较候选证明', 'Comparing candidate proofs'],
   COUNTEREXAMPLE_SEARCH: ['正在沙箱里做计算、找反例', 'Running sandboxed computations and counterexample search'],
-  ADVERSARIAL_REVIEW: ['Claude 正在严格审稿、找错误', 'Claude is refereeing the proof'],
+  ADVERSARIAL_REVIEW: ['正在严格审稿、找错误', 'Refereeing the proof'],
   PROOF_REPAIR: ['正在针对审稿意见修复证明', 'Repairing the proof against the review'],
   LEMMA_PROVING: ['正在单独证明被指出问题的引理', 'Proving the flagged lemma on its own'],
   LEMMA_REVIEW: ['正在审查这个引理的新证明', 'Reviewing the new proof of the lemma'],
@@ -118,5 +118,10 @@ function describe(r: any, p: any, cur: number): { headline: string; detail?: str
     return { headline: L(`停在${where}`, `Paused at ${where}`), detail: note || undefined, action: 'resume' };
   }
   const doing = DOING[r.state];
+  if (r.state === 'ADVERSARIAL_REVIEW') {
+    const rev = (r.config?.slots as Array<{ role?: string; model?: string; provider?: string }> | undefined)?.find((s) => s.role === 'reviewer');
+    const who = rev?.model || rev?.provider;
+    if (who) return { headline: L(`${who} 正在严格审稿、找错误`, `${who} is refereeing the proof`), action: 'none' };
+  }
   return { headline: doing ? L(doing[0], doing[1]) : L(`正在进行${where}`, `Working on ${where}`), action: 'none' };
 }

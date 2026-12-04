@@ -124,7 +124,12 @@ export function NowActivity({ r, events, agent }: { r: any; events: LiveEvent[];
   const live = useMemo(() => {
     if (!active) return '';
     const evs = (agent[active.payload.slot] ?? []).filter((x) => x.node === active.payload.node);
-    return evs.map((x) => x.event.text ?? x.event.message ?? '').join('');
+    // Only take chunks from the latest session/attempt so an earlier failed provider's message never bleeds through.
+    let startIdx = 0;
+    for (let i = evs.length - 1; i >= 0; i--) {
+      if (evs[i]!.event?.type === 'session') { startIdx = i + 1; break; }
+    }
+    return evs.slice(startIdx).map((x) => x.event.text ?? x.event.message ?? '').join('');
   }, [active, agent]);
   const summary = useMemo(() => summarizeStream(live), [live]);
   const outRef = useRef<HTMLDivElement>(null);
