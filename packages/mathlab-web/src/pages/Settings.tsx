@@ -146,32 +146,24 @@ const FINAL_CHOICES: Array<{ key: string; slots: string[]; zh: string; en: strin
 
 function DefaultRoster({ settings, onSaved }: { settings: any; onSaved: () => void }) {
   const [slots, setSlots] = useState<Slot[] | null>(null);
-  const [strategy, setStrategy] = useState<'parallel' | 'escalate' | null>(null);
   const [finals, setFinals] = useState<string[] | null>(null);
   const [msg, setMsg] = useState<string>();
   const cur: Slot[] = slots ?? settings?.defaultSlots ?? [];
-  const curStrategy = strategy ?? settings?.solverStrategy ?? 'escalate';
   const curFinals: string[] = finals ?? settings?.finalReviewers ?? ['final:claude'];
   const finalKey = FINAL_CHOICES.find((c) => c.slots.join() === curFinals.join())?.key ?? 'claude';
-  const dirty = !!slots || !!strategy || !!finals;
+  const dirty = !!slots || !!finals;
   const field = 'h-[32px] rounded-[8px] border border-line bg-panel px-2 text-[12.5px] text-ink outline-none focus:border-accent';
   return (
-    <Panel title={L('默认分工与推理程度', 'Default roles and reasoning level')} sub={L('新建研究时会用这里的设置', 'Used for new studies')} actions={<Button size="sm" variant="primary" disabled={!dirty} onClick={async () => { await api('/settings', { method: 'PUT', json: { defaultSlots: cur, solverStrategy: curStrategy, finalReviewers: curFinals } }); setSlots(null); setStrategy(null); setFinals(null); setMsg(L('已保存', 'Saved')); onSaved(); }}>{L('保存', 'Save')}</Button>}>
+    <Panel title={L('默认分工与推理程度', 'Default roles and reasoning level')} sub={L('新建研究时会用这里的设置', 'Used for new studies')} actions={<Button size="sm" variant="primary" disabled={!dirty} onClick={async () => { await api('/settings', { method: 'PUT', json: { defaultSlots: cur, solverStrategy: 'escalate', finalReviewers: curFinals } }); setSlots(null); setFinals(null); setMsg(L('已保存', 'Saved')); onSaved(); }}>{L('保存', 'Save')}</Button>}>
       <div className="grid grid-cols-1 gap-2 border-b border-line px-4 py-3 sm:grid-cols-2">
-        <label className="text-[12.5px] text-ink-2">{L('求证方式', 'Proving')}
-          <select aria-label={L('求证方式', 'Proving')} className={`${field} mt-1 w-full`} value={curStrategy} onChange={(e) => setStrategy(e.target.value as 'parallel' | 'escalate')}>
-            <option value="escalate">{L('一次只用一个模型，卡壳时换下一个', 'One at a time; switch when stuck')}</option>
-            <option value="parallel">{L('所有求证模型同时独立求证', 'All provers in parallel')}</option>
-          </select>
-        </label>
         <label className="text-[12.5px] text-ink-2">{L('终审', 'Final review')}
           <select aria-label={L('终审', 'Final review')} className={`${field} mt-1 w-full`} value={finalKey} onChange={(e) => setFinals(FINAL_CHOICES.find((c) => c.key === e.target.value)!.slots)}>
             {FINAL_CHOICES.map((c) => <option key={c.key} value={c.key}>{L(c.zh, c.en)}</option>)}
           </select>
         </label>
-        <p className="text-[11.5px] text-ink-3 sm:col-span-2">{L('“卡壳”指这一轮没有可用的证明，或证明修了几次仍未通过审稿；额度用完、登录失效不会触发切换。终审不投票：选中的终审都要通过；结果包里会写明用了哪种终审。', '“Stuck” = no usable proof this round, or the proof still fails review after several repairs; usage limits or sign-in problems never switch models. Final review is not a vote: every selected reviewer must pass, and the package states which policy was used.')}</p>
+        <p className="text-[11.5px] text-ink-3 sm:col-span-2">{L('只用一个求证模型。终审不投票：选中的终审都要通过；结果包里会写明用了哪种终审。', 'A single prover is used. Final review is not a vote: every selected reviewer must pass, and the package states which policy was used.')}</p>
       </div>
-      <RosterEditor slots={cur} onChange={setSlots} policy={{ solverStrategy: curStrategy, finalReviewers: curFinals }} />
+      <RosterEditor slots={cur} onChange={setSlots} policy={{ solverStrategy: 'escalate', finalReviewers: curFinals }} />
       {msg && <p className="px-4 pb-3 text-[12px] text-ok">{msg}</p>}
     </Panel>
   );

@@ -53,7 +53,7 @@ function CustomResearch() {
   const [statement, setStatement] = useState('');
   const [mode, setMode] = useState<'exploratory' | 'strict-formal'>('exploratory');
   const [runMode, setRunMode] = useState<'subscription' | 'hybrid' | 'api'>('subscription');
-  const [budget, setBudget] = useState({ maxRounds: 20, maxModelCalls: 200, maxParallelSolvers: 2, stagnationThreshold: 5, maxRepairAttempts: 8 });
+  const [budget, setBudget] = useState({ maxRounds: 20, maxModelCalls: 200, maxParallelSolvers: 1, stagnationThreshold: 5, maxRepairAttempts: 8 });
   const [slots, setSlots] = useState<any[]>([]);
   const [busy, setBusy] = useState(false);
   const { data: modes } = useResource<any[]>('/modes');
@@ -119,7 +119,7 @@ function CustomResearch() {
             <p className="text-[11.5px] text-ink-3">{t('Paid API fallback is always off. A slot that cannot run pauses its node with the reason and a fix — it is never replaced by another model.')}</p>
           </Panel>
           <Panel title={t('Budget')} bodyClass="grid grid-cols-2 gap-2 p-3">
-            {Object.entries(budget).map(([k, v]) => (
+            {Object.entries(budget).filter(([k]) => k !== 'maxParallelSolvers').map(([k, v]) => (
               <label key={k} className="flex flex-col gap-1"><span className="text-[11px] text-ink-3">{t(k.replace(/([A-Z])/g, ' $1').toLowerCase())}</span>
                 <input type="number" min={1} className={cn(field, 'mono h-[30px] py-1')} value={v} onChange={(e) => setBudget({ ...budget, [k]: Number(e.target.value) })} /></label>
             ))}

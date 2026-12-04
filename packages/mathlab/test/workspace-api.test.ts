@@ -20,7 +20,7 @@ describe('workspace API', () => {
     const res = await app.request('/api/v1/research', { method: 'POST', headers: J, body: JSON.stringify({ title: 't', statement: problem.statement, slots, researchMode: 'deep-solve' }) });
     expect(res.status).toBe(201);
     const { id } = await res.json() as { id: string };
-    expect(engine.config(id)).toMatchObject({ solverStrategy: 'parallel', searchPolicy: 'best-first', routingPolicy: 'calibrated', mode: 'exploratory' });
+    expect(engine.config(id)).toMatchObject({ solverStrategy: 'escalate', searchPolicy: 'best-first', routingPolicy: 'calibrated', mode: 'exploratory' });
     const quick = await (await app.request('/api/v1/research', { method: 'POST', headers: J, body: JSON.stringify({ title: 't', statement: problem.statement, slots, researchMode: 'quick-solve', budget: { maxRounds: 2 } }) })).json() as { id: string };
     expect(engine.config(quick.id).budget).toMatchObject({ maxRounds: 2, maxModelCalls: 40 }); // explicit wins, preset fills the rest
     const plain = await (await app.request('/api/v1/research', { method: 'POST', headers: J, body: JSON.stringify({ title: 't', statement: problem.statement, slots }) })).json() as { id: string };

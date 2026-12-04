@@ -14,7 +14,7 @@ const ZH: Record<string, string> = {
   'No research yet.': '还没有研究。', 'local-first · loopback': '本地优先 · 仅本机访问', 'Toggle theme': '切换深浅色', 'Language': '语言',
   // research states
   CREATED: '已创建', PLANNING: '规划中', LITERATURE_RESEARCH: '文献调研', WAITING_FOR_LITERATURE: '等待文献', FORMALIZING_PROBLEM: '形式化命题',
-  PARALLEL_PROVING: '并行求证', CANDIDATE_SELECTION: '候选证明筛选', COUNTEREXAMPLE_SEARCH: '反例搜索', ADVERSARIAL_REVIEW: '对抗性审稿',
+  PARALLEL_PROVING: '求证', CANDIDATE_SELECTION: '候选证明筛选', COUNTEREXAMPLE_SEARCH: '反例搜索', ADVERSARIAL_REVIEW: '对抗性审稿',
   PROOF_REPAIR: '证明修复', LEMMA_PROVING: '引理证明', LEMMA_REVIEW: '引理审稿', FORMAL_VERIFICATION: 'Lean 形式化验证', MANUSCRIPT_GENERATION: '撰写论文', FINAL_REVIEW: '三模型终审',
   NOVELTY_AUDIT: '原创性审核', WAITING_FOR_HUMAN: '等待你处理', READY_FOR_EXPORT: '准备导出', COMPLETED: '已完成', PARTIAL_RESULT: '部分成果',
   STAGNATED: '停滞', REFUTED: '已证伪', PAUSED: '已暂停', FAILED: '失败', BUDGET_EXCEEDED: '超出预算',
@@ -36,7 +36,7 @@ const ZH: Record<string, string> = {
   'Create and start': '创建并开始', 'Create only': '只创建', 'Billing mode': '计费模式', 'subscription': '订阅', 'hybrid': '混合', 'api': 'API', 'manual': '手动',
   'Paid API fallback is always off. A slot that cannot run pauses its node with the reason and a fix — it is never replaced by another model.': '永远不会自动切换到付费 API。某个角色跑不了时，对应节点会暂停并说明原因和解决办法，绝不会换别的模型顶替。',
   'Budget': '预算', 'Agent roster': '角色分工', 'from Settings': '来自设置', 'model': '模型',
-  'max rounds': '最多轮次', 'max model calls': '最多模型调用次数', 'max parallel solvers': '最多并行求解者', 'stagnation threshold': '停滞阈值', 'max repair attempts': '最多修复次数',
+  'max rounds': '最多轮次', 'max model calls': '最多模型调用次数', 'stagnation threshold': '停滞阈值', 'max repair attempts': '最多修复次数',
   'resumed': '已恢复', 'paused by user': '由你暂停', 'cancelled by user': '由你取消', 'approved by user': '已由你批准',
   // research header & actions
   'Loading…': '加载中…', 'at': '停在', 'Start': '开始', 'Resume': '继续', 'Pause': '暂停', 'Cancel': '取消', 'Export': '导出',
@@ -52,7 +52,7 @@ const ZH: Record<string, string> = {
   'Request emailed to your Muse — MathLab checks the inbox every 2 minutes and resumes automatically.': '请求已发到你的 Muse 邮箱。MathLab 每 2 分钟查一次收件箱，收到回信会自动继续。',
   'Skip {slot}? The result will not meet the strict independence/triple-review conditions.': '跳过 {slot}？结果将不满足严格的独立性 / 三方终审条件。',
   // workflow graph
-  'Research Planner': '研究规划', 'Literature': '文献调研', 'Muse handoff': 'Muse 交接', 'Formalize statement': '命题形式化', 'Parallel research': '并行研究',
+  'Research Planner': '研究规划', 'Literature': '文献调研', 'Muse handoff': 'Muse 交接', 'Formalize statement': '命题形式化', 'Proving': '求证',
   'Candidate proofs': '候选证明', 'Counterexample search': '反例搜索', 'Adversarial review': '对抗性审稿', 'Proof repair': '证明修复', 'Lean verification': 'Lean 验证',
   'Manuscript': '论文', 'Triple review': '三模型终审', 'Novelty audit': '原创性审核', 'Human approval': '人工批准', 'Research export': '成果导出',
   'traversed': '已走过', 'rollback': '回退', 'current': '当前', 'node': '节点', 'No runs recorded for this node yet.': '这个节点还没有运行记录。',
@@ -119,7 +119,7 @@ export function t(en: string, vars?: Record<string, string | number>): string {
 }
 const STATE_LABELS: Record<string, string> = {
   CREATED: 'Created', PLANNING: 'Planning', LITERATURE_RESEARCH: 'Literature research', WAITING_FOR_LITERATURE: 'Waiting for literature',
-  FORMALIZING_PROBLEM: 'Formalizing the statement', PARALLEL_PROVING: 'Parallel proving', CANDIDATE_SELECTION: 'Candidate selection',
+  FORMALIZING_PROBLEM: 'Formalizing the statement', PARALLEL_PROVING: 'Proving', CANDIDATE_SELECTION: 'Candidate selection',
   COUNTEREXAMPLE_SEARCH: 'Counterexample search', ADVERSARIAL_REVIEW: 'Adversarial review', PROOF_REPAIR: 'Proof repair',
   LEMMA_PROVING: 'Lemma proving', LEMMA_REVIEW: 'Lemma review', FORMAL_VERIFICATION: 'Lean verification', MANUSCRIPT_GENERATION: 'Writing the paper',
   FINAL_REVIEW: 'Final review', NOVELTY_AUDIT: 'Novelty audit', WAITING_FOR_HUMAN: 'Waiting for you', READY_FOR_EXPORT: 'Ready for export',

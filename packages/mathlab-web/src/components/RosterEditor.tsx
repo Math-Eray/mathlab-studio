@@ -7,7 +7,7 @@ export interface Choice { key: string; provider: string; base?: string; label: s
 
 export const ROLE: Record<string, [string, string, string, string]> = {
   planner: ['规划', 'Planning', '读题、拆解问题', 'Fixes the statement and plan'],
-  solver: ['求证', 'Prover', '独立给出证明', 'Independent proof'],
+  solver: ['求证', 'Prover', '给出证明', 'Writes the proof'],
   reviewer: ['审稿', 'Referee', '严格挑错', 'Hunts for errors'],
   repairer: ['修复', 'Repair', '按审稿意见修证明', 'Fixes reviewed issues'],
   formalizer: ['Lean 形式化', 'Lean', '把证明写成 Lean 4', 'Writes the Lean proof'],
@@ -64,7 +64,7 @@ export interface RosterPolicy { solverStrategy?: 'parallel' | 'escalate'; finalR
 /** What a slot does under the current solver / final-review policy (shown under the role name). */
 function policyNote(s: Slot, slots: Slot[], p?: RosterPolicy): [string, string] | null {
   if (!p) return null;
-  if (s.role === 'solver') {
+  if (s.role === 'solver' && slots.filter((x) => x.role === 'solver').length > 1) {
     const i = slots.filter((x) => x.role === 'solver').findIndex((x) => x.slot === s.slot);
     if (p.solverStrategy === 'escalate') return i === 0 ? ['先由这一位求证', 'Proves first'] : [`第 ${i + 1} 位：前一位卡壳时才启用`, `#${i + 1}: used only when the previous one is stuck`];
     return ['与其他求证者同时独立求证（互不可见）', 'Works in parallel, independently'];
