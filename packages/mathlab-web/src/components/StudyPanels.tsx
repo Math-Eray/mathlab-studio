@@ -4,7 +4,7 @@
  * the conversation with the research.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { GitCommitHorizontal, MessageSquare, Play, RotateCcw, Send, Sparkles, X } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, GitCommitHorizontal, MessageSquare, Play, RotateCcw, Send, Sparkles, X } from 'lucide-react';
 import { api, fmtTime, useResource, type AgentEvent, type LiveEvent } from '../api';
 import { Badge, Button, SelectMenu, Tex, cn, fieldClass } from '../ui';
 import { L, STAGES } from '../progress';
@@ -214,6 +214,130 @@ export function StudySources({ id }: { id: string }) {
         <div className="text-ink-3">{L(`经验库里被用到的条目（${data.experience.length}）`, `Experience entries used (${data.experience.length})`)}</div>
         {data.experience.length === 0 && <p className="mt-1 text-ink-3">{L('还没有用到——只有和这道题真正相关的条目才会放进上下文。', 'None yet — only entries that genuinely match this problem are added.')}</p>}
         <ul className="mt-1.5 flex flex-col gap-1.5">{data.experience.slice(0, 8).map((e: any) => <li key={e.id} className="flex items-start gap-2"><Badge tone={tone(e.verification)} className="shrink-0">{e.verification === 'FORMALLY_VERIFIED' ? 'Lean' : e.verification === 'UNVERIFIED' ? L('线索', 'lead') : e.verification}</Badge><span className="min-w-0 flex-1 text-ink-2"><Tex>{e.title}</Tex></span></li>)}</ul>
+      </div>
+    </section>
+  );
+}
+
+/** Clear mathematical progress scorecard: what is proved, what is still blocking full proof, and structural distance. */
+export function ProofProgressCard({ id }: { id: string }) {
+  const { data } = useResource<any>(`/research/${id}/proof-status`, 6000);
+  const [expanded, setExpanded] = useState(false);
+  if (!data || !data.hasCandidate) return null;
+
+  const tierTone = data.tier === 'complete' ? 'ok' : data.tier === 'refuted' ? 'bad' : data.tier === 'almost' ? 'run' : 'warn';
+  const barColor = data.tier === 'complete' ? 'bg-ok' : data.tier === 'refuted' ? 'bg-bad' : data.tier === 'almost' ? 'bg-accent' : 'bg-warn';
+  const verdictLabel: Record<string, [string, string]> = {
+    PROVED: ['声称已证', 'Claimed proved'],
+    PARTIAL: ['部分成果', 'Partial proof'],
+    DISPROVED: ['已证伪', 'Disproved'],
+    UNRESOLVED: ['尚未解决', 'Unresolved'],
+  };
+  const v = data.verdictOnStatement ? verdictLabel[data.verdictOnStatement] : null;
+  const provedItems: Array<{ key: string; label?: string; text: string }> = data.proved.length
+    ? data.proved.map((s: any) => ({ key: s.id, label: s.id, text: s.statement }))
+    : (data.approaches ?? []).map((a: any, i: number) => ({ key: `a_${i}`, label: a.approach, text: a.outcome }));
+  const gapItems: Array<{ key: string; badge: string; tone: 'bad' | 'warn'; title: string; text: string }> = [
+    ...(data.blockingIssues ?? []).map((b: any, i: number) => ({
+      key: `iss_${i}`,
+      badge: b.severity === 'CRITICAL' ? L('致命缺口', 'Critical') : L('主要缺口', 'Major'),
+      tone: (b.severity === 'CRITICAL' ? 'bad' : 'warn') as 'bad' | 'warn',
+      title: b.location,
+      text: b.description,
+    })),
+    ...(data.obligations ?? []).map((o: string, i: number) => ({
+      key: `ob_${i}`,
+      badge: L('未证义务', 'Open'),
+      tone: 'warn' as const,
+      title: '',
+      text: o,
+    })),
+    ...(!data.blockingIssues?.length && !data.obligations?.length ? (data.unproved ?? []).map((u: any) => ({
+      key: `u_${u.id}`,
+      badge: L('未证步骤', 'Unproved'),
+      tone: 'warn' as const,
+      title: u.id,
+      text: u.statement,
+    })) : []),
+  ];
+
+  const limit = expanded ? 12 : 3;
+  const hasMore = provedItems.length > 3 || gapItems.length > 3;
+
+  return (
+    <section className="rounded-[14px] border border-line bg-panel p-5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <h3 className="text-[14.5px] font-semibold text-ink">{L('证明进展与差距', 'Proof progress & remaining gaps')}</h3>
+          {v && <Badge tone={tierTone}>{L(v[0], v[1])}</Badge>}
+          {data.reviewVerdict && <Badge tone={data.reviewVerdict === 'PASS' ? 'ok' : data.reviewVerdict === 'REJECT' ? 'bad' : 'warn'}>{L('最新审稿：', 'Review: ')}{data.reviewVerdict}</Badge>}
+        </div>
+        <div className="flex items-center gap-2.5">
+          <span className="text-[11.5px] text-ink-3" title={L('基于已证步骤与审稿阻塞项计算的结构完成度，不是解出概率', 'Structural completion based on proved steps and blocking issues; not a solving probability')}>
+            {L('结构完成度', 'Structural')}
+          </span>
+          <span className="h-[6px] w-[96px] overflow-hidden rounded-full bg-panel-2">
+            <span className={cn('block h-full rounded-full transition-all', barColor)} style={{ width: `${Math.max(4, data.pct)}%` }} />
+          </span>
+          <span className="mono text-[12.5px] font-semibold text-ink">{data.pct}%</span>
+        </div>
+      </div>
+
+      <p className="mt-2 text-[13px] leading-relaxed text-ink-2">{data.headline}</p>
+
+      <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
+        <div className="rounded-[10px] border border-line bg-panel-2/60 p-3.5">
+          <div className="flex items-center gap-1.5 text-[12.5px] font-semibold text-ok">
+            <CheckCircle2 size={14} />
+            <span>{L(`已证出 / 已推进（${provedItems.length}）`, `Established / progressed (${provedItems.length})`)}</span>
+          </div>
+          {provedItems.length > 0 ? (
+            <ul className="mt-2 flex flex-col gap-2 text-[12.5px] leading-relaxed text-ink-2">
+              {provedItems.slice(0, limit).map((it) => (
+                <li key={it.key} className="border-b border-line/60 pb-1.5 last:border-0 last:pb-0">
+                  {it.label && <span className="mono mr-1.5 font-medium text-ink">{it.label}</span>}
+                  <Tex>{it.text}</Tex>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="mt-2 text-[12px] text-ink-3">{L('当前候选还没有标记为已证出的独立步骤。', 'No standalone proved steps recorded yet.')}</p>
+          )}
+        </div>
+
+        <div className="rounded-[10px] border border-line bg-panel-2/60 p-3.5">
+          <div className="flex items-center gap-1.5 text-[12.5px] font-semibold text-warn">
+            <AlertTriangle size={14} />
+            <span>{L(`离完全证明还差（${gapItems.length}）`, `Still blocking full proof (${gapItems.length})`)}</span>
+          </div>
+          {gapItems.length > 0 ? (
+            <ul className="mt-2 flex flex-col gap-2 text-[12.5px] leading-relaxed text-ink-2">
+              {gapItems.slice(0, limit).map((g) => (
+                <li key={g.key} className="border-b border-line/60 pb-1.5 last:border-0 last:pb-0">
+                  <div className="mb-0.5 flex items-center gap-1.5">
+                    <Badge tone={g.tone}>{g.badge}</Badge>
+                    {g.title && <span className="mono truncate text-[11.5px] font-medium text-ink">{g.title}</span>}
+                  </div>
+                  <Tex>{g.text}</Tex>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="mt-2 text-[12px] text-ok">{L('目前没有未关闭的严重数学缺口。', 'No blocking mathematical gaps open.')}</p>
+          )}
+        </div>
+      </div>
+
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-[12px]">
+        <div className="flex items-center gap-3 text-ink-3">
+          <button type="button" onClick={() => go(`r/${id}/proof`)} className="text-accent hover:underline">{L('看完整证明结构', 'Full proof graph')}</button>
+          <button type="button" onClick={() => go(`r/${id}/reviews`)} className="text-accent hover:underline">{L('看详细审稿意见', 'Detailed reviews')}</button>
+        </div>
+        {hasMore && (
+          <button type="button" onClick={() => setExpanded((v) => !v)} className="text-ink-3 hover:text-ink">
+            {expanded ? L('收起部分条目', 'Show less') : L('展开全部条目', 'Show all')}
+          </button>
+        )}
       </div>
     </section>
   );

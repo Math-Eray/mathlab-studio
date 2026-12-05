@@ -42,15 +42,124 @@ export function mountStudyRoutes(api: Hono, engine: ResearchEngine): StudyChat {
   api.post('/research/:id/guidance', async (c) => { try { const b = z.object({ text: z.string().trim().min(3).max(4000) }).parse(await c.req.json()); return c.json(chat.addGuidance(c.req.param('id'), b.text)); } catch (e) { return fail(c, e); } });
   api.delete('/research/:id/guidance/:gid', (c) => { try { chat.removeGuidance(c.req.param('id'), c.req.param('gid')); return c.json({ ok: true }); } catch (e) { return fail(c, e); } });
 
+  api.get('/research/:id/proof-status', (c) => {
+    try {
+      const id = c.req.param('id');
+      const r = engine.research(id);
+      const w = engine.working(id);
+      const candRow = w.selectedCandidate
+        ? engine.store.get<{ id: string; status: string; json: string }>('SELECT id, status, json FROM candidates WHERE id = ?', w.selectedCandidate)
+        : engine.store.get<{ id: string; status: string; json: string }>('SELECT id, status, json FROM candidates WHERE research_id = ? ORDER BY rowid DESC LIMIT 1', id);
+      const cand = candRow ? (JSON.parse(candRow.json) as Record<string, any>) : null;
+      const revRow = engine.store.get<{ id: string; verdict: string; json: string }>("SELECT id, verdict, json FROM reviews WHERE research_id = ? AND kind = 'adversarial' ORDER BY rowid DESC LIMIT 1", id)
+        ?? engine.store.get<{ id: string; verdict: string; json: string }>('SELECT id, verdict, json FROM reviews WHERE research_id = ? ORDER BY rowid DESC LIMIT 1', id);
+      const rev = revRow ? (JSON.parse(revRow.json) as Record<string, any>) : null;
+
+      const rawSteps: Array<Record<string, any>> = Array.isArray(cand?.steps) ? cand.steps : [];
+      const steps = rawSteps.map((s, idx) => ({
+        id: String(s.id ?? `S${idx + 1}`),
+        statement: String(s.statement ?? s.claim ?? s.description ?? '').slice(0, 260),
+        status: String(s.status ?? 'UNKNOWN').toUpperCase(),
+      }));
+      const provedSteps = steps.filter((s) => ['PROVED', 'VERIFIED', 'ESTABLISHED', 'COMPUTED'].includes(s.status));
+      const unprovedSteps = steps.filter((s) => !['PROVED', 'VERIFIED', 'ESTABLISHED', 'COMPUTED'].includes(s.status));
+      const obligations: string[] = Array.isArray(cand?.unresolvedObligations)
+        ? cand.unresolvedObligations.map((x: unknown) => (typeof x === 'string' ? x : String((x as any)?.statement ?? (x as any)?.description ?? JSON.stringify(x)))).filter(Boolean)
+        : [];
+      const limitations: string[] = Array.isArray(cand?.knownLimitations)
+        ? cand.knownLimitations.map((x: unknown) => String(x)).filter(Boolean)
+        : (typeof cand?.knownLimitations === 'string' && cand.knownLimitations.trim() ? [cand.knownLimitations.trim()] : []);
+      const approaches: Array<{ approach: string; outcome: string }> = Array.isArray(cand?.approachesTried)
+        ? cand.approachesTried.slice(0, 6).map((a: any) => ({ approach: String(a.approach ?? ''), outcome: String(a.outcome ?? '') })).filter((a) => a.approach || a.outcome)
+        : [];
+      const revIssues: Array<{ severity: string; location: string; description: string; requiredRepair: string }> = Array.isArray(rev?.issues)
+        ? rev.issues
+            .filter((i: any) => i.severity === 'CRITICAL' || i.severity === 'MAJOR')
+            .map((i: any) => ({
+              severity: String(i.severity),
+              location: String(i.location ?? i.category ?? ''),
+              description: String(i.description ?? '').slice(0, 280),
+              requiredRepair: String(i.requiredRepair ?? i.required_repair ?? '').slice(0, 220),
+            }))
+        : [];
+
+      const verdictOnStatement = cand?.verdictOnStatement ? String(cand.verdictOnStatement) : null;
+      const reviewVerdict = revRow?.verdict ?? null;
+      const leanVerified = !!w.formal?.verified;
+      const criticalCount = revIssues.filter((i) => i.severity === 'CRITICAL').length;
+      const majorCount = revIssues.filter((i) => i.severity === 'MAJOR').length;
+
+      // Honest structural progress % (not a probability of solving).
+      let pct = 0;
+      let tier: 'complete' | 'almost' | 'partial' | 'early' | 'refuted' = 'early';
+      let headline = '还没有产出候选证明，正在前期准备或求证中。';
+      if (r.state === 'REFUTED' || verdictOnStatement === 'DISPROVED') {
+        pct = 100; tier = 'refuted';
+        headline = '已找到反例并证伪原猜想（原命题不成立）。';
+      } else if (r.state === 'COMPLETED' || (reviewVerdict === 'PASS' && criticalCount === 0 && majorCount === 0 && obligations.length === 0)) {
+        pct = leanVerified ? 100 : 90; tier = 'complete';
+        headline = leanVerified ? '主命题已完成证明并通过 Lean 内核验证。' : '主证明已通过严格审稿（探索模式未做 Lean 形式化）。';
+      } else if (cand) {
+        const stepRatio = steps.length > 0 ? provedSteps.length / steps.length : (verdictOnStatement === 'PROVED' ? 0.75 : 0.35);
+        const cap = criticalCount > 0 || verdictOnStatement === 'PARTIAL' ? 75 : majorCount > 0 ? 85 : 90;
+        pct = Math.max(10, Math.min(cap, Math.round(stepRatio * 100)));
+        if (criticalCount === 0 && majorCount <= 1 && obligations.length === 0 && verdictOnStatement === 'PROVED') {
+          tier = 'almost';
+          headline = `主体证明已基本成型，仅剩 ${majorCount} 处主要细节待修补即可过审。`;
+        } else {
+          tier = 'partial';
+          const parts: string[] = [];
+          if (steps.length > 0) parts.push(`步骤已证 ${provedSteps.length}/${steps.length}`);
+          if (criticalCount > 0) parts.push(`${criticalCount} 个致命漏洞`);
+          if (majorCount > 0) parts.push(`${majorCount} 个主要缺口`);
+          if (obligations.length > 0) parts.push(`${obligations.length} 项未证义务`);
+          headline = `目前属于阶段性进展（${parts.join(' · ') || verdictOnStatement || '未通过审稿'}），距离完整证明还需补齐右侧列出的核心缺口。`;
+        }
+      }
+
+      return c.json({
+        hasCandidate: !!cand,
+        verdictOnStatement,
+        reviewVerdict,
+        leanVerified,
+        pct,
+        tier,
+        headline,
+        counts: { totalSteps: steps.length, provedSteps: provedSteps.length, unprovedSteps: unprovedSteps.length, critical: criticalCount, major: majorCount, obligations: obligations.length },
+        proved: provedSteps.slice(0, 8),
+        unproved: unprovedSteps.slice(0, 8),
+        obligations: obligations.slice(0, 8),
+        limitations: limitations.slice(0, 4),
+        approaches: approaches.slice(0, 4),
+        blockingIssues: revIssues.slice(0, 6),
+      });
+    } catch (e) { return fail(c, e, 404); }
+  });
+
   api.get('/research/:id/next-options', (c) => {
     try {
       const id = c.req.param('id');
       const r = engine.research(id);
       const w = engine.working(id);
-      const openIssues = engine.store.all<{ id: string; severity: string; category: string; location: string; description: string; required_repair: string }>(
+      let openIssues = engine.store.all<{ id: string; severity: string; category: string; location: string; description: string; required_repair: string }>(
         "SELECT id, severity, category, location, description, required_repair FROM issues WHERE research_id = ? AND status = 'OPEN' ORDER BY CASE severity WHEN 'CRITICAL' THEN 0 WHEN 'MAJOR' THEN 1 ELSE 2 END, created_at DESC LIMIT 6",
         id,
       );
+      if (!openIssues.length) {
+        const revRow = engine.store.get<{ json: string }>("SELECT json FROM reviews WHERE research_id = ? AND kind = 'adversarial' ORDER BY rowid DESC LIMIT 1", id);
+        const rev = revRow ? (JSON.parse(revRow.json) as { issues?: Array<any> }) : null;
+        openIssues = (rev?.issues ?? [])
+          .filter((i) => i.severity === 'CRITICAL' || i.severity === 'MAJOR')
+          .slice(0, 6)
+          .map((i, idx) => ({
+            id: String(i.id ?? `rev_iss_${idx}`),
+            severity: String(i.severity),
+            category: String(i.category ?? 'issue'),
+            location: String(i.location ?? i.category ?? ''),
+            description: String(i.description ?? ''),
+            required_repair: String(i.requiredRepair ?? i.required_repair ?? ''),
+          }));
+      }
       const options: NextOption[] = [];
       const topBlocking = openIssues.filter((i) => i.severity === 'CRITICAL' || i.severity === 'MAJOR').slice(0, 2);
       for (const [idx, issue] of topBlocking.entries()) {

@@ -142,6 +142,32 @@ describe('talking to a study', () => {
     expect(agy.fiveHour.calls).toBe(1);
     expect(agy.weekly.tokens).toBe(12000);
   });
+
+  it('summarizes proof progress and remaining gaps from the latest candidate and review', async () => {
+    const { engine } = setup(defaultRouter);
+    const app = createApp(engine); const H = { host: '127.0.0.1:4747' };
+    const id = engine.create(problem, { slots: mockSlots() });
+    const candJson = JSON.stringify({
+      verdictOnStatement: 'PARTIAL',
+      steps: [{ id: 'L1', statement: 'Base case holds', status: 'PROVED' }, { id: 'L2', statement: 'Main bound', status: 'UNPROVED' }],
+      unresolvedObligations: ['Prove L2 for all n >= 100'],
+      knownLimitations: ['Only bounded range checked'],
+      approachesTried: [{ approach: 'GCD invariant', outcome: 'Proved fixed points' }],
+    });
+    engine.store.insert('candidates', { id: 'cand_s1', research_id: id, branch_id: 'main', round: 1, slot: 'solver:gemini', provider: 'mock-gemini', model: 'm', model_version: null, effort: null, statement_hash: 'sh', artifact_hash: 'ah', parent_candidate: null, json: candJson, status: 'CANDIDATE', created_at: new Date().toISOString() });
+    const w = engine.working(id); w.selectedCandidate = 'cand_s1'; engine.store.saveWorking(id, w);
+    const revJson = JSON.stringify({ verdict: 'REVISE', issues: [{ severity: 'CRITICAL', location: 'L2', description: 'L2 lacks certificate.', requiredRepair: 'Supply certificate.' }] });
+    engine.store.insert('reviews', { id: 'rev_s1', research_id: id, kind: 'adversarial', slot: 'reviewer:claude', provider: 'mock-claude', model: 'm', artifact_type: 'candidate', artifact_id: 'cand_s1', artifact_hash: 'h', verdict: 'REVISE', json: revJson, created_at: new Date().toISOString() });
+
+    const ps = await (await app.request(`/api/v1/research/${id}/proof-status`, { headers: H })).json() as any;
+    expect(ps.hasCandidate).toBe(true);
+    expect(ps.verdictOnStatement).toBe('PARTIAL');
+    expect(ps.counts.provedSteps).toBe(1);
+    expect(ps.counts.totalSteps).toBe(2);
+    expect(ps.counts.critical).toBe(1);
+    expect(ps.blockingIssues[0].location).toBe('L2');
+    expect(ps.obligations).toEqual(['Prove L2 for all n >= 100']);
+  });
 });
 
 describe('experience relevance', () => {

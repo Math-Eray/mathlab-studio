@@ -7,7 +7,7 @@ import { WorkflowView, AgentsView, ProofView, ReviewsView, VerificationView, Lit
 import { HypergraphView, EvidenceView, ObservatoryView } from './views2';
 import { t, stateLabel } from '../i18n';
 import { Journey } from '../components/Journey';
-import { NowActivity, STAGE_ROLES, StepModels, StuckRecoveryPanel, StudyChatPanel, StudySources, modelLabel } from '../components/StudyPanels';
+import { NowActivity, ProofProgressCard, STAGE_ROLES, StepModels, StuckRecoveryPanel, StudyChatPanel, StudySources, modelLabel } from '../components/StudyPanels';
 import { Team } from '../components/Team';
 import { computeProgress, L, STAGES } from '../progress';
 import { ReadinessBadge, ReadinessDetail } from '../components/Readiness';
@@ -113,6 +113,7 @@ function ProgressView({ id, r, p, events, agent, reload, act, busy, onOpenChat }
 
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
           <div className="flex min-w-0 flex-col gap-6">
+          <ProofProgressCard id={id} />
           <section className="rounded-[14px] border p-5" style={{ background: toneBg, borderColor: p.tone === 'wait' ? 'color-mix(in oklab, var(--warn) 40%, var(--line))' : 'var(--line)' }}>
             <div className="flex items-start gap-3">
               <span className={cn('mt-0.5', toneText[p.tone])}>{p.tone === 'wait' ? (w.waiting?.kind === 'approval' ? <CheckCheck size={20} /> : w.waiting?.kind === 'handoff' ? <Hand size={20} /> : <Clock size={20} />) : p.tone === 'ok' ? <CheckCheck size={20} /> : p.tone === 'bad' ? <X size={20} /> : <span className={cn('mt-1.5 block size-[10px] rounded-full bg-accent', r.running && 'pulse')} />}</span>
