@@ -146,6 +146,7 @@ export function SelectMenu({
   placeholder = '—',
   ariaLabel,
   className,
+  direction = 'down',
 }: {
   value: string;
   options: SelectOption[];
@@ -154,6 +155,7 @@ export function SelectMenu({
   placeholder?: string;
   ariaLabel?: string;
   className?: string;
+  direction?: 'down' | 'up';
 }) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -199,7 +201,10 @@ export function SelectMenu({
       {open && (
         <div
           role="listbox"
-          className="absolute right-0 z-50 mt-1 max-h-[280px] min-w-full w-max max-w-[300px] overflow-y-auto rounded-[10px] border border-line-strong bg-panel p-1 shadow-[var(--shadow)]"
+          className={cn(
+            'absolute right-0 z-50 max-h-[280px] min-w-full w-max max-w-[300px] overflow-y-auto rounded-[10px] border border-line-strong bg-panel p-1 shadow-[var(--shadow)]',
+            direction === 'up' ? 'bottom-full mb-1' : 'mt-1',
+          )}
         >
           {groups.map((g, gi) => (
             <div key={g.group ?? `g-${gi}`} className={cn(gi > 0 && 'mt-1 border-t border-line pt-1')}>

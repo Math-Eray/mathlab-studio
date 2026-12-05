@@ -4,7 +4,7 @@
  * the conversation with the research.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, CheckCircle2, GitCommitHorizontal, MessageSquare, Play, RotateCcw, Send, Sparkles, X } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, GitCommitHorizontal, MessageSquare, Play, RotateCcw, Send, Sparkles, X } from 'lucide-react';
 import { api, fmtTime, useResource, type AgentEvent, type LiveEvent } from '../api';
 import { Badge, Button, SelectMenu, Tex, cn, fieldClass } from '../ui';
 import { L, STAGES } from '../progress';
@@ -533,6 +533,7 @@ export function StudyChatPanel({ id, r, onClose, onContinued }: { id: string; r:
   const [key, setKey] = useState<string>(); const [effort, setEffort] = useState<string>();
   const choice = choices.find((c) => c.key === key) ?? choices.find((c) => c.provider === planner?.provider && (c.base === planner?.model || (c.effortInId && planner?.model?.startsWith(c.base ?? '')))) ?? choices[0];
   const [text, setText] = useState(''); const [asGuidance, setAsGuidance] = useState(false); const [err, setErr] = useState<string>();
+  const [guidanceOpen, setGuidanceOpen] = useState(false);
   const [continuing, setContinuing] = useState(false);
   const canContinue = !r.running && ['PARTIAL_RESULT', 'STAGNATED', 'BUDGET_EXCEEDED', 'FAILED', 'PAUSED'].includes(r.state);
   const pending = (data?.messages ?? []).some((m) => m.status === 'pending');
@@ -560,9 +561,26 @@ export function StudyChatPanel({ id, r, onClose, onContinued }: { id: string; r:
         <button aria-label={L('关闭', 'Close')} onClick={onClose} className="rounded-[8px] p-1.5 text-ink-3 hover:bg-panel-2 hover:text-ink"><X size={15} /></button>
       </header>
       {(data?.guidance ?? []).length > 0 && (
-        <div className="border-b border-line px-4 py-3">
-          <div className="text-[12px] text-ink-3">{L('正在生效的研究指导（之后每一步都会看到）', 'Active guidance (seen by every later step)')}</div>
-          <ul className="mt-1.5 flex flex-col gap-1">{data!.guidance.map((g) => <li key={g.id} className="flex items-start gap-2 text-[12.5px] text-ink"><span className="min-w-0 flex-1"><Tex>{g.text}</Tex></span><button className="text-[11.5px] text-ink-3 hover:text-bad" onClick={() => void api(`/research/${id}/guidance/${g.id}`, { method: 'DELETE' }).then(reload)}>{L('移除', 'Remove')}</button></li>)}</ul>
+        <div className="shrink-0 border-b border-line px-4 py-2.5">
+          <button
+            type="button"
+            onClick={() => setGuidanceOpen((v) => !v)}
+            className="flex w-full items-center gap-1.5 text-left text-[12px] font-medium text-ink-2 hover:text-ink"
+          >
+            {guidanceOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+            <span>{L(`正在生效的研究指导（${data!.guidance.length} 条）`, `Active guidance (${data!.guidance.length})`)}</span>
+            <span className="ml-auto text-[11px] font-normal text-ink-3">{guidanceOpen ? L('收起', 'Hide') : L('展开查看', 'Show')}</span>
+          </button>
+          {guidanceOpen && (
+            <ul className="mt-2 flex max-h-[160px] flex-col gap-1.5 overflow-y-auto pr-1">
+              {data!.guidance.map((g) => (
+                <li key={g.id} className="flex items-start gap-2 rounded-[8px] border border-line bg-panel-2/60 px-2.5 py-1.5 text-[12px] text-ink">
+                  <span className="min-w-0 flex-1 break-words"><Tex>{g.text}</Tex></span>
+                  <button className="shrink-0 text-[11px] text-ink-3 hover:text-bad" onClick={() => void api(`/research/${id}/guidance/${g.id}`, { method: 'DELETE' }).then(reload)}>{L('移除', 'Remove')}</button>
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
       )}
       {canContinue && (
@@ -592,12 +610,14 @@ export function StudyChatPanel({ id, r, onClose, onContinued }: { id: string; r:
       <div className="border-t border-line p-3">
         <div className="mb-2 grid grid-cols-[minmax(0,1fr)_112px] gap-2">
           <SelectMenu
+            direction="up"
             ariaLabel={L('对话模型', 'Model')}
             value={choice?.key ?? ''}
             options={choices.map((c) => ({ value: c.key, label: c.label, group: c.group }))}
             onChange={(v) => setKey(v)}
           />
           <SelectMenu
+            direction="up"
             ariaLabel={L('推理程度', 'Effort')}
             disabled={!choice?.efforts.length}
             value={effort ?? (choice?.efforts.includes('high') ? 'high' : choice?.efforts.at(-1) ?? '')}
