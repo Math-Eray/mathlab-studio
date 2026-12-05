@@ -72,14 +72,14 @@ export function App() {
         {list && !list.length && <div className="px-2.5 py-2 text-[12.5px] text-ink-3">{L('还没有研究。', 'No studies yet.')}</div>}
       </div>
       <SubscriptionQuotas />
-      <div className="flex items-center gap-1 border-t border-line px-3 py-2.5">
-        <button onClick={() => go('guide')} className={cn('flex items-center gap-1.5 rounded-[8px] px-2 py-1 text-[12.5px] text-ink-2 hover:bg-panel-2 hover:text-ink', page === 'guide' && 'text-ink')}><BookOpen size={13} />{L('说明', 'Guide')}</button>
-        <button onClick={() => go('settings')} className={cn('flex items-center gap-1.5 rounded-[8px] px-2 py-1 text-[12.5px] text-ink-2 hover:bg-panel-2 hover:text-ink', page === 'settings' && 'text-ink')}><Cog size={13} />{L('设置', 'Settings')}</button>
-        <span className="flex-1" />
-        <div role="group" aria-label={t('Language')} className="flex rounded-[8px] border border-line p-0.5 text-[11.5px]">
+      <div className="flex items-center gap-0.5 overflow-hidden border-t border-line px-2.5 py-2.5">
+        <button onClick={() => go('guide')} className={cn('flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[8px] px-1.5 py-1 text-[12px] text-ink-2 hover:bg-panel-2 hover:text-ink', page === 'guide' && 'text-ink')}><BookOpen size={13} />{L('说明', 'Guide')}</button>
+        <button onClick={() => go('settings')} className={cn('flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[8px] px-1.5 py-1 text-[12px] text-ink-2 hover:bg-panel-2 hover:text-ink', page === 'settings' && 'text-ink')}><Cog size={13} />{L('设置', 'Settings')}</button>
+        <span className="min-w-0 flex-1" />
+        <div role="group" aria-label={t('Language')} className="flex shrink-0 rounded-[8px] border border-line p-0.5 text-[11px]">
           {(['zh', 'en'] as const).map((l) => <button key={l} aria-pressed={lang === l} onClick={() => chooseLang(l)} className={cn('rounded-[6px] px-1.5 leading-[18px]', lang === l ? 'bg-ink text-bg' : 'text-ink-3 hover:text-ink')}>{l === 'zh' ? '中' : 'EN'}</button>)}
         </div>
-        <button aria-label={t('Toggle theme')} onClick={() => setDark(!dark)} className="rounded-[8px] p-1.5 text-ink-2 hover:bg-panel-2 hover:text-ink">{dark ? <Sun size={14} /> : <Moon size={14} />}</button>
+        <button aria-label={t('Toggle theme')} onClick={() => setDark(!dark)} className="shrink-0 rounded-[8px] p-1 text-ink-2 hover:bg-panel-2 hover:text-ink">{dark ? <Sun size={14} /> : <Moon size={14} />}</button>
       </div>
     </aside>
   );
