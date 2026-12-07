@@ -363,6 +363,11 @@ export function StuckRecoveryPanel({ id, r, onOpenChat, onDone }: { id: string; 
   const [guidance, setGuidance] = useState('');
   const [target, setTarget] = useState<'repair' | 'prove' | 'plan'>(() => (r.working?.selectedCandidate ? 'repair' : 'prove'));
   const [selectedOpt, setSelectedOpt] = useState<string>();
+  const [solverKey, setSolverKey] = useState('');
+  const [solverEffort, setSolverEffort] = useState<string>();
+  const choices = useModelChoices().filter((c) => c.billing !== 'manual');
+  const currentSolver = ((r.config?.slots ?? []) as Slot[]).find((s) => s.role === 'solver');
+  const pickedSolver = choices.find((c) => c.key === solverKey);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string>();
   const [aiSuggest, setAiSuggest] = useState<{ diagnosis: string; model?: string; options: Array<{ id: string; badge: string; title: string; summary: string; target: 'repair' | 'prove' | 'plan'; guidance: string; source: 'local' | 'ai'; recommended?: boolean }> }>();
@@ -415,6 +420,19 @@ export function StuckRecoveryPanel({ id, r, onOpenChat, onDone }: { id: string; 
   const continueRun = async () => {
     setBusy(true); setErr(undefined);
     try {
+      if (pickedSolver) {
+        const eff = solverEffort && pickedSolver.efforts.includes(solverEffort)
+          ? solverEffort
+          : pickedSolver.efforts.includes('high') ? 'high' : pickedSolver.efforts.at(-1);
+        const nextModel = pickedSolver.effortInId && eff ? `${pickedSolver.base}-${eff}` : pickedSolver.base;
+        const nextEffort = pickedSolver.effortInId ? undefined : eff;
+        const slots = ((r.config?.slots ?? []) as Slot[]).map((s) => (
+          s.role === 'solver'
+            ? { ...s, provider: pickedSolver.provider, model: nextModel, effort: nextEffort }
+            : s
+        ));
+        await api(`/research/${id}/slots`, { method: 'PUT', json: { slots } });
+      }
       await api(`/research/${id}/continue`, { json: { target, guidance: guidance.trim() || undefined, extraRepairs: 5, extraRounds: 5 } });
       setGuidance('');
       onDone();
@@ -527,9 +545,35 @@ export function StuckRecoveryPanel({ id, r, onOpenChat, onDone }: { id: string; 
             </button>
           ))}
         </div>
+        <div className="mt-2.5 flex flex-wrap items-center gap-2 rounded-[9px] border border-line bg-panel px-3 py-2">
+          <span className="text-[12px] font-medium text-ink-2">{L('换模型接力证明', 'Hand off solver')}</span>
+          <div className="min-w-[200px] flex-1">
+            <SelectMenu
+              ariaLabel={L('接力求解模型', 'Solver model')}
+              value={solverKey}
+              options={[
+                { value: '', label: L(`保持当前（${currentSolver?.model ?? currentSolver?.provider ?? '默认'}）`, `Keep current (${currentSolver?.model ?? currentSolver?.provider ?? 'default'})`) },
+                ...choices.map((c) => ({ value: c.key, label: c.label, group: c.group })),
+              ]}
+              onChange={(v) => { setSolverKey(v); setSolverEffort(undefined); }}
+            />
+          </div>
+          {pickedSolver && pickedSolver.efforts.length > 0 && (
+            <div className="w-[108px]">
+              <SelectMenu
+                ariaLabel={L('推理强度', 'Effort')}
+                value={solverEffort ?? (pickedSolver.efforts.includes('high') ? 'high' : pickedSolver.efforts.at(-1) ?? '')}
+                options={pickedSolver.efforts.map((x) => ({ value: x, label: x }))}
+                onChange={(v) => setSolverEffort(v)}
+              />
+            </div>
+          )}
+        </div>
         <div className="mt-2.5 flex flex-wrap items-center gap-2">
           <Button variant="primary" className="h-[34px] px-4" disabled={busy} onClick={() => void continueRun()}>
-            <Play size={14} /> {guidance.trim() ? L('带着指导继续研究', 'Continue with guidance') : L('增加额度继续研究', 'Extend budget & continue')}
+            <Play size={14} /> {pickedSolver
+              ? L(`交给 ${pickedSolver.label} 接力继续`, `Hand off to ${pickedSolver.label}`)
+              : guidance.trim() ? L('带着指导继续研究', 'Continue with guidance') : L('增加额度继续研究', 'Extend budget & continue')}
           </Button>
           {err && <span className="text-[12px] text-bad">{err}</span>}
         </div>
