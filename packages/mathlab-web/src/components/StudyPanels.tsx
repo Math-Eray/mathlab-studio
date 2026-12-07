@@ -373,6 +373,11 @@ export function StuckRecoveryPanel({ id, r, onOpenChat, onDone }: { id: string; 
   const [gitBusy, setGitBusy] = useState(false);
   const [gitMsg, setGitMsg] = useState<{ ok: boolean; text: string; url?: string }>();
   const { data: localNext } = useResource<{ diagnosis: string; options: Array<{ id: string; badge: string; title: string; summary: string; target: 'repair' | 'prove' | 'plan'; guidance: string; source: 'local' | 'ai'; recommended?: boolean }> }>(`/research/${id}/next-options`, 0);
+  useEffect(() => {
+    if (selectedOpt || guidance.trim()) return;
+    const rec = localNext?.options.find((o) => o.recommended);
+    if (rec) setTarget(rec.target);
+  }, [localNext, selectedOpt, guidance]);
   const { data: syncStatus, reload: reloadSync } = useResource<any>('/github-sync/status', 0);
   const { data: syncJobs, reload: reloadJobs } = useResource<any[]>('/github-sync/jobs', 0);
 
