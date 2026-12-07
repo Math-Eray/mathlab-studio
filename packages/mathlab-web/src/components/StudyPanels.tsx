@@ -52,11 +52,20 @@ export function StepModels({ id, r, stageKey, reload }: { id: string; r: any; st
   );
 }
 
-const SUBSTEP = new Set(['node.started', 'node.finished', 'node.failed', 'state.transition', 'candidate.saved', 'review.saved', 'lean.result', 'selection.picked', 'counterexample.found', 'guidance.added', 'config.slots_changed', 'recovery.imported', 'discovery.started', 'run.continued', 'run.stopped', 'run.error', 'chat.answered']);
+const SUBSTEP = new Set(['node.started', 'node.finished', 'node.failed', 'state.transition', 'candidate.saved', 'review.saved', 'lean.result', 'selection.picked', 'counterexample.found', 'guidance.added', 'config.slots_changed', 'recovery.imported', 'discovery.started', 'run.continued', 'run.stopped', 'run.error', 'chat.answered', 'repair.attempt', 'lemma.attempt']);
 const subTitle = (e: LiveEvent): string => {
   const p = e.payload ?? {};
   switch (e.type) {
     case 'node.started': return L(`开始：${stateLabel(p.node)}（${p.slot} · ${p.model ?? p.provider}${p.effort ? ` · ${p.effort}` : ''}）`, `Started ${p.node} (${p.slot} · ${p.model ?? p.provider})`);
+    case 'repair.attempt': return p.outcome === 'blocked'
+      ? L(`受阻 · ${p.target} · ${p.reason}`, `Blocked · ${p.target} · ${p.reason}`)
+      : L(`待核验 · ${p.target}`, `Submitted for checking · ${p.target}`);
+    case 'lemma.attempt': {
+      const outcome = p.outcome === 'refuted' ? L('找到反例', 'Counterexample found')
+        : p.outcome === 'no-counterexample' ? L('本次未找到反例', 'No counterexample in this attempt')
+        : L('受阻', 'Blocked');
+      return `${outcome} · ${p.target} · ${p.strategy}${p.detail ? ` · ${p.detail}` : ''}`;
+    }
     case 'node.finished': return L(`完成：${stateLabel(p.node ?? e.node)}`, `Finished ${p.node ?? e.node}`);
     case 'node.failed': return p.kind === 'CANCELLED' ? L(`暂停时中断了「${stateLabel(p.node)}」，继续后会重新开始这一步`, `${p.node} interrupted by pause; it restarts on resume`) : L(`失败：${stateLabel(p.node)}（${p.kind}）`, `Failed ${p.node} (${p.kind})`);
     case 'recovery.imported': return L(`从仓库导入：${p.verified ?? 0} 条已验证、${p.unverified ?? 0} 条待验证、${p.open ?? 0} 个开放问题`, `Imported from the repository: ${p.verified ?? 0} verified, ${p.unverified ?? 0} unverified, ${p.open ?? 0} open`);
@@ -153,6 +162,12 @@ export function NowActivity({ r, events, agent }: { r: any; events: LiveEvent[];
             <span className="mono ml-auto text-[12px] text-ink-3">{Math.floor(secs / 60)}:{String(secs % 60).padStart(2, '0')}</span>
           </div>
           <div className="mt-1 text-[12px] text-ink-3">{L(`第 ${active.payload.attempt ?? 1} 次尝试 · 上下文约 ${active.payload.contextTokens ?? '?'} tokens`, `attempt ${active.payload.attempt ?? 1} · context ≈ ${active.payload.contextTokens ?? '?'} tokens`)}</div>
+          {active.payload.objective && (
+            <div className="mt-2 space-y-1 break-words text-[12.5px] text-ink-2">
+              <p><strong>{L('本次目标', 'Target')}</strong> · {active.payload.objective.target}</p>
+              <p><strong>{L('验收条件', 'Acceptance criterion')}</strong> · {active.payload.objective.criterion}</p>
+            </div>
+          )}
           <div className="mt-3 rounded-[10px] border border-line bg-panel-2 px-3.5 py-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-[13px] font-medium text-ink">
@@ -286,7 +301,7 @@ export function ProofProgressCard({ id }: { id: string }) {
       <p className="mt-2 text-[13px] leading-relaxed text-ink-2">{data.headline}</p>
 
       <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
-        <div className="rounded-[10px] border border-line bg-panel-2/60 p-3.5">
+        <div className="min-w-0 rounded-[10px] border border-line bg-panel-2/60 p-3.5 [overflow-wrap:anywhere] [&_.katex-display]:overflow-x-auto">
           <div className="flex items-center gap-1.5 text-[12.5px] font-semibold text-ok">
             <CheckCircle2 size={14} />
             <span>{L(`已证出 / 已推进（${provedItems.length}）`, `Established / progressed (${provedItems.length})`)}</span>
@@ -305,7 +320,7 @@ export function ProofProgressCard({ id }: { id: string }) {
           )}
         </div>
 
-        <div className="rounded-[10px] border border-line bg-panel-2/60 p-3.5">
+        <div className="min-w-0 rounded-[10px] border border-line bg-panel-2/60 p-3.5 [overflow-wrap:anywhere] [&_.katex-display]:overflow-x-auto">
           <div className="flex items-center gap-1.5 text-[12.5px] font-semibold text-warn">
             <AlertTriangle size={14} />
             <span>{L(`离完全证明还差（${gapItems.length}）`, `Still blocking full proof (${gapItems.length})`)}</span>
@@ -350,12 +365,12 @@ export function StuckRecoveryPanel({ id, r, onOpenChat, onDone }: { id: string; 
   const [selectedOpt, setSelectedOpt] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string>();
-  const [aiSuggest, setAiSuggest] = useState<{ diagnosis: string; model?: string; options: Array<{ id: string; badge: string; title: string; summary: string; target: 'repair' | 'prove' | 'plan'; guidance: string; source: 'local' | 'ai' }> }>();
+  const [aiSuggest, setAiSuggest] = useState<{ diagnosis: string; model?: string; options: Array<{ id: string; badge: string; title: string; summary: string; target: 'repair' | 'prove' | 'plan'; guidance: string; source: 'local' | 'ai'; recommended?: boolean }> }>();
   const [aiBusy, setAiBusy] = useState(false);
   const [aiErr, setAiErr] = useState<string>();
   const [gitBusy, setGitBusy] = useState(false);
   const [gitMsg, setGitMsg] = useState<{ ok: boolean; text: string; url?: string }>();
-  const { data: localNext } = useResource<{ diagnosis: string; options: Array<{ id: string; badge: string; title: string; summary: string; target: 'repair' | 'prove' | 'plan'; guidance: string; source: 'local' | 'ai' }> }>(`/research/${id}/next-options`, 0);
+  const { data: localNext } = useResource<{ diagnosis: string; options: Array<{ id: string; badge: string; title: string; summary: string; target: 'repair' | 'prove' | 'plan'; guidance: string; source: 'local' | 'ai'; recommended?: boolean }> }>(`/research/${id}/next-options`, 0);
   const { data: syncStatus, reload: reloadSync } = useResource<any>('/github-sync/status', 0);
   const { data: syncJobs, reload: reloadJobs } = useResource<any[]>('/github-sync/jobs', 0);
 
@@ -445,11 +460,11 @@ export function StuckRecoveryPanel({ id, r, onOpenChat, onDone }: { id: string; 
                   onClick={() => pickOption(o)}
                   className={cn(
                     'rounded-[10px] border p-3 text-left transition',
-                    selectedOpt === o.id ? 'border-ink bg-panel shadow-xs ring-1 ring-ink' : 'border-line bg-panel hover:border-ink-3',
+                    selectedOpt === o.id ? 'border-ink bg-panel shadow-xs ring-1 ring-ink' : o.recommended ? 'border-accent/60 bg-panel hover:border-accent' : 'border-line bg-panel hover:border-ink-3',
                   )}
                 >
                   <div className="flex items-center gap-1.5">
-                    <Badge tone={o.source === 'ai' ? 'accent' : 'plain'}>{o.badge}</Badge>
+                    <Badge tone={o.recommended ? 'ok' : o.source === 'ai' ? 'accent' : 'plain'}>{o.badge}</Badge>
                     <span className="ml-auto text-[11px] text-ink-3">{modeTag(o.target)}</span>
                   </div>
                   <div className="mt-1.5 text-[13px] font-semibold leading-snug text-ink">{o.title}</div>

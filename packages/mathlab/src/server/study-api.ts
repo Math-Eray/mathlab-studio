@@ -1,3 +1,4 @@
+import { StatementTranslations, writeStatementTranslations } from '../memory/statement-translations.ts';
 /** Per-study routes: talk to the research, researcher guidance, next-step options, and what knowledge/strategy the study actually uses. */
 import type { Hono } from 'hono';
 import { z } from 'zod';
@@ -15,6 +16,8 @@ export interface NextOption {
   target: 'repair' | 'prove' | 'plan';
   guidance: string;
   source: 'local' | 'ai';
+  recommended?: boolean;
+  whyRecommended?: string;
 }
 
 const SuggestSchema = z.object({
@@ -31,6 +34,14 @@ const SuggestSchema = z.object({
 export function mountStudyRoutes(api: Hono, engine: ResearchEngine): StudyChat {
   const chat = new StudyChat(engine);
   const fail = (c: any, e: unknown, code = 400) => c.json({ error: (e as Error).message }, code);
+  api.put('/research/:id/statement-translations', async (c) => {
+    try {
+      const r = engine.research(c.req.param('id'));
+      const translations = StatementTranslations.parse(await c.req.json());
+      writeStatementTranslations(engine.store, r.id, r.statement_hash, translations);
+      return c.json(translations);
+    } catch (e) { return fail(c, e); }
+  });
   api.get('/research/:id/chat', (c) => { try { const id = c.req.param('id'); engine.research(id); return c.json({ messages: chat.messages(id), guidance: chat.guidance(id) }); } catch (e) { return fail(c, e, 404); } });
   api.post('/research/:id/chat', async (c) => {
     try {
@@ -162,27 +173,50 @@ export function mountStudyRoutes(api: Hono, engine: ResearchEngine): StudyChat {
       }
       const options: NextOption[] = [];
       const topBlocking = openIssues.filter((i) => i.severity === 'CRITICAL' || i.severity === 'MAJOR').slice(0, 2);
+      const criticals = openIssues.filter((i) => i.severity === 'CRITICAL').length;
+      const majors = openIssues.filter((i) => i.severity === 'MAJOR').length;
+      const missingPaperIssue = topBlocking.find((i) => /obtain the actual text|read.*paper|arXiv:\d{4}\.\d+|transcribe.*formula|bibliographic|verify it from the paper/i.test(`${i.description} ${i.required_repair}`));
+      if (missingPaperIssue) {
+        const arxiv = /arXiv:\d{4}\.\d+(?:v\d+)?/i.exec(`${missingPaperIssue.description} ${missingPaperIssue.required_repair}`)?.[0];
+        options.push({
+          id: 'supply_paper',
+          badge: '最推荐 · 补原文',
+          title: arxiv ? `贴入 ${arxiv} 相关原文公式后再继续修复` : '贴入所缺论文的原文公式后再继续修复',
+          summary: '当前模型在离线沙箱里无法联网读取这篇论文原文，空点重跑没法破局；把论文对应定理/公式贴进下面输入框再继续修复，过审胜率最高。',
+          target: 'repair',
+          guidance: `以下是已核对的${arxiv ? ` ${arxiv}` : '论文'}原文公式与条件（请据此直接补齐 ${missingPaperIssue.location || '缺口'}，不要凭空猜测）：\n[请把论文里的具体公式/定理粘贴到这里]`,
+          source: 'local',
+          recommended: true,
+          whyRecommended: criticals === 0 ? `只剩 ${majors} 个缺原文核对的 MAJOR 问题，数学主体已基本就绪，补上原文直接过审概率最高。` : '离线模型读不到外部论文全文，先补原文比盲目重跑有效得多。',
+        });
+      }
       for (const [idx, issue] of topBlocking.entries()) {
         const loc = issue.location || issue.category;
+        const recFix = !missingPaperIssue && idx === 0 && (criticals === 0 || (w.repairAttempts ?? 0) < 4);
         options.push({
           id: `issue_${idx}`,
-          badge: issue.severity === 'CRITICAL' ? '核心卡点' : '关键缺口',
+          badge: recFix ? '最推荐 · 定向补缺' : issue.severity === 'CRITICAL' ? '核心卡点' : '关键缺口',
           title: `专门补全 ${loc}`,
           summary: issue.description.slice(0, 140) + (issue.description.length > 140 ? '…' : ''),
           target: 'repair',
           guidance: `集中攻克审稿指出的 ${issue.severity} 问题（${loc}）：${issue.required_repair || issue.description}. 不要泛泛重复已经证完的部分，直接给出这一块的严格推导或反例检验。`,
           source: 'local',
+          recommended: recFix,
+          whyRecommended: recFix ? (criticals === 0 ? `零致命漏洞，只剩 ${majors} 个主要缺口，定向修复最容易一次过审。` : '当前修复次数不多，直接针对唯一核心卡点定向补洞胜率最高。') : undefined,
         });
       }
       if (w.selectedCandidate) {
+        const recFresh = !missingPaperIssue && !options.some((o) => o.recommended) && ((w.repairAttempts ?? 0) >= 4 || r.state === 'STAGNATED');
         options.push({
           id: 'fresh_prove',
-          badge: '换思路',
+          badge: recFresh ? '最推荐 · 换新思路' : '换思路',
           title: '跳出当前草稿，换新方法重新求证',
           summary: `当前草稿已经修了 ${w.repairAttempts ?? 0} 次仍未通过审稿，改开一轮新求证避免在旧路径里原地打转。`,
           target: 'prove',
           guidance: '放弃之前反复修不通的局部路径，从已有已验证引理出发，尝试新的数学工具（例如换用局部赋值/同余约束、结构归纳、或计算反例筛查）重新构造主证明。',
           source: 'local',
+          recommended: recFresh,
+          whyRecommended: recFresh ? '旧草稿已反复卡住，继续原地微调收益很低，换一条新思路（或顺便在右侧换更强模型）胜率更高。' : undefined,
         });
       }
       if (r.state === 'PARTIAL_RESULT' || openIssues.length > 0) {
@@ -196,9 +230,13 @@ export function mountStudyRoutes(api: Hono, engine: ResearchEngine): StudyChat {
           source: 'local',
         });
       }
-      const diagnosis = topBlocking.length
-        ? `当前共有 ${openIssues.length} 条未关闭审稿意见，最主要的卡点在 ${topBlocking.map((i) => i.location || i.category).join('、')}。你可以点下面任意一条直接填入指导，或者让 AI 深度分析更多破局方向。`
-        : `研究停在 ${r.state}（已修复 ${w.repairAttempts ?? 0} 次）。可以选一条下面的方向继续，或让 AI 深度分析下一步能做什么。`;
+      const best = options.find((o) => o.recommended);
+      const locList = topBlocking.map((i) => i.location || i.category).join('、');
+      const diagnosis = best?.whyRecommended
+        ? `当前共 ${openIssues.length} 条未关闭审稿意见（${criticals} 致命 / ${majors} 主要${locList ? `，卡点：${locList}` : ''}）。建议优先选标「最推荐」的方案：${best.whyRecommended}`
+        : topBlocking.length
+          ? `当前共有 ${openIssues.length} 条未关闭审稿意见，最主要的卡点在 ${topBlocking.map((i) => i.location || i.category).join('、')}。你可以点下面任意一条直接填入指导，或者让 AI 深度分析更多破局方向。`
+          : `研究停在 ${r.state}（已修复 ${w.repairAttempts ?? 0} 次）。可以选一条下面的方向继续，或让 AI 深度分析下一步能做什么。`;
       return c.json({ diagnosis, options });
     } catch (e) { return fail(c, e, 404); }
   });
