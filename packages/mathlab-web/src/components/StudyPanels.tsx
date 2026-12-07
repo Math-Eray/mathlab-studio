@@ -368,6 +368,8 @@ export function StuckRecoveryPanel({ id, r, onOpenChat, onDone }: { id: string; 
   const [aiSuggest, setAiSuggest] = useState<{ diagnosis: string; model?: string; options: Array<{ id: string; badge: string; title: string; summary: string; target: 'repair' | 'prove' | 'plan'; guidance: string; source: 'local' | 'ai'; recommended?: boolean }> }>();
   const [aiBusy, setAiBusy] = useState(false);
   const [aiErr, setAiErr] = useState<string>();
+  const [fetchBusy, setFetchBusy] = useState<string>();
+  const [fetchMsg, setFetchMsg] = useState<{ ok: boolean; text: string }>();
   const [gitBusy, setGitBusy] = useState(false);
   const [gitMsg, setGitMsg] = useState<{ ok: boolean; text: string; url?: string }>();
   const { data: localNext } = useResource<{ diagnosis: string; options: Array<{ id: string; badge: string; title: string; summary: string; target: 'repair' | 'prove' | 'plan'; guidance: string; source: 'local' | 'ai'; recommended?: boolean }> }>(`/research/${id}/next-options`, 0);
@@ -392,6 +394,17 @@ export function StuckRecoveryPanel({ id, r, onOpenChat, onDone }: { id: string; 
       const res = await api<any>(`/research/${id}/suggest-next`, { method: 'POST', json: {} });
       setAiSuggest(res);
     } catch (e) { setAiErr((e as Error).message); } finally { setAiBusy(false); }
+  };
+
+  const fetchArxivExcerpt = async (arxivId: string, opt: { id: string; title: string; summary: string; target: 'repair' | 'prove' | 'plan' }) => {
+    setFetchBusy(arxivId); setFetchMsg(undefined);
+    try {
+      const res = await api<any>(`/research/${id}/fetch-arxiv`, { json: { arxivId, hint: `${opt.title} ${opt.summary}` } });
+      setSelectedOpt(opt.id);
+      setTarget(opt.target);
+      setGuidance(`以下为已从 ${res.url} 拉取的 arXiv:${res.arxivId} ${res.fullTextAvailable ? '全文相关段落' : '摘要'}（请据此严格核对并补齐审稿指出的公式/引理缺口）：\n\n${res.excerpt}`);
+      setFetchMsg({ ok: true, text: res.fullTextAvailable ? L(`已拉取 arXiv:${res.arxivId} 全文相关段落并填入下方指导框，可直接点「带着指导继续研究」。`, `Fetched arXiv:${res.arxivId} full-text excerpt into guidance box.`) : L(`该论文暂无 HTML 全文，已拉取 arXiv:${res.arxivId} 摘要填入下方（如需正文公式可点链接打开 PDF 复制）。`, `No HTML full text; fetched abstract from arXiv:${res.arxivId}.`) });
+    } catch (e) { setFetchMsg({ ok: false, text: (e as Error).message }); } finally { setFetchBusy(undefined); }
   };
 
   const continueRun = async () => {
@@ -446,6 +459,7 @@ export function StuckRecoveryPanel({ id, r, onOpenChat, onDone }: { id: string; 
           </div>
         </div>
         {aiErr && <p className="mt-1.5 text-[12px] text-bad">{aiErr}</p>}
+        {fetchMsg && <p className={cn('mt-1.5 text-[12px]', fetchMsg.ok ? 'text-ok' : 'text-bad')}>{fetchMsg.text}</p>}
         {activeNext && (
           <div className="mt-2.5 flex flex-col gap-2">
             <p className="text-[12.5px] leading-relaxed text-ink-2">
@@ -468,7 +482,22 @@ export function StuckRecoveryPanel({ id, r, onOpenChat, onDone }: { id: string; 
                     <span className="ml-auto text-[11px] text-ink-3">{modeTag(o.target)}</span>
                   </div>
                   <div className="mt-1.5 text-[13px] font-semibold leading-snug text-ink">{o.title}</div>
-                  <p className="mt-1 line-clamp-2 text-[12px] leading-relaxed text-ink-2">{o.summary}</p>
+                  <p className="mt-1 text-[12px] leading-relaxed text-ink-2">{o.summary}</p>
+                  {(() => {
+                    const m = /arXiv:(\d{4}\.\d{4,5}(?:v\d+)?)/i.exec(`${o.title} ${o.summary} ${o.guidance}`);
+                    if (!m) return null;
+                    const aid = m[1]!;
+                    return (
+                      <div className="mt-2 flex flex-wrap items-center gap-2" onClick={(e) => e.stopPropagation()}>
+                        <Button size="sm" variant="outline" disabled={!!fetchBusy} onClick={() => void fetchArxivExcerpt(aid, o)}>
+                          {fetchBusy === aid ? L('正在拉取 arXiv 原文…', 'Fetching arXiv…') : L(`自动拉取 arXiv:${aid} 原文并填入`, `Auto-fetch arXiv:${aid}`)}
+                        </Button>
+                        <a href={`https://arxiv.org/abs/${aid}`} target="_blank" rel="noreferrer" className="text-[11.5px] text-accent hover:underline">
+                          {L('打开 arXiv', 'Open arXiv')}
+                        </a>
+                      </div>
+                    );
+                  })()}
                 </button>
               ))}
             </div>

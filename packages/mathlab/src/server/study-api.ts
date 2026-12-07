@@ -53,6 +53,57 @@ export function mountStudyRoutes(api: Hono, engine: ResearchEngine): StudyChat {
   api.post('/research/:id/guidance', async (c) => { try { const b = z.object({ text: z.string().trim().min(3).max(4000) }).parse(await c.req.json()); return c.json(chat.addGuidance(c.req.param('id'), b.text)); } catch (e) { return fail(c, e); } });
   api.delete('/research/:id/guidance/:gid', (c) => { try { chat.removeGuidance(c.req.param('id'), c.req.param('gid')); return c.json({ ok: true }); } catch (e) { return fail(c, e); } });
 
+  api.post('/research/:id/fetch-arxiv', async (c) => {
+    try {
+      const id = c.req.param('id');
+      engine.research(id);
+      const b = z.object({ arxivId: z.string().trim(), hint: z.string().max(400).optional() }).parse(await c.req.json());
+      const cleanId = b.arxivId.replace(/^arXiv:/i, '');
+      if (!/^\d{4}\.\d{4,5}(?:v\d+)?$/.test(cleanId)) return fail(c, new Error('Invalid arXiv identifier'));
+      const htmlUrl = `https://arxiv.org/html/${cleanId}`;
+      const absUrl = `https://arxiv.org/abs/${cleanId}`;
+      const stripHtml = (raw: string) => raw
+        .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+        .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+        .replace(/<annotation[^>]*encoding="application\/x-tex"[^>]*>([\s\S]*?)<\/annotation>/gi, ' $$$1$$ ')
+        .replace(/<[^>]+>/g, ' ')
+        .replace(/&nbsp;/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&').replace(/&#x([0-9a-f]+);/gi, (_m, h) => String.fromCharCode(parseInt(h, 16)))
+        .replace(/\s+/g, ' ').trim();
+      let fullTextAvailable = false;
+      let text = '';
+      let sourceUrl = htmlUrl;
+      const resHtml = await fetch(htmlUrl, { headers: { 'user-agent': 'MathLabStudio/1.0' }, signal: AbortSignal.timeout(20_000) }).catch(() => null);
+      if (resHtml?.ok) {
+        const body = await resHtml.text();
+        if (body.length > 1500 && !/HTML is not available/i.test(body)) {
+          fullTextAvailable = true;
+          text = stripHtml(body);
+        }
+      }
+      if (!text) {
+        sourceUrl = absUrl;
+        const resAbs = await fetch(absUrl, { headers: { 'user-agent': 'MathLabStudio/1.0' }, signal: AbortSignal.timeout(15_000) });
+        if (!resAbs.ok) return fail(c, new Error(`arXiv returned HTTP ${resAbs.status}`), 502);
+        const absBody = await resAbs.text();
+        const m = /<blockquote class="abstract[^>]*>([\s\S]*?)<\/blockquote>/i.exec(absBody);
+        text = stripHtml(m?.[1] ?? absBody).replace(/^Abstract:\s*/i, '');
+      }
+      // Pick the most relevant ~2600-char window matching hint terms if present.
+      let excerpt = text.slice(0, 2600);
+      if (text.length > 2600 && b.hint) {
+        const terms = (b.hint.match(/p_?\d|Sec(?:tion)?\.?\s*\d|Theorem\s*\d|Lemma\s*\d|[A-Za-z]{4,}/gi) ?? []).slice(0, 6);
+        let bestPos = 0; let bestScore = -1;
+        for (let pos = 0; pos < text.length; pos += 500) {
+          const win = text.slice(pos, pos + 2600).toLowerCase();
+          const score = terms.reduce((s, t) => s + (win.includes(t.toLowerCase()) ? 1 : 0), 0);
+          if (score > bestScore) { bestScore = score; bestPos = pos; }
+        }
+        excerpt = text.slice(bestPos, bestPos + 2600);
+      }
+      return c.json({ ok: true, arxivId: cleanId, url: sourceUrl, fullTextAvailable, excerpt });
+    } catch (e) { return fail(c, e, 502); }
+  });
+
   api.get('/research/:id/proof-status', (c) => {
     try {
       const id = c.req.param('id');
