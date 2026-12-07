@@ -303,6 +303,49 @@ export class ResearchEngine extends EventEmitter {
     return this.run(id);
   }
 
+  /**
+   * Upgrade an already-proved study for formal Zenodo publication:
+   * reuses the existing reviewed proof (`w.selectedCandidate`) and fills in whatever is missing
+   * (Lean 4 formalization & kernel check, and/or regenerated manuscript + PDF + final review).
+   */
+  preparePublishUpgrade(id: string): { state: ResearchState; steps: string[] } {
+    if (this.isRunning(id)) throw new Error('research is already running');
+    const r = this.research(id);
+    const w = this.working(id);
+    const cfg = this.config(id);
+    if (!w.selectedCandidate) throw new Error('需要先有通过审稿的证明草稿，才能补齐形式化与论文。 / No proved candidate exists yet to upgrade.');
+    const allowed: ResearchState[] = ['COMPLETED', 'READY_FOR_EXPORT', 'WAITING_FOR_HUMAN', 'PARTIAL_RESULT', 'PAUSED'];
+    if (!allowed.includes(r.state)) throw new Error(`当前状态 ${r.state} 暂不支持一键完善。 / Cannot upgrade from state ${r.state}.`);
+
+    const steps: string[] = [];
+    let next: ResearchState;
+    if (!w.formal?.verified) {
+      cfg.mode = 'strict-formal';
+      w.formalAttempts = 0;
+      w.lastLeanErrors = [];
+      next = w.formal?.aligned ? 'FORMAL_VERIFICATION' : 'FORMALIZING_PROBLEM';
+      steps.push('Lean 4 formalization & kernel verification', 'Regenerate manuscript & PDF with Lean certificate', 'Final review');
+    } else {
+      next = 'MANUSCRIPT_GENERATION';
+      steps.push('Regenerate final manuscript & PDF', 'Final review');
+    }
+
+    cfg.budget.maxModelCalls = Math.max(cfg.budget.maxModelCalls, w.modelCalls) + 40;
+    cfg.budget.maxToolExecutions = Math.max(cfg.budget.maxToolExecutions, w.toolExecutions) + 80;
+    const elapsedMin = Math.ceil((Date.now() - Date.parse(w.startedAt)) / 60_000);
+    if (elapsedMin >= cfg.budget.maxRuntimeMinutes) cfg.budget.maxRuntimeMinutes = elapsedMin + 360;
+
+    w.stagnation = 0;
+    w.repairsWithoutProgress = 0;
+    delete w.waiting;
+    this.store.saveWorking(id, w);
+    const note = `upgrading study for Zenodo publication (${steps[0]})`;
+    this.store.run('UPDATE research SET config_json = ?, state = ?, resume_state = NULL, status_note = ?, updated_at = ? WHERE id = ?', JSON.stringify(cfg), next, note, nowIso(), id);
+    this.event(id, 'run.upgrade_for_publish', { from: r.state, to: next, steps });
+    this.event(id, 'state.transition', { from: r.state, to: next, note, resumeState: null });
+    return { state: next, steps };
+  }
+
   /** Human actions (spec §6, §16, §23): import handoff answers, approve/reject, skip a blocked slot, confirm statement, or waive Lean in exploratory mode. */
   async humanAction(id: string, a: { type: 'import-handoff'; provider: string; handoffId: string; answer: string; reportedModel?: string } | { type: 'approve' | 'reject'; note?: string } | { type: 'skip-slot'; slot: string; reason: string } | { type: 'waive-literature'; reason: string } | { type: 'confirm-statement'; leanStatement?: string } | { type: 'skip-formal'; reason?: string }): Promise<void> {
     const r = this.research(id); const w = this.working(id);
@@ -443,6 +486,7 @@ export class ResearchEngine extends EventEmitter {
   private async formalizeProblem(id: string, signal: AbortSignal): Promise<ResearchState> {
     const cfg = this.config(id); const w = this.working(id);
     const wantLean = cfg.mode === 'strict-formal' || !!w.plan?.needsLean;
+    if (w.formal?.aligned && w.selectedCandidate) return 'FORMAL_VERIFICATION';
     if (!wantLean || w.formal?.aligned) return 'PARALLEL_PROVING';
     const formalizer = this.slot(id, 'formalizer');
     const StatementOnly = z.object({ leanStatement: z.string(), usesMathlib: z.boolean(), notes: z.string() });
@@ -499,7 +543,7 @@ export class ResearchEngine extends EventEmitter {
       const failed = checks.filter((c) => !c.equivalent);
       throw new NodeBlocked('handoff', `Formal statement may not match the original — ${failed.map((c) => `${c.check}: ${c.detail}`).join(' | ')}`, { remedy: 'Inspect the Lean statement in Verification Center, edit or confirm it (confirm-statement), then resume.' });
     }
-    return 'PARALLEL_PROVING';
+    return w.selectedCandidate ? 'FORMAL_VERIFICATION' : 'PARALLEL_PROVING';
   }
 
   private async parallelProving(id: string, signal: AbortSignal): Promise<ResearchState> {

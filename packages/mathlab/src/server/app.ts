@@ -268,6 +268,15 @@ export function createApp(engine: ResearchEngine, opts: { staticDir?: string; ex
   const fire = (id: string, fn: () => Promise<unknown>) => { void fn().catch((e) => engine.event(id, 'run.error', { error: (e as Error).message })); };
   api.post('/research/:id/run', (c) => { const id = c.req.param('id'); if (engine.isRunning(id)) return c.json({ error: 'already running' }, 409); fire(id, () => engine.run(id)); return c.json({ started: true }); });
   api.post('/research/:id/resume', (c) => { const id = c.req.param('id'); if (engine.isRunning(id)) return c.json({ error: 'already running' }, 409); fire(id, () => engine.resume(id)); return c.json({ resumed: true }); });
+  api.post('/research/:id/prepare-publish', (c) => {
+    const id = c.req.param('id');
+    if (engine.isRunning(id)) return c.json({ error: '研究正在运行中 / already running' }, 409);
+    try {
+      const res = engine.preparePublishUpgrade(id);
+      fire(id, () => engine.run(id));
+      return c.json({ ...res, started: true });
+    } catch (e) { return err(c, e); }
+  });
   api.post('/research/:id/continue', async (c) => {
     const id = c.req.param('id');
     if (engine.isRunning(id)) return c.json({ error: 'already running' }, 409);

@@ -289,7 +289,7 @@ function ProgressView({ id, r, p, events, agent, reload, act, busy, onOpenChat }
 
           <aside className="flex flex-col gap-6">
             <StepModels id={id} r={r} stageKey={stageKey} reload={reload} />
-            {r.progress?.readiness && <PublishPanel id={id} r={r} />}
+            {r.progress?.readiness && <PublishPanel id={id} r={r} reload={reload} />}
             <StudySources id={id} />
             <StudyTeam id={id} r={r} reload={reload} />
             <section className="rounded-[14px] border border-line bg-panel p-5">
@@ -438,12 +438,28 @@ function SignificanceCard({ s }: { s: any }) {
   );
 }
 
-function PublishPanel({ id, r }: { id: string; r: any }) {
+function PublishPanel({ id, r, reload }: { id: string; r: any; reload: () => void }) {
   const { data: gh } = useResource<any>('/github/status', 0);
   const [branch, setBranch] = useState('main');
   const [state, setState] = useState<{ busy?: boolean; url?: string; pushedBranch?: string; err?: string }>({});
+  const [upBusy, setUpBusy] = useState(false);
+  const [upErr, setUpErr] = useState<string>();
   const target = gh ? `${gh.org}/${gh.prRepo}` : 'Math-Eray/001';
   const cleanBranch = branch.trim() || 'main';
+  const missingLean = !r.working?.formal?.verified;
+  const missingPdf = !r.working?.manuscript?.pdf;
+  const canUpgrade = !r.running && !!r.working?.selectedCandidate && (missingLean || missingPdf) && ['COMPLETED', 'READY_FOR_EXPORT', 'WAITING_FOR_HUMAN', 'PARTIAL_RESULT'].includes(r.state);
+  const upgradeForPublish = async () => {
+    const desc = missingLean
+      ? L('将保留当前已通过审稿的证明，直接切换为严格形式化模式，自动补跑 Lean 4 验证 → 重新生成含 Lean 证书的终版 PDF → 终审，完成后即可发布到 Zenodo。确认开始？', 'Keep the reviewed proof, switch to strict-formal mode, run Lean 4 verification, rebuild the final PDF with the Lean certificate, and re-run final review so it is ready for Zenodo. Start now?')
+      : L('重新生成终版论文 PDF 并完成终审，完成后即可发布到 Zenodo。确认开始？', 'Rebuild the final manuscript PDF and finish final review so it is ready for Zenodo. Start now?');
+    if (!confirm(desc)) return;
+    setUpBusy(true); setUpErr(undefined);
+    try {
+      await api(`/research/${id}/prepare-publish`, { method: 'POST' });
+      reload();
+    } catch (e) { setUpErr((e as Error).message); } finally { setUpBusy(false); }
+  };
   const pushBranch = async () => {
     if (!confirm(L(`把这项研究的成果包直接提交并推送到 ${target} 的 ${cleanBranch} 分支？`, `Commit and push this study's package directly to branch ${cleanBranch} of ${target}?`))) return;
     setState({ busy: true });
@@ -482,6 +498,20 @@ function PublishPanel({ id, r }: { id: string; r: any }) {
           )}
         </div>
         {state.err && <p className="mt-2 text-[12px] text-bad">{state.err}</p>}
+        {canUpgrade && (
+          <div className="mt-3 rounded-[10px] border border-line bg-panel-2 p-3">
+            <div className="text-[12px] font-medium text-ink">{L('想发 Zenodo？先一键补齐缺失项', 'Preparing for Zenodo? Fill missing checks')}</div>
+            <p className="mt-1 text-[11.5px] leading-relaxed text-ink-3">
+              {missingLean
+                ? L('当前缺少 Lean 4 形式化验证。点下面按钮会保留现有证明，自动补跑 Lean 4 机器验证并重新生成带证书的终版 PDF。', 'Lean 4 verification is missing. Click below to keep the existing proof, run Lean 4 verification, and rebuild the final PDF.')
+                : L('当前缺少终版 paper.pdf。点下面按钮自动重新编译终版论文。', 'Final paper.pdf is missing. Click below to rebuild it.')}
+            </p>
+            <Button className="mt-2" size="sm" variant="primary" disabled={upBusy} onClick={() => void upgradeForPublish()}>
+              {upBusy ? L('正在启动补齐…', 'Starting upgrade…') : missingLean ? L('为发 Zenodo 一键补齐 Lean 4 与终版 PDF', 'Upgrade for Zenodo (add Lean 4 & PDF)') : L('为发 Zenodo 补齐终版 PDF', 'Build final PDF for Zenodo')}
+            </Button>
+            {upErr && <p className="mt-1.5 text-[12px] text-bad">{upErr}</p>}
+          </div>
+        )}
         {r.state === 'COMPLETED' && (
           <ZenodoPublish id={id} title={r.title} defaultAbstract={r.manuscriptAbstract ?? ''} hasPdf={!!r.working?.manuscript?.pdf} />
         )}
