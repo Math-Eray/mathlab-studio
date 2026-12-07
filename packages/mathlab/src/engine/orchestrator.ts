@@ -495,15 +495,29 @@ export class ResearchEngine extends EventEmitter {
     const stripMainProof = (src: string) => {
       const idx = src.search(new RegExp(`\\btheorem\\s+${THEOREM_NAME}\\b`));
       if (idx < 0) return src.replace(/\s*:=\s*(?:by\b|sorry\b)[\s\S]*$/, '').trim();
-      return (src.slice(0, idx) + src.slice(idx).replace(/\s*:=[\s\S]*$/, '')).trim();
+      // Only strip an actual proof body (`:= by ...` or `:= sorry`), never `:=` inside `let ... :=` in the theorem type.
+      const tail = src.slice(idx).replace(/\s*:=\s*(?:by\b|sorry\b)[\s\S]*$/, '').trim();
+      return (src.slice(0, idx) + tail).trim();
     };
-    const statement = stripMainProof(value.leanStatement);
+    let statement = stripMainProof(value.leanStatement);
+    let usesMathlib = value.usesMathlib;
     // Independent alignment check: a different slot, fresh session, sees only the two statements.
     const aligner = this.slot(id, 'reviewer');
-    const actx = new ContextBuilder(this.config(id).budget.maxContextTokens)
-      .add('statement', this.research(id).statement)
-      .add('task', `Compare the natural-language statement above with this Lean 4 statement and decide whether they are mathematically equivalent:\n\n\`\`\`lean\n${statement}\n\`\`\``);
-    const { value: al } = await this.callModel(id, 'STATEMENT_ALIGNMENT', aligner, SYSTEM.aligner!, actx, AlignmentOutput, signal);
+    const runAlign = async (stmt: string) => {
+      const actx = new ContextBuilder(this.config(id).budget.maxContextTokens)
+        .add('statement', this.research(id).statement)
+        .add('task', `Compare the natural-language statement above with this Lean 4 statement and decide whether they are mathematically equivalent:\n\n\`\`\`lean\n${stmt}\n\`\`\``);
+      return (await this.callModel(id, 'STATEMENT_ALIGNMENT', aligner, SYSTEM.aligner!, actx, AlignmentOutput, signal)).value;
+    };
+    let al = await runAlign(statement);
+    if (!al.aligned || al.strengthRelation !== 'EQUIVALENT') {
+      // Auto-retry formalization once with the aligner's critique so the user is not forced to hand-edit Lean.
+      const retryCtx = this.baseContext(id, `Rewrite ONLY the Lean 4 theorem statement (no proof, ending before \`:=\`) for the ORIGINAL RESEARCH STATEMENT, starting with \`theorem ${THEOREM_NAME}\`. Avoid \`let ... :=\` inside the theorem type (put helper \`def\`s BEFORE \`theorem ${THEOREM_NAME}\`). Fix these alignment issues from the previous attempt:\n- ${al.differences.join('\n- ') || al.strengthRelation}`);
+      const retry = (await this.callModel(id, 'FORMALIZE_STATEMENT', formalizer, SYSTEM.formalizer!, retryCtx, StatementOnly, signal, { salt: 'retry-1' })).value;
+      statement = stripMainProof(retry.leanStatement);
+      usesMathlib = retry.usesMathlib;
+      al = await runAlign(statement);
+    }
     const checks: Array<{ check: string; equivalent: boolean; detail: string }> = [{ check: 'ai-comparison', equivalent: al.aligned && al.strengthRelation === 'EQUIVALENT', detail: `${al.strengthRelation}${al.differences.length ? `: ${al.differences.join('; ')}` : ''}` }];
     const other = (avoid: string[]) => this.slotsFor(id, 'solver').find((s) => !avoid.includes(s.provider)) ?? this.slotsFor(id, 'solver')[0] ?? formalizer;
     // Phase 4b: blind back-translation by a different model, compared with the original.
@@ -523,7 +537,7 @@ export class ResearchEngine extends EventEmitter {
       const second = other([formalizer.provider]);
       const { value: v2 } = await this.callModel(id, 'FORMALIZE_STATEMENT_2', second, SYSTEM.formalizer!, ctx, StatementOnly, signal, { freshSession: true });
       const statement2 = stripMainProof(v2.leanStatement);
-      const ml = mathlibStatus(); const useMl = (value.usesMathlib || v2.usesMathlib) && ml.ready;
+      const ml = mathlibStatus(); const useMl = (usesMathlib || v2.usesMathlib) && ml.ready;
       this.bumpTool(id);
       const eq = await this.tool(id, 'LEAN_EQUIVALENCE', { a: sha256(statement), b: sha256(statement2) }, () => checkEquivalence(statement, statement2, { workDir: join(this.research(id).workspace, 'formalization', 'equivalence'), trustedAxioms: cfg.trustedAxioms, allowMathlib: useMl, mathlib: ml, signal, imports: useMl ? 'import Mathlib' : undefined }), { output: (x) => ({ status: x.status, tactic: x.tactic ?? null }), ok: (x) => x.status === 'IDENTICAL' || x.status === 'PROVED_EQUIVALENT', evidence: 'formal' });
       independent = { statement: statement2, status: eq.status, tactic: eq.tactic };
@@ -535,7 +549,7 @@ export class ResearchEngine extends EventEmitter {
       }
     }
     const aligned = checks.every((c) => c.equivalent);
-    w.formal = { statement, hash: sha256(statement), aligned, usesMathlib: value.usesMathlib, alignment: { checks, basis: 'AI judgement (no person has confirmed the formal statement)' } };
+    w.formal = { statement, hash: sha256(statement), aligned, usesMathlib, alignment: { checks, basis: 'AI judgement (no person has confirmed the formal statement)' } };
     this.store.saveWorking(id, w);
     writeFileSync(join(this.research(id).workspace, 'formalization', 'statement.json'), JSON.stringify({ statement, alignment: al, checks, reverseTranslation: reverse ?? null, independent: independent ?? null, lockedAt: aligned ? nowIso() : null }, null, 2));
     this.event(id, 'formal.alignment', { aligned, checks });
