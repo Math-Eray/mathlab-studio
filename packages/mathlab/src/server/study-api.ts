@@ -72,6 +72,7 @@ export function mountStudyRoutes(api: Hono, engine: ResearchEngine): StudyChat {
           .replace(/<header[\s\S]*?<\/header>/gi, ' ')
           .replace(/<footer[\s\S]*?<\/footer>/gi, ' ')
           .replace(/<div[^>]*class="[^"]*ltx_TOC[^"]*"[^>]*>[\s\S]*?<\/div>/gi, ' ')
+          .replace(/<math\b[^>]*>[\s\S]*?<annotation[^>]*encoding="application\/x-tex"[^>]*>([\s\S]*?)<\/annotation>[\s\S]*?<\/math>/gi, ' $$$1$$ ')
           .replace(/<annotation[^>]*encoding="application\/x-tex"[^>]*>([\s\S]*?)<\/annotation>/gi, ' $$$1$$ ')
           .replace(/<[^>]+>/g, ' ')
           .replace(/&nbsp;/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&').replace(/&#x([0-9a-f]+);/gi, (_m, h) => String.fromCharCode(parseInt(h, 16)))
@@ -260,6 +261,7 @@ export function mountStudyRoutes(api: Hono, engine: ResearchEngine): StudyChat {
         });
       }
       for (const [idx, issue] of topBlocking.entries()) {
+        if (missingPaperIssue && issue.id === missingPaperIssue.id) continue;
         const loc = issue.location || issue.category;
         const recFix = !missingPaperIssue && idx === 0 && (criticals === 0 || (w.repairAttempts ?? 0) < 4);
         options.push({
