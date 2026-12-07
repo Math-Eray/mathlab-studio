@@ -12,6 +12,14 @@ import { L } from '../progress';
 import { go } from '../App';
 
 const DOMAINS: Array<[string, string, string]> = [['', '任意', 'Any'], ['number-theory', '数论', 'Number theory'], ['combinatorics', '组合', 'Combinatorics'], ['graph-theory', '图论', 'Graph theory'], ['algebra', '代数', 'Algebra'], ['analysis', '分析', 'Analysis'], ['geometry', '几何', 'Geometry'], ['probability', '概率', 'Probability'], ['logic', '逻辑与证明复杂度', 'Logic & proof complexity']];
+const DIFFICULTIES: Array<[string, string, string, string, string]> = [
+  ['single-gap', '1 · 单一缺口', '1 · Single gap', '一个未解决的引理或小界，最多 1 条新引理。', 'One unresolved lemma or small bound, with up to one new lemma.'],
+  ['short-proof', '2 · 短证明链', '2 · Short proof', '一个受限情形或参数，最多 2 条新引理。', 'A restricted case or parameter, with up to two new lemmas.'],
+  ['several-lemmas', '3 · 多步证明', '3 · Several steps', '最多 4 条相连引理，先做出可独立核验的部分结果。', 'Up to four linked lemmas and an independently checkable first result.'],
+  ['technical', '4 · 技术型', '4 · Technical', '最多 6 条新引理，可复用现成工具和范围明确的证书。', 'Up to six new lemmas, with existing tools and bounded certificates.'],
+  ['advanced', '5 · 进阶探索', '5 · Advanced', '最多 8 条新引理，要有独立可核验的首个成果。', 'Up to eight new lemmas and a separately checkable first result.'],
+];
+
 const REQ: Record<string, [string, string, Tone]> = { DRAFT: ['草稿', 'Draft', 'idle'], WAITING_MUSE: ['在等 Muse 回信', 'Waiting for Muse', 'run'], WAITING_MANUAL: ['等你把提示词交给 Muse', 'Waiting for you to hand it to Muse', 'warn'], RECEIVED: ['已收到', 'Received', 'ok'], IMPORTED: ['已导入候选', 'Candidates imported', 'ok'], INVALID: ['回复格式不对', 'Reply not in the requested format', 'bad'], FAILED: ['没发出去', 'Not sent', 'bad'], TIMEOUT: ['超时没回信', 'No reply (timed out)', 'warn'] };
 const LIT: Record<string, [string, string, Tone]> = { CONFIRMED_OPEN: ['有来源确认开放', 'Open per an identified source', 'ok'], APPARENTLY_OPEN: ['有限检索未见解决', 'Apparently open (limited search)', 'run'], PARTIALLY_SOLVED: ['已有部分结果', 'Partially solved', 'warn'], ALREADY_SOLVED: ['已被解决', 'Already solved', 'bad'], UNKNOWN: ['未能检索', 'Unknown', 'idle'] };
 const CAND: Record<string, [string, string]> = { PROPOSED: ['待核查', 'To check'], VERIFYING: ['核查中', 'Checking'], VERIFIED: ['已核查', 'Checked'], REJECTED: ['已拒绝', 'Rejected'], STARTED: ['已开始研究', 'Research started'], INVESTIGATE: ['进一步调查', 'Investigating'] };
@@ -21,7 +29,7 @@ const CRIT: Array<[string, string, string]> = [['value', '研究价值', 'Resear
 export function DiscoverResearch({ requestId }: { requestId?: string }) {
   const { data: reqs, reload } = useResource<any[]>('/discovery/requests', 15000);
   const { data: probs } = useResource<any>('/discovery/problems', 0);
-  const [cfg, setCfg] = useState({ automatic: false, domain: '', difficulty: 'any', preference: 'balanced', lean: true, originality: 'balanced', count: 6, budgetCalls: 200, autoSelect: false });
+  const [cfg, setCfg] = useState({ automatic: false, domain: '', difficulty: 'single-gap', preference: 'balanced', lean: true, originality: 'balanced', count: 6, budgetCalls: 200, autoSelect: false });
   const [busy, setBusy] = useState(false); const [err, setErr] = useState<string>();
   const send = async () => {
     setBusy(true); setErr(undefined);
@@ -47,7 +55,16 @@ export function DiscoverResearch({ requestId }: { requestId?: string }) {
           <section className="flex flex-col gap-4 self-start rounded-[14px] border border-line bg-panel p-5">
             <label className="flex items-start gap-3"><input type="checkbox" className="mt-1 accent-[var(--ink)]" checked={cfg.automatic} onChange={(e) => setCfg({ ...cfg, automatic: e.target.checked })} /><span><span className="block text-[13.5px] font-medium text-ink">{L('自动发现', 'Automatic discovery')}</span><span className="block text-[12.5px] text-ink-2">{L('不用给问题，也不限领域，让 Muse 结合经验自己选。', 'No problem or domain needed; Muse chooses using MathLab’s experience.')}</span></span></label>
             {!cfg.automatic && <div className="flex flex-col gap-1.5"><span className="text-[12.5px] text-ink-2">{L('领域', 'Domain')}</span><SelectMenu ariaLabel={L('领域', 'Domain')} value={cfg.domain} options={DOMAINS.map(([v, zh, en]) => ({ value: v, label: L(zh, en) }))} onChange={(v) => setCfg({ ...cfg, domain: v })} /></div>}
-            <div className="flex flex-col gap-1.5"><span className="text-[12.5px] text-ink-2">{L('难度', 'Difficulty')}</span>{seg('difficulty', [['any', '不限', 'Any'], ['low', '低', 'Low'], ['medium', '中', 'Medium'], ['high', '高', 'High']])}</div>
+            <div className="flex flex-col gap-1.5">
+              <span className="text-[12.5px] text-ink-2">{L('研究难度', 'Research difficulty')}</span>
+              <SelectMenu ariaLabel={L('研究难度', 'Research difficulty')} value={cfg.difficulty}
+                options={DIFFICULTIES.map(([value, zh, en]) => ({ value, label: L(zh, en) }))}
+                onChange={(difficulty) => setCfg({ ...cfg, difficulty })} />
+              {DIFFICULTIES.filter(([key]) => key === cfg.difficulty).map(([key, , , zh, en]) => (
+                <p className="text-[12px] leading-relaxed text-ink-3" key={key}>{L(zh, en)}</p>
+              ))}
+              <p className="text-[12px] leading-relaxed text-ink-2">{L('各档都要有可追溯的文献缺口和可核验的首个成果。', 'Every tier requires a traceable literature gap and a checkable first result.')}</p>
+            </div>
             <div className="flex flex-col gap-1.5"><span className="text-[12.5px] text-ink-2">{L('偏好', 'Preference')}</span>{seg('preference', [['balanced', '均衡', 'Balanced'], ['theory', '理论证明', 'Proofs'], ['computation', '计算数学', 'Computation']])}</div>
             <div className="flex flex-col gap-1.5"><span className="text-[12.5px] text-ink-2">{L('问题来源', 'Kind of problem')}</span>{seg('originality', [['balanced', '都可以', 'Either'], ['original', '原创猜想', 'Original'], ['extensions', '已有结果的推广', 'Extensions']])}</div>
             <label className="flex items-center gap-2 text-[13px] text-ink"><input type="checkbox" className="accent-[var(--ink)]" checked={cfg.lean} onChange={(e) => setCfg({ ...cfg, lean: e.target.checked })} />{L('优先能用 Lean 形式化的', 'Prefer Lean-formalizable problems')}</label>
@@ -55,7 +72,7 @@ export function DiscoverResearch({ requestId }: { requestId?: string }) {
               <label className="flex flex-col gap-1.5"><span className="text-[12.5px] text-ink-2">{L('候选数', 'Candidates')}</span><input type="number" min={1} max={15} className={cn(fieldClass, 'mono')} value={cfg.count} onChange={(e) => setCfg({ ...cfg, count: Number(e.target.value) })} /></label>
               <label className="flex flex-col gap-1.5"><span className="text-[12.5px] text-ink-2">{L('每题预算（调用）', 'Budget (calls)')}</span><input type="number" min={10} max={2000} className={cn(fieldClass, 'mono')} value={cfg.budgetCalls} onChange={(e) => setCfg({ ...cfg, budgetCalls: Number(e.target.value) })} /></label>
             </div>
-            <label className="flex items-start gap-3 rounded-[10px] border border-dashed border-line-strong p-3"><input type="checkbox" className="mt-1 accent-[var(--ink)]" checked={cfg.autoSelect} onChange={(e) => setCfg({ ...cfg, autoSelect: e.target.checked })} /><span><span className="block text-[13px] font-medium text-ink">{L('自动选择并开始', 'Auto select and start')}</span><span className="block text-[12px] leading-relaxed text-ink-2">{L('核查完后自动开始得分最高、且没被解决的候选，预算按上面的设置。不会因此自动发布任何东西。', 'After checking, starts the top-ranked candidate that is not already solved, within the budget above. Nothing is published because of it.')}</span></span></label>
+            <label className="flex items-start gap-3 rounded-[10px] border border-dashed border-line-strong p-3"><input type="checkbox" className="mt-1 accent-[var(--ink)]" checked={cfg.autoSelect} onChange={(e) => setCfg({ ...cfg, autoSelect: e.target.checked })} /><span><span className="block text-[13px] font-medium text-ink">{L('自动选择并开始', 'Auto select and start')}</span><span className="block text-[12px] leading-relaxed text-ink-2">{L('自动开始通过筛选、且有开放问题索引或文献部分结果支持的候选。', 'Starts a screened candidate with support from an open-problem index or reported partial results.')}</span></span></label>
             <Button variant="primary" disabled={busy} onClick={() => void send()}>{L('发给 Muse', 'Send to Muse')}</Button>
             {err && <p className="text-[12.5px] text-bad">{err}</p>}
           </section>
@@ -82,16 +99,23 @@ export function DiscoverResearch({ requestId }: { requestId?: string }) {
 }
 
 function RequestDetail({ id, onChange }: { id: string; onChange: () => void }) {
-  const { data, reload } = useResource<any>(`/discovery/requests/${id}`, 0);
-  const [answer, setAnswer] = useState(''); const [prompt, setPrompt] = useState<string>();
   const [busy, setBusy] = useState<string>(); const [msg, setMsg] = useState<{ tone: Tone; text: string }>();
+  const { data, reload } = useResource<any>(`/discovery/requests/${id}`, busy === 'verify' ? 1500 : 0);
+  const [answer, setAnswer] = useState(''); const [prompt, setPrompt] = useState<string>();
   const [open, setOpen] = useState<string>();
   const req = data?.request;
+  const hasVerifying = ((data?.candidates ?? []) as any[]).some((c) => c.status === 'VERIFYING');
+  useEffect(() => { if (!hasVerifying) return; const h = setInterval(reload, 1500); return () => clearInterval(h); }, [hasVerifying, reload]);
   useEffect(() => { if (req?.status !== 'WAITING_MUSE') return; const h = setInterval(() => void api(`/discovery/requests/${id}/poll`, { json: {} }).then(() => { reload(); onChange(); }), 60_000); return () => clearInterval(h); }, [req?.status, id, reload, onChange]);
   const act = async (name: string, fn: () => Promise<unknown>) => { setBusy(name); setMsg(undefined); try { await fn(); reload(); onChange(); } catch (e) { setMsg({ tone: 'bad', text: (e as Error).message }); } finally { setBusy(undefined); } };
   if (!req) return null;
   const cands = data.candidates as any[];
   const proposed = cands.filter((c) => c.status === 'PROPOSED').length;
+  const verifyingList = cands.filter((c) => c.status === 'VERIFYING');
+  const checkedCount = cands.filter((c) => !['PROPOSED', 'VERIFYING'].includes(c.status)).length;
+  const isChecking = busy === 'verify' || verifyingList.length > 0;
+  const checkPct = cands.length ? Math.round((checkedCount / cands.length) * 100) : 0;
+  const activeChecking = verifyingList[0] ?? cands.find((c) => c.status === 'PROPOSED');
 
   return (
     <div className="mt-8">
@@ -115,19 +139,40 @@ function RequestDetail({ id, onChange }: { id: string; onChange: () => void }) {
             <h3 className="display text-[24px] text-ink">{L('候选问题', 'Candidates')}</h3>
             {proposed > 0 && <Button variant="primary" size="sm" disabled={!!busy} onClick={() => void act('verify', async () => { const r = await api(`/discovery/requests/${id}/verify`, { json: {} }); if (r.autoSelect) setMsg({ tone: 'ok', text: r.autoSelect.reason }); })}><Search size={13} />{busy === 'verify' ? L('正在查文献…', 'Checking the literature…') : L(`查文献、看前人进展并排序（${proposed}）`, `Check literature & prior work, rank (${proposed})`)}</Button>}
           </div>
+          {isChecking && (
+            <div className="mt-3 rounded-[12px] border border-line bg-panel px-4 py-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[12.5px]">
+                <span className="flex items-center gap-2 font-medium text-ink">
+                  <span className="breathe inline-block size-[7px] rounded-full bg-run" />
+                  {L(`正在核查文献与前人进展：已完成 ${checkedCount} / ${cands.length} 个`, `Checking literature & prior work: ${checkedCount} / ${cands.length} done`)}
+                </span>
+                <span className="mono text-[11.5px] text-ink-3">{checkPct}%</span>
+              </div>
+              <div className="mt-2 h-[6px] w-full overflow-hidden rounded-full bg-panel-2">
+                <div className="h-full rounded-full bg-accent transition-all duration-500" style={{ width: `${Math.max(8, checkPct)}%` }} />
+              </div>
+              {activeChecking && (
+                <p className="mt-1.5 truncate text-[12px] text-ink-3">
+                  {L('当前核查：', 'Currently checking: ')}{activeChecking.candidate?.translations?.[L('zh', 'en')]?.title ?? activeChecking.candidate?.title}
+                </p>
+              )}
+            </div>
+          )}
           <ol className="mt-3 overflow-hidden rounded-[14px] border border-line bg-panel">
             {cands.map((c, i) => {
               const lit = c.lit_status ? LIT[c.lit_status] : null;
+              const display = c.candidate.translations?.[L('zh', 'en')] ?? c.candidate;
+              const tier = DIFFICULTIES.find(([key]) => key === data?.request.config.difficulty);
               return (
                 <li key={c.id} className={cn('flex gap-5 px-5 py-5 max-[720px]:flex-col', i > 0 && 'border-t border-line', c.status === 'REJECTED' && 'opacity-60')}>
                   <span className="display w-[40px] shrink-0 text-[30px] leading-none text-ink-3">{i + 1}</span>
                   <div className="min-w-0 flex-1">
-                    <div className="text-[15.5px] font-semibold leading-snug text-ink"><Tex>{c.candidate.title}</Tex></div>
-                    <div className="mt-1 line-clamp-3 text-[13.5px] leading-relaxed text-ink-2"><Tex>{c.candidate.statement}</Tex></div>
+                    <div className="text-[15.5px] font-semibold leading-snug text-ink"><Tex>{display.title ?? c.candidate.title}</Tex></div>
+                    <div className="mt-1 line-clamp-3 text-[13.5px] leading-relaxed text-ink-2"><Tex>{display.statement}</Tex></div>
                     <div className="mt-3 flex flex-wrap items-center gap-2">
                       {lit && <Badge tone={lit[2]}>{L(lit[0], lit[1])}</Badge>}
                       <Badge>{L(CAND[c.status]?.[0] ?? c.status, CAND[c.status]?.[1] ?? c.status)}</Badge>
-                      <Badge>{L('难度 ', 'difficulty ')}{c.candidate.difficulty}</Badge>
+                      <Badge>{tier ? L(tier[1], tier[2]) : L('旧难度 ', 'Legacy difficulty ') + c.candidate.difficulty}</Badge>
                       {c.total != null && (
                         <span
                           className="ml-1 inline-flex items-center gap-2 text-[12px] text-ink-3"
@@ -141,12 +186,19 @@ function RequestDetail({ id, onChange }: { id: string; onChange: () => void }) {
                     </div>
                     {c.reject_reason && <p className="mt-2 text-[12.5px] text-ink-3">{c.reject_reason}</p>}
                     <div className="mt-3 flex flex-wrap gap-2">
-                      {c.status !== 'STARTED' && c.status !== 'REJECTED' && c.status !== 'PROPOSED' && (
+                      {c.status === 'VERIFIED' && (
                         <Button size="sm" variant="primary" disabled={!!busy} onClick={() => void act(`start_${c.id}`, async () => {
                           const r = await api<any>(`/discovery/candidates/${c.id}/start`, { json: { force: false } });
                           if (r?.duplicateOf) setOpen(c.id);
                           else if (r?.researchId) go(`r/${r.researchId}`);
-                        })}>{busy === `start_${c.id}` ? L('正在创建…', 'Starting…') : L('开始研究', 'Start research')}</Button>
+                        })}>{busy === `start_${c.id}` ? L('正在创建…', 'Starting…') : c.lit_status === 'PARTIALLY_SOLVED' ? L('基于部分结果继续研究', 'Continue from partial results') : L('开始研究', 'Start research')}</Button>
+                      )}
+                      {c.status === 'NEEDS_INVESTIGATION' && c.lit_status !== 'ALREADY_SOLVED' && (
+                        <Button size="sm" variant="outline" disabled={!!busy} onClick={() => void act(`start_${c.id}`, async () => {
+                          const r = await api<any>(`/discovery/candidates/${c.id}/start`, { json: { force: true } });
+                          if (r?.duplicateOf) setOpen(c.id);
+                          else if (r?.researchId) go(`r/${r.researchId}`);
+                        })}>{busy === `start_${c.id}` ? L('正在创建…', 'Starting…') : c.lit_status === 'PARTIALLY_SOLVED' ? L('仍然基于部分结果开始', 'Start from partial results anyway') : L('仍然开始研究', 'Start anyway')}</Button>
                       )}
                       <Button size="sm" variant="outline" onClick={() => setOpen(c.id)}>{L('看依据与前人进展', 'Evidence & prior work')}</Button>
                       {c.status === 'STARTED' && c.research_id && <Button size="sm" variant="outline" onClick={() => go(`r/${c.research_id}`)}>{L('打开研究', 'Open study')}</Button>}
@@ -180,7 +232,24 @@ function CandidateDrawer({ id, onClose, onDone, weights }: { id?: string; onClos
     <Drawer open={!!id} onClose={onClose} title={k ? <Tex>{k.title}</Tex> : '…'} width={560}>
       {k && (
         <div className="flex flex-col gap-5 text-[13.5px]">
-          <div className="leading-relaxed text-ink"><Tex>{k.statement}</Tex></div>
+          <div className="space-y-3 [overflow-wrap:anywhere]">
+            {k.translations?.zh && <div><span className="text-[12px] text-ink-3">中文</span><p className="text-ink"><Tex>{k.translations.zh.statement}</Tex></p></div>}
+            <div>{k.translations?.zh && <span className="text-[12px] text-ink-3">English</span>}<p className="text-ink"><Tex>{k.translations?.en?.statement ?? k.statement}</Tex></p></div>
+          </div>
+          {k.researchGap && k.boundedRoute && <section className="rounded-[10px] border border-line bg-panel-2 p-3 [overflow-wrap:anywhere]">
+            <h4 className="font-semibold text-ink">{L('开放缺口和第一步', 'Open gap and first step')}</h4>
+            <dl className="mt-2 space-y-2">
+              {[
+                [L('文献已做到', 'Known boundary'), `${k.researchGap.knownBoundary} (${k.researchGap.locator})`],
+                [L('待证命题', 'Missing result'), k.researchGap.missingResult],
+                [L('为什么不能直接推出', 'Why this does not follow directly'), k.researchGap.whyNotImplied],
+                [L('首个结果', 'First result'), k.boundedRoute.firstResult],
+                [L('尝试路线', 'Proof attempt'), k.boundedRoute.proofSketch],
+                [L('验收条件', 'Acceptance criterion'), k.boundedRoute.acceptanceCheck],
+              ].map(([label, content]) => <div key={label}><dt className="text-[12px] font-medium text-ink-3">{label}</dt><dd className="text-ink-2"><Tex>{content}</Tex></dd></div>)}
+            </dl>
+            <p className="mt-2 text-[12px] text-ink-3">{L(`Muse 估计首步需 ${k.researchGap.initialCalls} 次调用、工具运行 ${k.researchGap.toolMinutes} 分钟。`, `Muse estimates ${k.researchGap.initialCalls} calls and ${k.researchGap.toolMinutes} tool minutes for the first result.`)}</p>
+          </section>}
           <div className="text-[12.5px] text-ink-2">{L('来源：', 'Source: ')}{k.source.title}{k.source.doi ? ` · doi:${k.source.doi}` : ''}{k.source.arxiv ? ` · arXiv:${k.source.arxiv}` : ''}</div>
           {pw && (
             <section>
@@ -216,7 +285,7 @@ function CandidateDrawer({ id, onClose, onDone, weights }: { id?: string; onClos
           {c.status !== 'STARTED' && c.status !== 'REJECTED' && (
             <div className="flex flex-col gap-2 border-t border-line pt-4">
               <div className="flex flex-wrap gap-2">
-                <Button variant="primary" disabled={busy || c.status === 'PROPOSED'} onClick={() => void start(false)}>{L('开始研究', 'Start research')}</Button>
+                <Button variant="primary" disabled={busy || (c.status !== 'VERIFIED' && c.status !== 'NEEDS_INVESTIGATION') || c.lit_status === 'ALREADY_SOLVED'} onClick={() => void start(c.status === 'NEEDS_INVESTIGATION')}>{c.lit_status === 'PARTIALLY_SOLVED' ? L('基于部分结果继续研究', 'Continue from partial results') : c.status === 'NEEDS_INVESTIGATION' ? L('仍然开始研究', 'Start anyway') : L('开始研究', 'Start research')}</Button>
                 <Button variant="outline" disabled={busy} onClick={() => void act(() => api(`/discovery/candidates/${id}/investigate`, { json: { note: 'requested by user' } }))}>{L('再查一遍', 'Investigate further')}</Button>
               </div>
               {c.status === 'PROPOSED' && <p className="text-[12px] text-ink-3">{L('先查文献再开始。', 'Check the literature first.')}</p>}

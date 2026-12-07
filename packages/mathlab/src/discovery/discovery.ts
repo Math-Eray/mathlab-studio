@@ -1,3 +1,4 @@
+import { StatementTranslations, readStatementTranslations, writeStatementTranslations } from '../memory/statement-translations.ts';
 /**
  * Muse Research Discovery: ask the user's real Muse agent (existing email bridge, or the manual handoff when the bridge
  * is off) for open research problems, validate the structured answer, check each candidate independently against the
@@ -30,17 +31,84 @@ export const Candidate = z.object({
   potentialContribution: z.string().min(3), techniques: z.array(z.string()).default([]), initialLemmas: z.array(z.string()).default([]), obstacles: z.array(z.string()).default([]),
   priorAttempts: z.array(z.string()).default([]), experienceIds: z.array(z.string()).default([]),
   difficulty: z.enum(['low', 'medium', 'high', 'very-high']), computation: z.enum(['none', 'light', 'moderate', 'heavy']), formalization: z.enum(['easy', 'moderate', 'hard', 'infeasible']),
+  boundedRoute: z.object({
+    firstResult: z.string().trim().min(12).max(800),
+    proofSketch: z.string().trim().min(30).max(2000),
+    acceptanceCheck: z.string().trim().min(12).max(800),
+    maxCases: z.number().int().nonnegative(),
+  }).optional(),
+  translations: StatementTranslations.optional(),
+  researchGap: z.object({
+    locator: z.string().trim().min(3).max(300),
+    knownBoundary: z.string().trim().min(20).max(1400),
+    missingResult: z.string().trim().min(20).max(1400),
+    whyNotImplied: z.string().trim().min(20).max(1400),
+    initialCalls: z.number().int().min(1).max(2000),
+    toolMinutes: z.number().int().min(0).max(120),
+    openQuote: z.string().trim().min(25).max(400).optional(),
+    screeningQueries: z.array(z.string().trim().min(8).max(180)).length(3).optional(),
+    indexId: z.string().trim().min(1).max(200).optional(),
+  }).optional(),
   novelty: z.string().min(2), confidence: z.number().min(0).max(1), uncertainties: z.array(z.string()).default([]), references: z.array(Ref).default([]),
 });
 export type Candidate = z.infer<typeof Candidate>;
-export const DiscoveryAnswer = z.object({ candidates: z.array(z.unknown()).min(1).max(30) });
+export const DiscoveryAnswer = z.object({ candidates: z.array(z.unknown()).max(30) });
+
+const ResearchDifficulty = z.enum(['single-gap', 'short-proof', 'several-lemmas', 'technical', 'advanced']);
+const RESEARCH_SCOPE = {
+  'single-gap': { lemmas: 1, cases: 100, calls: 6, toolMinutes: 2, description: 'one missing lemma or one small, genuinely new bound' },
+  'short-proof': { lemmas: 2, cases: 1_000, calls: 10, toolMinutes: 5, description: 'a short proof chain for a restricted family or one parameter' },
+  'several-lemmas': { lemmas: 4, cases: 10_000, calls: 16, toolMinutes: 15, description: 'several linked lemmas with an independently useful first result' },
+  technical: { lemmas: 6, cases: 50_000, calls: 24, toolMinutes: 30, description: 'a technical argument reusing existing results or a bounded certificate' },
+  advanced: { lemmas: 8, cases: 100_000, calls: 32, toolMinutes: 60, description: 'a challenging scoped extension with a separately verifiable first result' },
+} as const;
 
 export const DiscoveryConfig = z.object({
-  domain: z.string().optional(), difficulty: z.enum(['any', 'low', 'medium', 'high']).default('any'), budgetCalls: z.number().int().min(10).max(2000).default(200),
+  domain: z.string().optional(), difficulty: z.union([ResearchDifficulty, z.enum(['any', 'low', 'medium', 'high'])]).default('any'), budgetCalls: z.number().int().min(10).max(2000).default(200),
   preference: z.enum(['balanced', 'theory', 'computation']).default('balanced'), lean: z.boolean().default(true), originality: z.enum(['balanced', 'original', 'extensions']).default('balanced'),
   count: z.number().int().min(1).max(15).default(6), automatic: z.boolean().default(false), autoSelect: z.boolean().default(false), timeoutHours: z.number().min(1).max(720).default(72),
 });
 export type DiscoveryConfig = z.infer<typeof DiscoveryConfig>;
+function researchScope(config: DiscoveryConfig) {
+  const tier = ResearchDifficulty.safeParse(config.difficulty);
+  return tier.success ? RESEARCH_SCOPE[tier.data] : undefined;
+}
+
+function researchScopeBlock(candidate: Candidate, config: DiscoveryConfig): string | null {
+  const scope = researchScope(config);
+  if (!scope) return lowDifficultyBlock(candidate, config);
+  const route = candidate.boundedRoute;
+  const gap = candidate.researchGap;
+  if (!candidate.translations?.zh) return 'Provide the Chinese translation of the proposed English statement.';
+  if (!route || !gap) return 'An identified research gap and a concrete first proof attempt are required.';
+  if (new Set((gap.screeningQueries ?? []).map((query) => query.toLowerCase().replace(/\s+/g, ' '))).size < 3) {
+    return 'Provide three distinct search queries covering the exact claim, an equivalent formulation, and a stronger theorem.';
+  }
+  if (scope.lemmas <= 2 && ['high', 'very-high'].includes(candidate.difficulty)) return 'The declared proof difficulty exceeds this tier.';
+  if (config.lean && (candidate.formalization === 'infeasible' || scope.lemmas === 1 && candidate.formalization !== 'easy')) return 'The proposed Lean route exceeds this tier.';
+  if (candidate.initialLemmas.length > scope.lemmas) return `This tier permits at most ${scope.lemmas} new supporting lemmas.`;
+  if ((scope.lemmas <= 2 && !['none', 'light'].includes(candidate.computation)) || candidate.computation === 'heavy') return 'The proposed computation exceeds this research tier.';
+  if (route.maxCases > scope.cases || (candidate.computation === 'none' ? route.maxCases !== 0 : route.maxCases === 0)) {
+    return `The declared computation must match the requested tier and cover at most ${scope.cases.toLocaleString('en-US')} cases.`;
+  }
+  if (gap.initialCalls > Math.min(scope.calls, config.budgetCalls) || gap.toolMinutes > scope.toolMinutes) return 'The first verifiable result exceeds the call or compute budget for this tier.';
+  return null;
+}
+
+function lowDifficultyBlock(candidate: Candidate, config: DiscoveryConfig): string | null {
+  if (config.difficulty !== 'low') return null;
+  if (candidate.difficulty !== 'low') return 'Low difficulty requires a scoped, low-difficulty result.';
+  if (candidate.computation !== 'none' && candidate.computation !== 'light') return 'Low difficulty requires no computation or a small bounded check.';
+  if (config.lean && candidate.formalization !== 'easy') return 'Low difficulty with Lean enabled requires a short formalization route.';
+  if (candidate.initialLemmas.length > 1) return 'Low difficulty accepts at most one new supporting lemma.';
+  const route = candidate.boundedRoute;
+  if (!route) return 'Low difficulty requires a first result, a concrete proof sketch, and a checkable acceptance criterion.';
+  if (route.maxCases > 100 || (candidate.computation === 'none' ? route.maxCases !== 0 : route.maxCases === 0)) {
+    return 'The declared computation must match the route and cover at most 100 cases.';
+  }
+  return null;
+}
+
 export const DEFAULT_WEIGHTS = { value: 0.25, compatibility: 0.25, feasibility: 0.2, originality: 0.15, formal: 0.1, compute: 0.05 };
 export type Weights = typeof DEFAULT_WEIGHTS;
 
@@ -67,7 +135,17 @@ export class MuseDiscovery {
   request(id: string): Row | undefined { return this.store.get('SELECT * FROM discovery_requests WHERE id = ?', id); }
   candidates(requestId?: string): Array<Row & { candidate: Candidate; prior: PriorWork | null; scores: Record<string, { score: number; why: string }> | null }> {
     const rows = requestId ? this.store.all<Row>('SELECT * FROM discovery_candidates WHERE request_id = ? ORDER BY total DESC, created_at', requestId) : this.store.all<Row>('SELECT * FROM discovery_candidates ORDER BY created_at DESC LIMIT 200');
-    return rows.map((r) => ({ ...r, candidate: JSON.parse(String(r.json)), prior: r.prior_json ? JSON.parse(String(r.prior_json)) : null, scores: r.scores_json ? JSON.parse(String(r.scores_json)) : null }));
+    return rows.map((r) => {
+      const linked = r.research_id ? this.store.get<{ id: string; statement_hash: string }>('SELECT id, statement_hash FROM research WHERE id = ?', r.research_id) : undefined;
+      const audit = linked ? this.engine.working(linked.id).novelty : undefined;
+      const candidate = JSON.parse(String(r.json)) as Candidate;
+      if (linked) candidate.translations = { ...candidate.translations, ...readStatementTranslations(this.store, linked.id, linked.statement_hash) };
+      const known = !!audit?.classes.length && audit.classes.every((item) => /:(KNOWN|IMPLIED_BY_KNOWN_RESULT)$/.test(item));
+      const prior = r.prior_json ? JSON.parse(String(r.prior_json)) as PriorWork : null;
+      return { ...r, lit_status: known ? 'ALREADY_SOLVED' : r.lit_status, candidate,
+        prior: known && prior ? { ...prior, status: 'ALREADY_SOLVED' as const, statusReason: 'The linked study’s later novelty audit classified the result as known or implied by a known theorem.' } : prior,
+        scores: r.scores_json ? JSON.parse(String(r.scores_json)) : null };
+    });
   }
   private setReq(id: string, patch: Record<string, unknown>) { const k = Object.keys(patch); this.store.run(`UPDATE discovery_requests SET ${k.map((x) => `${x} = ?`).join(', ')}, updated_at = ? WHERE id = ?`, ...k.map((x) => patch[x] as never), nowIso(), id); }
   private setCand(id: string, patch: Record<string, unknown>) { const k = Object.keys(patch); this.store.run(`UPDATE discovery_candidates SET ${k.map((x) => `${x} = ?`).join(', ')}, updated_at = ? WHERE id = ?`, ...k.map((x) => patch[x] as never), nowIso(), id); }
@@ -86,6 +164,7 @@ export class MuseDiscovery {
   }
 
   buildRequest(cfg: DiscoveryConfig, attempt = 1): { system: string; prompt: string; jsonSchema: Record<string, unknown> } {
+    const scope = researchScope(cfg);
     const existing = this.store.all<{ title: string }>('SELECT title FROM research ORDER BY updated_at DESC LIMIT 40').map((r) => r.title);
     const rejected = this.store.all<{ title: string; reason: string }>("SELECT title, reason FROM discovery_memory WHERE kind IN ('rejected','solved-in-literature') ORDER BY created_at DESC LIMIT 20");
     const hints = searchProblems(this.store, { domain: cfg.domain, status: 'OPEN', limit: 12 });
@@ -94,12 +173,17 @@ export class MuseDiscovery {
       `Find ${cfg.count} candidate research problems for MathLab Studio (attempt ${attempt}).`,
       cfg.automatic ? 'Choose the domains yourself, guided by the experience summary below.' : `Preferred domain: ${cfg.domain ?? 'any'}.`,
       `Difficulty: ${cfg.difficulty}. Budget: about ${cfg.budgetCalls} model calls per problem. Preference: ${cfg.preference === 'theory' ? 'theoretical proofs' : cfg.preference === 'computation' ? 'computational mathematics / computer-assisted proofs' : 'balanced'}. Lean formalization: ${cfg.lean ? 'preferred' : 'not required'}. ${cfg.originality === 'original' ? 'Prefer original open conjectures.' : cfg.originality === 'extensions' ? 'Prefer meaningful extensions of established results.' : ''}`,
-      'Look for: open conjectures; unsolved OEIS problems; open problems stated in published papers; incomplete classifications; promising extensions of established theorems; problems suited to computer-assisted proof or Lean formalization; questions related to the experience below.',
+      scope ? `Research tier: ${scope.description}. At most ${scope.lemmas} new supporting lemmas and ${scope.cases} total computational cases. Budget for the first result: at most ${Math.min(scope.calls, cfg.budgetCalls)} model calls and ${scope.toolMinutes} tool minutes. Report realistic estimates and return fewer candidates if necessary.` : '',
+      scope ? 'Select only a precise conjecture, new bound, or nontrivial extension that closes a specific unresolved gap. Exclude textbook or contest exercises, direct consequences or specializations of known theorems, brute-force enumerations with no mathematical payoff, and famous open problems with no concrete route. Check stronger theorems and alternative formulations for implication, not just the title. Search for a proof or counterexample before proposing; never imply that no result exists just because a search found none.' : '',
+      scope ? 'Use two screening passes before returning anything. First, search the exact claim, an equivalent formulation, and the strongest known theorem that might imply it. Record those three queries in researchGap.screeningQueries. Second, try to rule out the proposed novelty by applying the stronger theorem and testing a minimal counterexample, then show what survives. Quote one short sentence verbatim from the cited primary abstract explicitly stating the exact gap remains open in researchGap.openQuote, unless the indexed OPEN statement is an exact match. A related partial result without an explicit open statement is insufficient. If nothing survives, return { "candidates": [] }.' : '',
+      scope ? 'Use English for title and statement. Also supply translations.zh with the Chinese title and statement. Preserve notation, assumptions, quantifiers, and bounds exactly in the translation.' : '',
+      scope ? 'For every proposal fill researchGap: locator (theorem, section, page, or problem number in source), knownBoundary (what that source actually establishes), missingResult (the exact open mathematical claim), whyNotImplied (which assumption or bound prevents deriving this from known results), initialCalls, toolMinutes, and optionally indexId for the exact same open statement. Give source DOI or arXiv ID unless it is the exact indexed problem. Fill boundedRoute with the first independently checkable result, the actual approach and the acceptance check, plus 0 cases for analytic proofs or the total number of computational cases for the full conjecture.' : '',
+      cfg.difficulty === 'low' ? 'Propose only narrow research results whose full stated scope has a concrete proof route. Prefer a single proposition from an elementary case split, direct induction, a short algebraic identity, or a one-parameter restriction of a cited result. At most one new supporting lemma. The small proposition itself is the paper target. Avoid classification programs, new infrastructure and multiple independent proof obligations. Fill boundedRoute with the first result, an actual derivation sketch, an executable or independently checkable acceptance criterion, and the total number of cases needed (0 for a purely analytic proof; at most 100 otherwise). Do not propose a global conjecture with a small experiment as its only route. Return fewer candidates if needed.' : scope ? '' : 'Look for: open conjectures; unsolved OEIS problems; open problems stated in published papers; incomplete classifications; promising extensions of established theorems; problems suited to computer-assisted proof or Lean formalization; questions related to the experience below.',
       'For each candidate also say how far others have got (knownResults, priorAttempts with citations) and give alternative names of the problem.',
       '', 'MathLab experience summary (research data):', this.experienceSummary(cfg.domain),
       '', `Avoid duplicates of existing studies: ${existing.join(' | ') || 'none'}`,
       rejected.length ? `Previously rejected (do not propose again): ${rejected.map((r) => `${r.title} — ${r.reason}`).join(' | ')}` : '',
-      hints.length ? `\nOpen problems listed by google-deepmind/formal-conjectures (Apache-2.0) that may help (verify independently): ${hints.map((h) => `${h.title} [${h.path}]`).join(' | ')}` : '',
+      cfg.difficulty !== 'low' && hints.length ? `\nOpen problems listed by google-deepmind/formal-conjectures (Apache-2.0) that may help (verify independently): ${hints.map((h) => `${h.title} [${h.path}]`).join(' | ')}` : '',
     ].filter(Boolean).join('\n');
     return { system, prompt, jsonSchema: z.toJSONSchema(z.object({ candidates: z.array(Candidate) }), { target: 'draft-7' }) as Record<string, unknown> };
   }
@@ -162,6 +246,10 @@ export class MuseDiscovery {
     if (typeof raw === 'string') { try { const m = /```(?:json)?\s*([\s\S]*?)```/.exec(raw); data = JSON.parse(m ? m[1]! : raw); } catch { data = null; } }
     const top = DiscoveryAnswer.safeParse(data);
     if (!top.success) { this.setReq(id, { status: 'INVALID', error: `Muse's answer is not the requested JSON: ${top.error.issues[0]?.message ?? 'unparseable'}`, invalid_json: typeof raw === 'string' ? raw.slice(0, 20000) : JSON.stringify(raw).slice(0, 20000) }); return this.request(id)!; }
+    if (top.data.candidates.length === 0) {
+      this.setReq(id, { status: 'IMPORTED', error: null });
+      return this.request(id)!;
+    }
     const problems: string[] = []; let n = 0;
     for (const [i, c] of top.data.candidates.entries()) {
       const v = Candidate.safeParse(c);
@@ -180,9 +268,15 @@ export class MuseDiscovery {
   /** Independent literature/novelty check + prior-work dossier, then ranking. */
   async verify(candidateId: string): Promise<Row> {
     const row = this.store.get<Row>('SELECT * FROM discovery_candidates WHERE id = ?', candidateId)!; const c = JSON.parse(String(row.json)) as Candidate;
+    const config = DiscoveryConfig.parse(JSON.parse(String(this.request(String(row.request_id))!.config_json)));
+    const difficultyBlock = researchScopeBlock(c, config);
+    if (difficultyBlock) {
+      this.reject(candidateId, difficultyBlock);
+      return this.store.get<Row>('SELECT * FROM discovery_candidates WHERE id = ?', candidateId)!;
+    }
     this.setCand(candidateId, { status: 'VERIFYING' });
     const domain = detectDomain(`${c.domain} ${c.title} ${c.statement}`);
-    const pw = await priorWork({ ...c, domain }, { store: this.store, lib: this.lib, search: this.opts.search });
+    const pw = await priorWork({ ...c, domain, screeningQueries: c.researchGap?.screeningQueries }, { store: this.store, lib: this.lib, search: this.opts.search });
     // Cited sources must resolve (Muse is not trusted to cite correctly).
     const refs = [c.source, ...c.references];
     const checks: string[] = [];
@@ -196,9 +290,32 @@ export class MuseDiscovery {
     const scores = this.score(c, pw, domain, checks);
     const total = Object.entries(this.weights()).reduce((a, [k, w]) => a + w * (scores[k]?.score ?? 0), 0);
     let status = 'VERIFIED'; let reason: string | null = null;
-    if (pw.status === 'ALREADY_SOLVED' && !extension) { status = 'REJECTED'; reason = `Already solved: ${pw.statusReason}`; this.remember('solved-in-literature', { candidateId, domain, title: c.title, reason: pw.statusReason }); }
+    let openEvidence: 'strict-index' | 'strict-primary-quote' | null = null;
+    let literatureStatus = pw.status;
+    if (pw.status === 'ALREADY_SOLVED' && (researchScope(config) || !extension)) { status = 'REJECTED'; reason = `Already solved: ${pw.statusReason}`; this.remember('solved-in-literature', { candidateId, domain, title: c.title, reason: pw.statusReason }); }
+    else if (researchScope(config)) {
+      const sourceId = c.source.doi ? `doi:${c.source.doi}` : c.source.arxiv ? `arXiv:${c.source.arxiv}` : null;
+      const indexId = c.researchGap?.indexId;
+      const indexed = indexId ? this.store.get<{ statement: string }>("SELECT statement FROM problem_index WHERE id = ? AND status = 'OPEN'", indexId) : undefined;
+      const exactIndex = indexed && canonicalStatement(indexed.statement) === canonicalStatement(c.statement);
+      const registryCheck = sourceId?.replace(/^doi:/, '');
+      const citedSource = sourceId && (checks.includes(`${registryCheck}: resolved`)
+        || pw.papers.some((paper) => paper.verified && paper.id.toLowerCase() === sourceId.toLowerCase() && titleSimilarity(paper.title, c.source.title) > 0.8));
+      const normalizeQuote = (text: string) => text.normalize('NFKC').replace(/\s+/g, ' ').trim().toLowerCase();
+      const openQuote = c.researchGap?.openQuote;
+      const primaryOpenStatement = citedSource && openQuote && pw.papers.some((paper) =>
+        paper.id.toLowerCase() === sourceId?.toLowerCase() && paper.similarity >= 0.3
+        && paper.openSentences?.some((sentence) => normalizeQuote(sentence) === normalizeQuote(openQuote)));
+      if (!pw.databases.some((database) => database.ok) || !(exactIndex || primaryOpenStatement)) {
+        status = 'INVESTIGATE';
+        reason = 'Require an exact indexed open statement or a verifiable quotation from the primary abstract explicitly identifying the open question.';
+      } else {
+        openEvidence = exactIndex ? 'strict-index' : 'strict-primary-quote';
+        if (pw.status === 'APPARENTLY_OPEN') literatureStatus = 'CONFIRMED_OPEN';
+      }
+    }
     else if (!c.initialLemmas.length && !c.techniques.length) { status = 'REJECTED'; reason = 'No plausible initial research route was identified (no initial lemmas or techniques).'; this.remember('rejected', { candidateId, domain, title: c.title, reason }); }
-    this.setCand(candidateId, { status, lit_status: pw.status, prior_json: JSON.stringify({ ...pw, sourceChecks: checks }), scores_json: JSON.stringify(scores), total: Number(total.toFixed(4)), reject_reason: reason });
+    this.setCand(candidateId, { status, lit_status: literatureStatus, prior_json: JSON.stringify({ ...pw, status: literatureStatus, sourceChecks: checks, openEvidence }), scores_json: JSON.stringify(scores), total: Number(total.toFixed(4)), reject_reason: reason });
     return this.store.get<Row>('SELECT * FROM discovery_candidates WHERE id = ?', candidateId)!;
   }
   async verifyAll(requestId: string): Promise<number> { let n = 0; for (const c of this.store.all<{ id: string }>("SELECT id FROM discovery_candidates WHERE request_id = ? AND status = 'PROPOSED'", requestId)) { await this.verify(c.id); n++; } return n; }
@@ -250,9 +367,20 @@ export class MuseDiscovery {
   async start(candidateId: string, o: { config?: Record<string, unknown>; slots: AgentSlot[]; autoStart?: boolean; budgetCalls?: number; force?: boolean; repoProjects?: Array<{ id: string; title: string; conjecture: string; key: string }> }): Promise<{ researchId?: string; duplicateOf?: ReturnType<MuseDiscovery['duplicateOf']> }> {
     const row = this.store.get<Row>('SELECT * FROM discovery_candidates WHERE id = ?', candidateId); if (!row) throw new Error('unknown candidate');
     if (row.research_id) return { researchId: String(row.research_id) };
-    const c = JSON.parse(String(row.json)) as Candidate; const pw = row.prior_json ? JSON.parse(String(row.prior_json)) as PriorWork & { sourceChecks?: string[] } : null;
+    const c = JSON.parse(String(row.json)) as Candidate; const pw = row.prior_json ? JSON.parse(String(row.prior_json)) as PriorWork & { sourceChecks?: string[]; openEvidence?: string } : null;
+    const requestConfig = DiscoveryConfig.parse(JSON.parse(String(this.request(String(row.request_id))!.config_json)));
+    const difficultyBlock = researchScopeBlock(c, requestConfig);
+    if (difficultyBlock) throw new Error(difficultyBlock);
+    if (!o.force && researchScope(requestConfig) && (row.status !== 'VERIFIED' || !['strict-index', 'strict-primary-quote'].includes(pw?.openEvidence ?? '') || row.lit_status === 'ALREADY_SOLVED')) throw new Error('This candidate must pass open-problem and feasibility screening before starting.');
+    if (o.force && row.lit_status === 'ALREADY_SOLVED') throw new Error('This candidate is already solved in the literature.');
     if (!o.force) { const dup = this.duplicateOf(c, o.repoProjects); if (dup) return { duplicateOf: dup }; }
-    const id = this.engine.create({ title: c.title, statement: c.statement, inputKind: 'conjecture' }, { ...(o.config ?? {}), slots: o.slots, mode: 'exploratory', budget: o.budgetCalls ? { maxModelCalls: o.budgetCalls } : undefined } as never);
+    const budget = o.config?.budget as Record<string, unknown> | undefined;
+    const id = this.engine.create({ title: c.title, statement: c.statement, inputKind: 'conjecture' }, {
+      searchPolicy: 'best-first', ...o.config, slots: o.slots, mode: 'exploratory',
+      budget: { ...budget, maxModelCalls: o.budgetCalls ?? requestConfig.budgetCalls },
+    });
+    if (c.translations) writeStatementTranslations(this.store, id, this.engine.research(id).statement_hash,
+      { zh: c.translations.zh, en: { title: c.title, statement: c.statement } });
     const domain = detectDomain(`${c.domain} ${c.title} ${c.statement}`);
     // References (VERIFIED only when the identifier resolved in its registry).
     const checks = pw?.sourceChecks ?? [];
@@ -269,6 +397,28 @@ export class MuseDiscovery {
     for (const l of c.initialLemmas.slice(0, 8)) g.addNode({ kind: 'Lemma', label: l.slice(0, 40), statement: l, payload: { from: 'Muse candidate initial lemma (unverified)' } });
     const w = this.engine.working(id) as ReturnType<ResearchEngine['working']> & { priorWork?: unknown };
     if (pw) w.priorWork = { dossier: `${pw.dossier}\n\nMuse's summary of known results (unverified): ${c.knownResults.join('; ')}\nPrior attempts (unverified): ${c.priorAttempts.join('; ')}\nObstacles: ${c.obstacles.join('; ')}`, sources: pw.papers.slice(0, 5).map((p) => p.id) };
+    if (c.boundedRoute) {
+      const route = c.boundedRoute;
+      if (c.researchGap) w.firstResearchTarget = { target: route.firstResult, criterion: route.acceptanceCheck };
+      w.priorWork = {
+        dossier: [`Proposed first result: ${route.firstResult}
+Proof sketch (unverified): ${route.proofSketch}
+Acceptance check: ${route.acceptanceCheck}
+Declared total computational cases: ${route.maxCases}`, w.priorWork?.dossier].filter(Boolean).join('\n\n'),
+        sources: w.priorWork?.sources ?? [],
+      };
+    }
+    if (c.researchGap && w.priorWork) {
+      const gap = c.researchGap;
+      w.priorWork.dossier = `Cited boundary: ${gap.knownBoundary} (${c.source.title}, ${gap.locator})\nOpen gap claimed by Muse: ${gap.missingResult}\nWhy existing results may not imply it: ${gap.whyNotImplied}\n\n${w.priorWork.dossier}`;
+    }
+    if (row.lit_status === 'PARTIALLY_SOLVED') {
+      const wG = w as typeof w & { guidance?: Array<{ id: string; text: string; at: string }> };
+      const known = c.researchGap?.knownBoundary || c.knownResults.slice(0, 3).join('; ') || 'existing partial results in the literature';
+      const missing = c.researchGap?.missingResult || c.boundedRoute?.firstResult || 'the remaining open gap';
+      const note = `Continue from existing partial results — do NOT waste rounds re-proving already established literature boundaries unless needed as a local dependency. Known boundary: ${known}. Focus directly on closing the remaining open gap: ${missing}.`;
+      wG.guidance = [...(wG.guidance ?? []), { id: newId('gd'), text: note.slice(0, 4000), at: nowIso() }].slice(-12);
+    }
     w.nextActions = ['Literature review (prior work already gathered)', ...c.initialLemmas.slice(0, 3).map((l) => `Try lemma: ${l.slice(0, 80)}`), ...c.obstacles.slice(0, 2).map((x) => `Obstacle: ${x.slice(0, 80)}`)];
     this.engine.store.saveWorking(id, w);
     this.setCand(candidateId, { status: 'STARTED', research_id: id });
@@ -280,7 +430,8 @@ export class MuseDiscovery {
 
   /** Auto Select (explicitly enabled): start the strongest eligible candidate of a request. */
   async autoSelect(requestId: string, o: { config?: Record<string, unknown>; slots: AgentSlot[]; minScore?: number; budgetCalls?: number }): Promise<{ started?: string; reason: string }> {
-    const eligible = this.candidates(requestId).filter((c) => c.status === 'VERIFIED' && c.lit_status !== 'ALREADY_SOLVED' && Number(c.total) >= (o.minScore ?? 0.5));
+    const config = DiscoveryConfig.parse(JSON.parse(String(this.request(requestId)!.config_json)));
+    const eligible = this.candidates(requestId).filter((c) => !researchScopeBlock(c.candidate, config) && (!researchScope(config) || ['strict-index', 'strict-primary-quote'].includes((c.prior as (PriorWork & { openEvidence?: string }) | null)?.openEvidence ?? '')) && c.status === 'VERIFIED' && c.lit_status !== 'ALREADY_SOLVED' && Number(c.total) >= (o.minScore ?? 0.5));
     if (!eligible.length) return { reason: 'No verified candidate reached the minimum score; nothing was started.' };
     const best = eligible[0]!;
     const r = await this.start(String(best.id), { config: o.config, slots: o.slots, budgetCalls: o.budgetCalls });
