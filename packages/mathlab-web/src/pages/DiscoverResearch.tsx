@@ -193,7 +193,7 @@ function RequestDetail({ id, onChange }: { id: string; onChange: () => void }) {
                           else if (r?.researchId) go(`r/${r.researchId}`);
                         })}>{busy === `start_${c.id}` ? L('正在创建…', 'Starting…') : c.lit_status === 'PARTIALLY_SOLVED' ? L('基于部分结果继续研究', 'Continue from partial results') : L('开始研究', 'Start research')}</Button>
                       )}
-                      {c.status === 'NEEDS_INVESTIGATION' && c.lit_status !== 'ALREADY_SOLVED' && (
+                      {c.status === 'INVESTIGATE' && c.lit_status !== 'ALREADY_SOLVED' && (
                         <Button size="sm" variant="outline" disabled={!!busy} onClick={() => void act(`start_${c.id}`, async () => {
                           const r = await api<any>(`/discovery/candidates/${c.id}/start`, { json: { force: true } });
                           if (r?.duplicateOf) setOpen(c.id);
@@ -285,7 +285,7 @@ function CandidateDrawer({ id, onClose, onDone, weights }: { id?: string; onClos
           {c.status !== 'STARTED' && c.status !== 'REJECTED' && (
             <div className="flex flex-col gap-2 border-t border-line pt-4">
               <div className="flex flex-wrap gap-2">
-                <Button variant="primary" disabled={busy || (c.status !== 'VERIFIED' && c.status !== 'NEEDS_INVESTIGATION') || c.lit_status === 'ALREADY_SOLVED'} onClick={() => void start(c.status === 'NEEDS_INVESTIGATION')}>{c.lit_status === 'PARTIALLY_SOLVED' ? L('基于部分结果继续研究', 'Continue from partial results') : c.status === 'NEEDS_INVESTIGATION' ? L('仍然开始研究', 'Start anyway') : L('开始研究', 'Start research')}</Button>
+                <Button variant="primary" disabled={busy || (c.status !== 'VERIFIED' && c.status !== 'INVESTIGATE') || c.lit_status === 'ALREADY_SOLVED'} onClick={() => void start(c.status === 'INVESTIGATE')}>{c.lit_status === 'PARTIALLY_SOLVED' ? L('基于部分结果继续研究', 'Continue from partial results') : c.status === 'INVESTIGATE' ? L('仍然开始研究', 'Start anyway') : L('开始研究', 'Start research')}</Button>
                 <Button variant="outline" disabled={busy} onClick={() => void act(() => api(`/discovery/candidates/${id}/investigate`, { json: { note: 'requested by user' } }))}>{L('再查一遍', 'Investigate further')}</Button>
               </div>
               {c.status === 'PROPOSED' && <p className="text-[12px] text-ink-3">{L('先查文献再开始。', 'Check the literature first.')}</p>}
