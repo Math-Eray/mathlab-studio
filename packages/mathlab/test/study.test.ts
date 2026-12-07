@@ -6,6 +6,7 @@ import { ExperienceLibrary, queryTerms } from '../src/experience/library.ts';
 import { mergeEntries } from '../src/experience/markdown.ts';
 import { MuseDiscovery } from '../src/discovery/discovery.ts';
 import { createApp } from '../src/server/app.ts';
+import { stripArxivHtml, selectRelevantExcerpt } from '../src/literature/arxiv-text.ts';
 
 const problem = { title: 'Sum of the first n odd numbers', statement: 'Prove that for every integer $n \\ge 1$, $\\sum_{k=1}^{n} (2k-1) = n^2$.' };
 const chatRouter: Router = (node, slot, call, prompt) => (node === 'CHAT' ? `MOCK reply. I can see the statement: ${/FROZEN STATEMENT[^\n]*\n([^\n]+)/.exec(prompt)?.[1]?.slice(0, 40)}` : defaultRouter(node, slot, call, prompt));
@@ -190,5 +191,22 @@ describe('entry-point studies follow Settings and the released strategy', () => 
     const { researchId } = await d.start(String(c.id), { slots: mockSlots(), autoStart: false, config: { solverStrategy: 'escalate', finalReviewers: ['final:claude'] } });
     const cfg = engine.config(researchId!) as { solverStrategy: string; finalReviewers?: string[] };
     expect(cfg.solverStrategy).toBe('escalate'); expect(cfg.finalReviewers).toEqual(['final:claude']);
+  });
+});
+
+describe('arXiv full-text extraction', () => {
+  it('strips arXiv HTML chrome/TOC, preserves TeX annotations, and hits p_2 -> b_2/c_2/d_2 formulas', () => {
+    const html = `<html><nav>Skip to main content Report GitHub issue</nav><article class="ltx_document"><div class="ltx_TOC">Contents 1 Intro</div><p>Section 3.1: Origin of <math><mi>p</mi><msub><mn>2</mn></msub><annotation encoding="application/x-tex">p_{2}</annotation></math>.</p></article></html>`;
+    const clean = stripArxivHtml(html);
+    expect(clean).not.toContain('Report GitHub issue');
+    expect(clean).not.toContain('Contents 1 Intro');
+    expect(clean).toContain('$p_{2}$');
+
+    const filler = 'x '.repeat(1200);
+    const body = `1 Intro ${filler} 3.1 Definitions: The polynomial $p_{2}(x,y,z)$ arises from (12). ${filler} 3.2 Cases: Case 2: $b_{2}(x,y,z)=z(4xy-x-y)$, $c_{2}(x,y,z)=...$, $d_{2}(x,y,z)=z(4xy-x-y)((4y-1)z-1)$. ${filler} Case 3: $p_{3}$ and $b_{3}$.`;
+    const excerpt = selectRelevantExcerpt(body, 'Ghermoul explicit p2 solution Sec. 3', 1400);
+    expect(excerpt).toContain('p_{2}');
+    expect(excerpt).toContain('b_{2}');
+    expect(excerpt).toContain('d_{2}');
   });
 });

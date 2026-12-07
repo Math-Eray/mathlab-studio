@@ -39,6 +39,7 @@ import { summarizeLeanFailure } from '../tools/lean-diagnostics.ts';
 import { tryLeanAutomation, automationSummary } from '../tools/lean-automation.ts';
 import { mathlibStatus, MATHLIB } from '../tools/mathlib.ts';
 import { searchAll } from '../literature/clients.ts';
+import { fetchArxivExcerpt } from '../literature/arxiv-text.ts';
 import { matchSkills } from '../skills.ts';
 import { verifyCitations } from '../literature/citations.ts';
 import { writeManuscript, exportPackage, manuscriptProblems, compilePdf, renderManuscriptTex, manuscriptLeanFacts } from '../export/package.ts';
@@ -53,7 +54,7 @@ export interface Working {
   round: number; branchId: string; mainNodeId: string;
   plan?: z.infer<typeof PlanOutput>;
   candidatesThisRound: string[]; selectedCandidate?: string;
-  repairAttempts: number; formalAttempts: number; stagnation: number; lastLeanErrors: string[];
+  repairAttempts: number; repairsWithoutProgress?: number; formalAttempts: number; stagnation: number; lastLeanErrors: string[];
   formal?: { statement: string; hash: string; aligned: boolean; usesMathlib: boolean; verified?: boolean; report?: unknown; alignment?: { checks: Array<{ check: string; equivalent: boolean; detail: string }>; basis: string } };
   manuscript?: { version: number; hash: string; dir: string; citationProblems: number; pdf?: boolean };
   novelty?: { classes: string[]; reclassification: string };
@@ -66,6 +67,7 @@ export interface Working {
   recovery?: { projectKey: string; repo: string; branch: string; commit: string; reportDir: string; objective: string; mode: string };
   /** Prior work found for a discovered problem (others' progress), shown to models as untrusted literature context. */
   priorWork?: { dossier: string; sources: string[] };
+  firstResearchTarget?: { target: string; criterion: string };
   /** Escalating solver strategy: index into the solver slots, repairs spent on the current solver, switches so far. */
   activeSolver?: number; repairsThisSolver?: number; escalations?: number;
   /**
@@ -222,7 +224,12 @@ export class ResearchEngine extends EventEmitter {
   async resume(id: string): Promise<ResearchState> {
     const r = this.research(id);
     if ((r.state === 'PAUSED' || r.state === 'WAITING_FOR_HUMAN') && r.resume_state) {
-      const w = this.working(id); delete w.waiting; this.store.saveWorking(id, w);
+      const w = this.working(id);
+      for (const h of w.waiting?.handoffs ?? []) {
+        if (h.provider === 'muse-email') this.store.run('INSERT INTO meta (k,v) VALUES (?,?) ON CONFLICT(k) DO UPDATE SET v = excluded.v',
+          `muse-replay:${id}:${h.slot}`, h.handoffId);
+      }
+      delete w.waiting; this.store.saveWorking(id, w);
       this.transition(id, r.resume_state, 'resumed');
     }
     return this.run(id);
@@ -269,6 +276,7 @@ export class ResearchEngine extends EventEmitter {
 
     const extraRepairs = Math.max(1, Math.min(50, opts.extraRepairs ?? 5));
     const extraRounds = Math.max(1, Math.min(50, opts.extraRounds ?? 5));
+    if (next === 'PROOF_REPAIR') cfg.searchPolicy = 'best-first';
     if (next === 'PROOF_REPAIR' || w.repairAttempts >= cfg.budget.maxRepairAttempts) {
       cfg.budget.maxRepairAttempts = Math.max(cfg.budget.maxRepairAttempts, w.repairAttempts) + extraRepairs;
     }
@@ -279,6 +287,7 @@ export class ResearchEngine extends EventEmitter {
     if (elapsedMin >= cfg.budget.maxRuntimeMinutes) cfg.budget.maxRuntimeMinutes = elapsedMin + 360;
 
     w.stagnation = 0;
+    w.repairsWithoutProgress = 0;
     w.repairsThisSolver = 0;
     delete w.waiting;
     this.store.saveWorking(id, w);
@@ -302,6 +311,11 @@ export class ResearchEngine extends EventEmitter {
       const p = this.registry.get(a.provider);
       if (!(p instanceof ManualHandoffProvider)) throw new Error(`${a.provider} is not a handoff provider`);
       p.importResponse(id, a.handoffId, a.answer, a.reportedModel);
+      if (a.provider === 'muse-email' && r.resume_state) {
+        const h = w.waiting?.handoffs?.find((entry) => entry.handoffId === a.handoffId && entry.provider === 'muse-email');
+        if (h) this.store.run('INSERT INTO meta (k,v) VALUES (?,?) ON CONFLICT(k) DO UPDATE SET v = excluded.v',
+          `muse-replay:${id}:${h.slot}`, h.handoffId);
+      }
       if (w.waiting?.handoffs) w.waiting.handoffs = w.waiting.handoffs.filter((h) => h.handoffId !== a.handoffId);
       this.store.saveWorking(id, w);
       return;
@@ -379,6 +393,29 @@ export class ResearchEngine extends EventEmitter {
     }
     writeFileSync(join(r.workspace, 'literature', 'database-search.json'), JSON.stringify(report, null, 2));
     this.event(id, 'literature.database', { queries, databases: report.databases, records: report.records.length });
+    // Automatically fetch full-text arXiv excerpts for papers explicitly cited in the statement or prior work (best-effort, non-blocking).
+    if (!this.opts.search) {
+      const textPool = [r.statement, w.priorWork?.dossier ?? ''].join(' ');
+      const citedIds = new Set<string>([...textPool.matchAll(/arXiv:(\d{4}\.\d{4,5}(?:v\d+)?)/gi)].map((m) => m[1]!));
+      for (const lr of this.store.all<{ arxiv_id: string | null }>('SELECT arxiv_id FROM literature WHERE research_id = ? AND arxiv_id IS NOT NULL LIMIT 3', id)) {
+        if (lr.arxiv_id && /^\d{4}\.\d{4,5}(?:v\d+)?$/.test(lr.arxiv_id)) citedIds.add(lr.arxiv_id);
+      }
+      const fetchedBlocks: string[] = [];
+      for (const aid of [...citedIds].slice(0, 2)) {
+        const res = await fetchArxivExcerpt(aid, textPool, { maxChars: 2800, signal }).catch(() => null);
+        if (res?.fullTextAvailable && res.excerpt) {
+          writeFileSync(join(r.workspace, 'literature', `arxiv-${aid}.txt`), res.excerpt);
+          fetchedBlocks.push(`Full-text excerpt from ${res.url} (arXiv:${aid}):\n${res.excerpt}`);
+        }
+      }
+      if (fetchedBlocks.length) {
+        w.priorWork = {
+          dossier: [...fetchedBlocks, w.priorWork?.dossier].filter(Boolean).join('\n\n'),
+          sources: [...new Set([...(w.priorWork?.sources ?? []), ...[...citedIds].slice(0, 2).map((a) => `arXiv:${a}`)])],
+        };
+        this.store.saveWorking(id, w);
+      }
+    }
     // Muse (or another literature slot) runs on top of the database layer, never instead of it.
     if (this.slotOrNull(id, 'literature') && !w.literatureWaived) return 'WAITING_FOR_LITERATURE';
     return 'FORMALIZING_PROBLEM';
@@ -478,13 +515,19 @@ export class ResearchEngine extends EventEmitter {
     // Escalating strategy: only the active solver works; others are used only after it got stuck.
     const solvers = cfg.solverStrategy === 'escalate' ? available.slice((w.activeSolver ?? 0) % Math.max(1, available.length)).slice(0, 1) : available.slice(0, cfg.budget.maxParallelSolvers);
     if (!solvers.length) throw new NodeBlocked('blocked', 'No solver slot is available', { remedy: 'Configure at least one solver in Settings.' });
+    const firstLemma = w.plan?.subproblems.find((subproblem) => !subproblem.dependsOn.length);
+    const objective = (w.round === 1 ? w.firstResearchTarget : undefined) ?? {
+      target: w.round === 1 ? firstLemma?.statement ?? this.research(id).statement : `Try a different route to: ${this.research(id).statement}`,
+      criterion: 'Return a derivation, a runnable check, or an explicit failed attempt with its exact obstruction.',
+    };
     const ctxFor = () => {
       // Independent first round: NO other model's candidates, reviews or confidence are included.
-      const ctx = this.baseContext(id, w.round === 1 ? 'Research the ORIGINAL RESEARCH STATEMENT independently. Try several routes and look for counterexamples first.' : `Round ${w.round}. Previous rounds did not produce an accepted proof. Use a genuinely different route from the failed ones listed.`);
+      const ctx = this.baseContext(id, w.round === 1 ? 'Work independently on a concrete route toward the ORIGINAL STATEMENT. Start with the named subgoal and carry through an actual proof step or counterexample check.' : `Round ${w.round}. Previous rounds did not produce an accepted proof. Use a genuinely different route from the failed ones listed.`);
+      ctx.add('dependencies', { text: `First target: ${objective.target}\nAcceptance criterion: ${objective.criterion} Report the main theorem as partial if the remaining steps are open.`, source: 'proof-objective', untrusted: true });
       this.addKnowledgeAndFailures(id, ctx);
       return ctx;
     };
-    const results = await Promise.allSettled(solvers.map((s) => this.callModel(id, 'PARALLEL_PROVING', s, SYSTEM.solver!, ctxFor(), CandidateOutput, signal)));
+    const results = await Promise.allSettled(solvers.map((s) => this.callModel(id, 'PARALLEL_PROVING', s, SYSTEM.solver!, ctxFor(), CandidateOutput, signal, { objective })));
     const blocked: NodeBlocked[] = [];
     w.candidatesThisRound = [];
     results.forEach((res, i) => {
@@ -576,7 +619,7 @@ export class ResearchEngine extends EventEmitter {
     if (existsSync(evidencePath)) ctx.add('dependencies', { text: `Sandboxed computation results (exact, but only evidence for the computed cases):\n${readFileSync(evidencePath, 'utf8').slice(0, 6000)}`, source: 'experiments' });
     // D-011: the adversarial referee is the correctness gate — a re-raised objection keeps blocking, so no
     // resolved-issue dedup here (it applies to final review only).
-    const { value: raw, result } = await this.callModel(id, 'ADVERSARIAL_REVIEW', this.slot(id, 'reviewer'), SYSTEM.reviewer!, ctx, ReviewOutput, signal, { freshSession: true });
+    const { value: raw, result } = await this.callModel(id, 'ADVERSARIAL_REVIEW', this.slot(id, 'reviewer'), SYSTEM.reviewer!, ctx, ReviewOutput, signal, { freshSession: true, objective: { target: `Candidate ${row.id}`, criterion: 'Check whether the submitted evidence establishes the frozen statement and name any blocking gap' } });
     const ruled = applyReviewRules(raw, { resolved: [], mechanicalVerified: false, sim: Retriever.similarity });
     // Phase 4a semantic firewall: the research graph must agree before a PROVED candidate is accepted (closes S-8).
     const fw = c.verdictOnStatement === 'PROVED' ? candidateGateIssues(this.graph(id), String(row.id)) : [];
@@ -629,32 +672,57 @@ export class ResearchEngine extends EventEmitter {
   private async repair(id: string, signal: AbortSignal): Promise<ResearchState> {
     if (this.config(id).searchPolicy === 'best-first') { const next = this.scheduleAfterFailure(id); if (next) return next; }
     const w = this.working(id); const cfg = this.config(id);
-    w.repairAttempts += 1; this.store.saveWorking(id, w);
-    if (w.repairAttempts > cfg.budget.maxRepairAttempts) { this.event(id, 'repair.exhausted', { attempts: w.repairAttempts - 1 }); return 'PARTIAL_RESULT'; }
+    if (w.repairAttempts >= cfg.budget.maxRepairAttempts) {
+      this.event(id, 'repair.exhausted', { attempts: w.repairAttempts });
+      return 'PARTIAL_RESULT';
+    }
     if (cfg.solverStrategy === 'escalate' && (w.repairsThisSolver ?? 0) >= cfg.budget.escalateAfterRepairs && this.escalateSolver(id, `candidate still failing after ${w.repairsThisSolver} repairs`)) {
-      // The stuck solver's candidate is set aside (kept for the record); the next solver starts a fresh round.
       const fresh = this.working(id);
       this.store.run('UPDATE candidates SET status = ? WHERE id = ?', 'ABANDONED_ESCALATED', fresh.selectedCandidate);
-      fresh.repairAttempts -= 1; fresh.roundOpen = false; this.store.saveWorking(id, fresh);
+      fresh.roundOpen = false; this.store.saveWorking(id, fresh);
       return 'PARALLEL_PROVING';
     }
-    w.repairsThisSolver = (w.repairsThisSolver ?? 0) + 1; this.store.saveWorking(id, w);
+    if ((w.repairsWithoutProgress ?? 0) >= 3) {
+      throw new BudgetStop('STAGNATED', 'Three full-proof repairs without verified progress. Check the unresolved obligations and supply a specific lemma, runnable certificate, or Lean proof before continuing.');
+    }
     const row = this.store.get<Row>('SELECT * FROM candidates WHERE id = ?', w.selectedCandidate)!;
-    const open = this.store.all<Row>("SELECT * FROM issues WHERE research_id = ? AND status = 'OPEN' ORDER BY created_at DESC LIMIT 30", id);
+    const prev = CandidateOutput.parse(JSON.parse(String(row.json)));
+    const blocking = this.store.get<Row>(`SELECT i.* FROM issues i JOIN reviews v ON v.id = i.review_id
+      WHERE i.research_id = ? AND i.status = 'OPEN' AND i.severity <> 'MINOR'
+        AND ((v.kind = 'adversarial' AND v.artifact_id = ?) OR (v.kind = 'final' AND v.artifact_hash = ?))
+      ORDER BY v.created_at DESC, CASE i.severity WHEN 'CRITICAL' THEN 0 ELSE 1 END, i.rowid ASC LIMIT 1`, id, row.id, w.manuscript?.hash ?? '');
+    const target = blocking ? `${blocking.location}: ${blocking.description}` : prev.unresolvedObligations[0] ?? w.lastLeanErrors.at(-1);
+    if (!target) throw new BudgetStop('STAGNATED', 'No specific blocking obligation is recorded for this candidate. Replan around a named subgoal before continuing.');
+    const criterion = blocking
+      ? String(blocking.required_repair || blocking.description)
+      : 'Discharge this obligation with a derivation, runnable check, or accepted Lean code.';
+    const objective = { target, criterion };
     const ctx = this.baseContext(id, [
-      `Repair candidate ${row.id}. Address each OPEN REVIEW ISSUE precisely (location, failure reason, required repair).`,
-      'Keep the correct parts. If an issue shows the statement is false, give the counterexample with a SymPy check printing COUNTEREXAMPLE_CONFIRMED.',
-      'If only a weaker statement can be proved, say so in knownLimitations; do not present it as a proof of the original.',
+      `Repair only the selected obligation in candidate ${row.id}. Preserve the other steps and unresolved obligations in the returned candidate.`,
+      'Attempt a concrete derivation, a runnable check with explicit coverage, or a counterexample. Show the actual work.',
+      'If the attempt fails, return NO_PROGRESS and record the method, the exact point it failed, and what would unblock it in approachesTried and knownLimitations.',
+      'For a counterexample, include a SymPy check printing COUNTEREXAMPLE_CONFIRMED.',
     ].join('\n'));
     ctx.add('dependencies', { text: `Current candidate:\n${String(row.json).slice(0, 30_000)}`, source: String(row.id), untrusted: true });
-    for (const i of open) ctx.add('issues', `[${i.id}] ${i.severity} ${i.category} at ${i.location}: ${i.description}\nEvidence: ${i.evidence}\nRequired repair: ${i.required_repair}`);
-    this.addKnowledgeAndFailures(id, ctx);
+    ctx.add('issues', { text: `Target: ${target}\nEvidence: ${blocking?.evidence ?? ''}\nRequired repair: ${criterion}`, source: String(blocking?.id ?? row.id), untrusted: true });
+    this.addKnowledgeAndFailures(id, ctx, target);
     const repairer = this.slotOrNull(id, 'repairer') ?? this.slotsFor(id, 'solver')[0]!;
-    const { value, result } = await this.callModel(id, 'PROOF_REPAIR', repairer, SYSTEM.repairer!, ctx, CandidateOutput, signal);
-    const prev = JSON.parse(String(row.json)) as z.infer<typeof CandidateOutput>;
-    if (Retriever.similarity(prev.proofLatex, value.proofLatex) > 0.985) { w.stagnation += 1; this.event(id, 'stagnation.signal', { reason: 'repair produced a near-identical proof' }); }
+    const { value, result } = await this.callModel(id, 'PROOF_REPAIR', repairer, SYSTEM.repairer!, ctx, CandidateOutput, signal, { objective });
+    w.repairAttempts += 1;
+    w.repairsWithoutProgress = (w.repairsWithoutProgress ?? 0) + 1;
+    w.repairsThisSolver = (w.repairsThisSolver ?? 0) + 1;
+    this.store.saveWorking(id, w);
+    const proofContent = ({ approachesTried, knownLimitations, ...content }: CandidateOutput) => canonicalJson(content);
+    const unchanged = proofContent(prev) === proofContent(value);
+    if (unchanged || value.verdictOnStatement === 'NO_PROGRESS') {
+      const failed = value.approachesTried.filter((attempt) => attempt.failed).at(-1);
+      const reason = failed?.outcome || value.knownLimitations[0] || 'No new proof or evidence was returned.';
+      this.store.addFailure({ researchId: id, branchId: w.branchId, kind: 'approach', description: `${target}: ${failed?.approach ?? 'targeted repair'}`, reason, verificationStatus: 'MODEL_CLAIMED', related: [String(row.id)] });
+      this.event(id, 'repair.attempt', { ...objective, candidate: row.id, outcome: 'blocked', reason, tokens: result.tokens });
+      throw new BudgetStop('STAGNATED', `Repair stopped at ${target.slice(0, 250)}. Review was skipped because the attempt produced no new evidence.`);
+    }
     const cid = this.saveCandidate(id, repairer, value, result, String(row.id));
-    for (const i of open) this.store.run("UPDATE issues SET status = 'ADDRESSED', resolved_by = ? WHERE id = ?", cid, i.id);
+    this.event(id, 'repair.attempt', { ...objective, candidate: cid, outcome: 'submitted-for-check', tokens: result.tokens });
     // A new candidate gets a fresh formalization budget.
     w.selectedCandidate = cid; w.formalAttempts = 0; w.lastLeanErrors = []; w.manuscriptRevisions = 0; this.store.saveWorking(id, w);
     return value.computationsRequested.length || value.verdictOnStatement === 'DISPROVED' ? 'COUNTEREXAMPLE_SEARCH' : 'ADVERSARIAL_REVIEW';
@@ -672,7 +740,7 @@ export class ResearchEngine extends EventEmitter {
     const ctx = this.baseContext(id, `Write a complete Lean 4 file proving EXACTLY this locked statement (copy it verbatim, then \`:=\` and the proof):\n\n\`\`\`lean\n${w.formal.statement}\n\`\`\`\n\nFollow the reviewed natural-language proof below where useful.\n${mathlib.ready ? `Mathlib ${MATHLIB.tag} is available: you may \`import Mathlib\` (or specific Mathlib modules) and must then set usesMathlib to true.` : 'Mathlib is NOT available: use the Lean 4 core library and Std only.'}`);
     ctx.add('dependencies', { text: String(row.json).slice(0, 20_000), source: String(row.id), untrusted: true });
     if (w.lastLeanErrors.length) ctx.add('issues', `Previous Lean attempt failed (structured summary):\n${w.lastLeanErrors.slice(-1)[0]!.slice(0, 6000)}`);
-    const { value } = await this.callModel(id, 'FORMAL_VERIFICATION', this.slot(id, 'formalizer'), SYSTEM.formalizer!, ctx, FormalizationOutput, signal, { salt: String(w.formalAttempts) });
+    const { value } = await this.callModel(id, 'FORMAL_VERIFICATION', this.slot(id, 'formalizer'), SYSTEM.formalizer!, ctx, FormalizationOutput, signal, { salt: String(w.formalAttempts), objective: { target: w.formal.statement, criterion: 'Compile against the locked statement and pass Lean kernel and axiom checks' } });
     this.bumpTool(id);
     const projectDir = join(this.research(id).workspace, 'formalization', `attempt-${w.formalAttempts}`);
     const allowMathlib = w.formal.usesMathlib || value.usesMathlib;
@@ -700,7 +768,7 @@ export class ResearchEngine extends EventEmitter {
       this.graph(id).formalVerified(report, projectDir);
       writeFileSync(join(projectDir, 'verification-certificate.json'), JSON.stringify(verificationCertificate(this.research(id), w, report, cfg.trustedAxioms), null, 2));
       w.formal.verified = true; w.formal.report = { ...report, projectDir, source };
-      w.verifiedLemmas += 1; w.stagnation = 0;
+      w.verifiedLemmas += 1; w.stagnation = 0; w.repairsWithoutProgress = 0;
       this.store.addKnowledge({ scope: 'project', researchId: id, kind: 'formal', title: this.research(id).title, content: w.formal.statement, status: 'VERIFIED', source: 'lean-kernel', provenance: { fileHash: report.fileHash, axioms: report.axioms, toolchain: report.toolchain, mathlib: report.mathlib ?? null } });
       this.store.saveWorking(id, w);
       return 'MANUSCRIPT_GENERATION';
@@ -790,7 +858,7 @@ export class ResearchEngine extends EventEmitter {
       // Isolated context: manuscript + statements only. No other reviewer's verdict, no authorship, no confidence.
       const ctx = new ContextBuilder(cfg.budget.maxContextTokens)
         .add('statement', r.statement)
-        .add('task', `Referee the frozen manuscript with SHA-256 ${m.hash}. Report every issue with its exact location.\n${MECHANICAL_REVIEW_RULE}`)
+        .add('task', `Referee the frozen manuscript with SHA-256 ${m.hash}. Report every issue with its exact location.\n${MECHANICAL_REVIEW_RULE}${/originality claim withdrawn/i.test(tex) ? '\nThe manuscript is a known-result note. Flag any new or original research claim that contradicts the disclosure.' : ''}`)
         .add('dependencies', { text: tex, source: `manuscript-v${m.version}`, untrusted: true });
       if (w.formal) ctx.add('dependencies', { text: `Lean statement (${w.formal.verified ? 'kernel-checked' : 'NOT verified'}):\n${w.formal.statement}`, source: 'formal-statement' });
       this.addResolvedIssues(ctx, resolved);
@@ -852,7 +920,7 @@ export class ResearchEngine extends EventEmitter {
     const known = value.theorems.some((t) => t.classification === 'KNOWN' || t.classification === 'IMPLIED_BY_KNOWN_RESULT');
     w.novelty = { classes: value.theorems.map((t) => `${t.claimId}:${t.classification}`), reclassification: known ? (value.suggestedReclassification === 'NONE' ? 'REPLICATION_STUDY' : value.suggestedReclassification) : 'NONE' };
     this.store.saveWorking(id, w);
-    if (known && !/originality claim withdrawn/i.test(tex) && w.novelty.reclassification !== 'NONE' && !tex.includes(w.novelty.reclassification.replace(/_/g, ' ').toLowerCase())) {
+    if (known && !/originality claim withdrawn/i.test(tex) && w.novelty.reclassification !== 'NONE' && !tex.toLowerCase().includes(w.novelty.reclassification.replace(/_/g, ' ').toLowerCase())) {
       this.event(id, 'novelty.known', { reclassification: w.novelty.reclassification });
       return 'MANUSCRIPT_GENERATION'; // paper changes → final review runs again on the new hash
     }
@@ -865,14 +933,22 @@ export class ResearchEngine extends EventEmitter {
   }
 
   // ─── Node execution ──────────────────────────────────────────────────────────
-  private async callModel<T>(id: string, node: string, slot: AgentSlot, system: string, ctx: ContextBuilder, schema: z.ZodType<T>, signal: AbortSignal, opts: { freshSession?: boolean; lenient?: boolean; salt?: string } = {}): Promise<{ value: T; result: ExecuteResult }> {
+  private async callModel<T>(id: string, node: string, slot: AgentSlot, system: string, ctx: ContextBuilder, schema: z.ZodType<T>, signal: AbortSignal, opts: { freshSession?: boolean; lenient?: boolean; salt?: string; objective?: { target: string; criterion: string } } = {}): Promise<{ value: T; result: ExecuteResult }> {
     const cfg = this.config(id); const w = this.working(id);
     const built = ctx.build();
     this.store.maxCounter(id, 'contextTokensMax', built.tokens);
-    const inputHash = sha256(`${system}\n${built.prompt}`);
+    const replayKey = `muse-replay:${id}:${slot.slot}`;
+    const pinned = slot.provider === 'muse-email' ? this.store.get<{ v: string }>('SELECT v FROM meta WHERE k = ?', replayKey)?.v : undefined;
+    const tag = `${node}-${slot.slot}`.replace(/[^a-zA-Z0-9_.-]/g, '_');
+    const savedPath = pinned && pinned.slice(0, -13) === tag && /-[a-f0-9]{12}$/.test(pinned) ? join(this.research(id).workspace, 'handoff', `${pinned}.request.json`) : null;
+    const saved = savedPath && existsSync(savedPath) ? JSON.parse(readFileSync(savedPath, 'utf8')) as { system: string; prompt: string } : null;
+    if (saved) system = saved.system;
+    const initialPrompt = saved?.prompt ?? built.prompt;
+    const clearReplay = () => { if (pinned) this.store.run('DELETE FROM meta WHERE k = ? AND v = ?', replayKey, pinned); };
+    const inputHash = sha256(`${system}\n${initialPrompt}`);
     const key = this.idemKey(id, `${node}:${slot.slot}`, `${inputHash}|${opts.salt ?? ''}|${w.round}`);
     const cached = this.store.get<Row>("SELECT * FROM node_runs WHERE idem_key = ? AND status = 'SUCCEEDED'", key);
-    if (cached) { this.event(id, 'node.replayed', { node, slot: slot.slot, key }, node); const o = JSON.parse(String(cached.output_json)); return { value: o.value as T, result: o.result as ExecuteResult }; }
+    if (cached) { clearReplay(); this.event(id, 'node.replayed', { node, slot: slot.slot, key }, node); const o = JSON.parse(String(cached.output_json)); return { value: o.value as T, result: o.result as ExecuteResult }; }
 
     let provider;
     try { provider = await this.registry.assertSlotAllowed(slot, cfg.runMode); }
@@ -882,14 +958,14 @@ export class ResearchEngine extends EventEmitter {
     if (!existing) this.store.insert('node_runs', { id: runId, research_id: id, node, idem_key: key, status: 'RUNNING', attempt: 0, slot: slot.slot, provider: slot.provider, model: slot.model ?? null, effort: slot.effort ?? null, input_hash: inputHash, started_at: nowIso() });
     const rid = existing ? String(existing.id) : runId;
     const jsonSchema = z.toJSONSchema(schema as z.ZodType, { target: 'draft-7' }) as Record<string, unknown>;
-    let prompt = built.prompt; let lastErr = '';
+    let prompt = initialPrompt; let lastErr = '';
     for (let attempt = 1; attempt <= 3; attempt++) {
       if ((this.store.counters(id).modelCalls ?? 0) >= cfg.budget.maxModelCalls) throw new BudgetStop('BUDGET_EXCEEDED', `model call budget (${cfg.budget.maxModelCalls}) reached`);
       this.store.incr(id, 'modelCalls', 1);
       // A retry may run on another subscription (the user switched the slot): the run row names the one actually used.
       this.store.run('UPDATE node_runs SET attempt = ?, status = ?, provider = ?, model = ?, effort = ? WHERE id = ?', attempt, 'RUNNING', slot.provider, slot.model ?? null, slot.effort ?? null, rid);
-      this.event(id, 'node.started', { node, slot: slot.slot, provider: slot.provider, model: slot.model, effort: slot.effort, attempt, contextTokens: built.tokens, omitted: built.omitted.length }, node);
-      const aid = this.actions.begin({ researchId: id, kind: 'model', name: node, statementHash: this.research(id).statement_hash, executor: { slot: slot.slot, role: slot.role, provider: slot.provider }, model: slot.model ?? null, policyVersion: `${ENGINE_POLICY_VERSION}+system:${sha256(system).slice(0, 12)}`, contextHash: sha256(`${system}\n${prompt}`), idemKey: key, attempt, input: { tag: `${node}-${slot.slot}`, effort: slot.effort ?? null, contextTokens: built.tokens, omitted: built.omitted.length } });
+      this.event(id, 'node.started', { node, slot: slot.slot, provider: slot.provider, model: slot.model, effort: slot.effort, attempt, contextTokens: built.tokens, omitted: built.omitted.length, objective: opts.objective }, node);
+      const aid = this.actions.begin({ researchId: id, kind: 'model', name: node, statementHash: this.research(id).statement_hash, executor: { slot: slot.slot, role: slot.role, provider: slot.provider }, model: slot.model ?? null, policyVersion: `${ENGINE_POLICY_VERSION}+system:${sha256(system).slice(0, 12)}`, contextHash: sha256(`${system}\n${prompt}`), idemKey: key, attempt, input: { tag: `${node}-${slot.slot}`, objective: opts.objective ?? null, effort: slot.effort ?? null, contextTokens: built.tokens, omitted: built.omitted.length } });
       try {
         const result = await provider.execute({
           system, prompt, jsonSchema, model: slot.model, effort: slot.effort, timeoutMs: 45 * 60_000, signal, researchId: id, tag: `${node}-${slot.slot}`,
@@ -907,6 +983,7 @@ export class ResearchEngine extends EventEmitter {
         const parsed = raw === undefined ? { ok: false as const, error: lastErr } : parseWith(schema, raw);
         const resources = { tokens: result.tokens, costUsd: result.costUsd, durationMs: result.durationMs };
         if (!parsed.ok) {
+          clearReplay();
           lastErr = parsed.error;
           this.actions.end(aid, { state: 'FAILED', output: { rawText: result.text.slice(0, 20_000) }, reportedModel: result.reportedModel ?? null, resources, failureKind: 'SCHEMA', failure: lastErr });
           this.event(id, 'node.invalid_output', { node, slot: slot.slot, attempt, error: lastErr }, node);
@@ -916,6 +993,7 @@ export class ResearchEngine extends EventEmitter {
           continue;
         }
         this.store.run('UPDATE node_runs SET status = ?, output_json = ?, finished_at = ?, tokens = ?, cost_usd = ?, session_id = ?, model = ?, duration_ms = ? WHERE id = ?', 'SUCCEEDED', JSON.stringify({ value: parsed.value, result: { ...result, text: result.text.slice(0, 2000) } }), nowIso(), result.tokens, result.costUsd, result.sessionId ?? null, result.reportedModel ?? slot.model ?? null, result.durationMs, rid);
+        clearReplay();
         this.actions.end(aid, { state: 'SUCCEEDED', output: parsed.value, reportedModel: result.reportedModel ?? slot.model ?? null, resources, evidenceLevel: 'model-claim' });
         this.event(id, 'node.succeeded', { node, slot: slot.slot, reportedModel: result.reportedModel, tokens: result.tokens, durationMs: result.durationMs, provenance: result.provenance, sessionId: result.sessionId }, node);
         return { value: parsed.value, result };
@@ -930,7 +1008,7 @@ export class ResearchEngine extends EventEmitter {
         if (pe.kind === 'HANDOFF_PENDING') {
           const hp = provider as ManualHandoffProvider;
           const paths = hp.paths({ system, prompt, researchId: id, tag: `${node}-${slot.slot}` });
-          throw new NodeBlocked('handoff', `${slot.slot}: waiting for manual handoff (${slot.provider})`, { handoffs: [{ slot: slot.slot, provider: slot.provider, handoffId: paths.id, promptPath: paths.prompt }], remedy: 'Run the prepared prompt in the official client and import the answer.' });
+          throw new NodeBlocked('handoff', slot.provider === 'muse-email' ? pe.message : `${slot.slot}: waiting for manual handoff (${slot.provider})`, { handoffs: [{ slot: slot.slot, provider: slot.provider, handoffId: paths.id, promptPath: paths.prompt }], remedy: 'Run the prepared prompt in the official client and import the answer.' });
         }
         if (pe.kind === 'USAGE_LIMIT' || pe.kind === 'AUTH' || pe.kind === 'POLICY' || pe.kind === 'NOT_INSTALLED' || pe.kind === 'CONFIG') {
           if (pe.kind === 'USAGE_LIMIT') this.saveQuotaSnapshot(slot.provider, { state: 'limited', detail: pe.message.slice(0, 300), resetsAt: pe.extra.resetsAt, observedAt: nowIso() });
@@ -1036,7 +1114,7 @@ export class ResearchEngine extends EventEmitter {
    */
   private localizedIssues(id: string, failedRoute: string): { premises: string[]; review: string; issues: Record<string, string[]>; suspectFalse: boolean; priorAttempts: number; exhausted: boolean } | null {
     const w = this.working(id); const cfg = this.config(id); const g = this.graph(id).g;
-    const rv = this.store.get<Row>("SELECT id FROM reviews WHERE research_id = ? AND kind = 'adversarial' AND artifact_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1", id, w.selectedCandidate);
+    const rv = this.store.get<Row>("SELECT id FROM reviews WHERE research_id = ? AND kind = 'adversarial' AND artifact_id = ? AND verdict = 'REVISE' ORDER BY created_at DESC, rowid DESC LIMIT 1", id, w.selectedCandidate);
     if (!rv) return null;
     const issues = this.store.all<Row>("SELECT * FROM issues WHERE review_id = ? AND severity <> 'MINOR' AND status <> 'DUPLICATE'", rv.id);
     if (!issues.length) return null;
@@ -1088,8 +1166,11 @@ export class ResearchEngine extends EventEmitter {
     const routedLemma = cfg.routingPolicy === 'static' ? null : this.routeSlot(id, 'LEMMA_PROVING', this.slotsFor(id, 'solver').filter((s) => !w.skippedSlots[s.slot]));
     const slot = (routedLemma ? this.slotOrNull(id, routedLemma) : null) ?? this.slotOrNull(id, lw.slot) ?? this.slotsFor(id, 'solver')[0]!;
     w.lemmaWork = { ...lw, lastSlot: slot.slot }; this.store.saveWorking(id, w);
-    const { value } = await this.callModel(id, 'LEMMA_PROVING', slot, SYSTEM[hunting ? 'counterexample-hunter' : 'lemma-prover']!, nc.builder, LemmaAttemptOutput, signal, { salt: `${node}:${strategy}:${lw.attempts}` });
-    const record = (outcome: 'success' | 'fail' | 'refuted' | 'no-counterexample', ref?: string) => sm.record({ researchId: id, nodeId: node, canonHash: n.canon_hash, signatureHash: n.signature_hash, domain, strategy, slot: slot.slot, outcome, evidenceRef: ref });
+    const { value } = await this.callModel(id, 'LEMMA_PROVING', slot, SYSTEM[hunting ? 'counterexample-hunter' : 'lemma-prover']!, nc.builder, LemmaAttemptOutput, signal, { salt: `${node}:${strategy}:${lw.attempts}`, objective: { target: n.statement, criterion: hunting ? 'A sandbox-confirmed counterexample' : `Produce a derivation using ${strategy} for independent review` } });
+    const record = (outcome: 'success' | 'fail' | 'refuted' | 'no-counterexample', ref?: string) => {
+      sm.record({ researchId: id, nodeId: node, canonHash: n.canon_hash, signatureHash: n.signature_hash, domain, strategy, slot: slot.slot, outcome, evidenceRef: ref });
+      this.event(id, 'lemma.attempt', { target: n.label, strategy, outcome, detail: value.notes, evidenceRef: ref });
+    };
 
     if (value.status === 'disproved' || hunting) {
       // Disproof only counts when a sandboxed computation confirms it.
@@ -1129,7 +1210,7 @@ export class ResearchEngine extends EventEmitter {
       task: `Referee this proof of the TARGET lemma only (strategy: ${cur.strategy}). Report every gap with its exact location. A lemma proof that relies on anything not stated as a hypothesis or verified knowledge is not complete.` });
     nc.builder.add('dependencies', { text: `Proof under review:\n${cur.proof}\n\nAssumptions it says it uses: ${cur.usesAssumptions.join('; ') || 'none listed'}`, source: `lemma-proof:${cur.node}`, untrusted: true });
     const reviewer = this.slot(id, 'reviewer');
-    const { value: raw, result } = await this.callModel(id, 'LEMMA_REVIEW', reviewer, SYSTEM.reviewer!, nc.builder, ReviewOutput, signal, { freshSession: true, salt: sha256(cur.proof) });
+    const { value: raw, result } = await this.callModel(id, 'LEMMA_REVIEW', reviewer, SYSTEM.reviewer!, nc.builder, ReviewOutput, signal, { freshSession: true, salt: sha256(cur.proof), objective: { target: n.statement, criterion: 'Independently check the submitted derivation and identify its first invalid step' } });
     const ruled = applyReviewRules(raw, { resolved: [], mechanicalVerified: false, sim: Retriever.similarity });
     const reviewId = this.saveReview(id, 'lemma', reviewer, result, 'lemma', cur.node, sha256(cur.proof), ruled.verdict, raw, ruled.issues, ruled.adjustments);
     const sm = new StrategyMemory(this.store); const domain = w.plan?.domains[0] ?? 'general';
@@ -1143,7 +1224,9 @@ export class ResearchEngine extends EventEmitter {
       return 'LEMMA_PROVING';
     }
     record('success');
+    const wasEstablished = g.isEstablished(cur.node);
     g.setDirectEvidence(cur.node, 'REVIEWED', reviewId);
+    if (!wasEstablished && g.isEstablished(cur.node)) w.repairsWithoutProgress = 0;
     const patched = { ...lw.patched, [cur.node]: { proof: cur.proof, strategy: cur.strategy, review: reviewId } };
     const queue = lw.queue.slice(1);
     if (queue.length) { w.lemmaWork = { ...lw, queue, current: undefined, attempts: 0, patched }; this.store.saveWorking(id, w); return 'LEMMA_PROVING'; }
@@ -1267,10 +1350,12 @@ export class ResearchEngine extends EventEmitter {
     if (w.priorWork) b.add('literature', { text: w.priorWork.dossier.slice(0, 6000), source: `prior-work:${w.priorWork.sources.slice(0, 3).join(',')}`, untrusted: true });
     return b;
   }
-  private addKnowledgeAndFailures(id: string, ctx: ContextBuilder): void {
+  private addKnowledgeAndFailures(id: string, ctx: ContextBuilder, target?: string): void {
     const r = this.research(id);
     for (const k of this.retriever.knowledge(r.statement, { researchId: id, limit: 8 })) ctx.add('verified', { text: `[${k.status}] ${k.title}: ${k.text}`, source: k.id });
-    for (const f of this.retriever.allFailures(id, 20)) ctx.add('failures', { text: f.text, source: f.id, untrusted: true });
+    for (const f of this.retriever.allFailures(id, 20)) {
+      if (!target || f.text.startsWith(target)) ctx.add('failures', { text: f.text, source: f.id, untrusted: true });
+    }
     for (const h of this.retriever.literatureForContext(`${r.title} ${r.statement}`, id, 8)) ctx.add('literature', { text: `${h.title} [${h.status}]\n${h.text.slice(0, 800)}`, source: h.id, untrusted: true });
   }
 

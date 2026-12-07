@@ -7,6 +7,7 @@ import { StudyChat } from '../engine/chat.ts';
 import { matchSkills } from '../skills.ts';
 import { loadRegistry } from '../evolution/release.ts';
 import { extractJson } from '../util/core.ts';
+import { fetchArxivExcerpt } from '../literature/arxiv-text.ts';
 
 export interface NextOption {
   id: string;
@@ -56,70 +57,15 @@ export function mountStudyRoutes(api: Hono, engine: ResearchEngine): StudyChat {
   api.post('/research/:id/fetch-arxiv', async (c) => {
     try {
       const id = c.req.param('id');
-      engine.research(id);
+      const r = engine.research(id);
       const b = z.object({ arxivId: z.string().trim(), hint: z.string().max(400).optional() }).parse(await c.req.json());
-      const cleanId = b.arxivId.replace(/^arXiv:/i, '');
-      if (!/^\d{4}\.\d{4,5}(?:v\d+)?$/.test(cleanId)) return fail(c, new Error('Invalid arXiv identifier'));
-      const htmlUrl = `https://arxiv.org/html/${cleanId}`;
-      const absUrl = `https://arxiv.org/abs/${cleanId}`;
-      const stripHtml = (raw: string) => {
-        // Focus on the actual LaTeXML paper body (<article>) and drop arXiv page chrome, TOC, and feedback modals.
-        const art = /<article\b[^>]*>([\s\S]*?)<\/article>/i.exec(raw)?.[1] ?? raw;
-        return art
-          .replace(/<script[\s\S]*?<\/script>/gi, ' ')
-          .replace(/<style[\s\S]*?<\/style>/gi, ' ')
-          .replace(/<nav[\s\S]*?<\/nav>/gi, ' ')
-          .replace(/<header[\s\S]*?<\/header>/gi, ' ')
-          .replace(/<footer[\s\S]*?<\/footer>/gi, ' ')
-          .replace(/<div[^>]*class="[^"]*ltx_TOC[^"]*"[^>]*>[\s\S]*?<\/div>/gi, ' ')
-          .replace(/<math\b[^>]*>[\s\S]*?<annotation[^>]*encoding="application\/x-tex"[^>]*>([\s\S]*?)<\/annotation>[\s\S]*?<\/math>/gi, ' $$$1$$ ')
-          .replace(/<annotation[^>]*encoding="application\/x-tex"[^>]*>([\s\S]*?)<\/annotation>/gi, ' $$$1$$ ')
-          .replace(/<[^>]+>/g, ' ')
-          .replace(/&nbsp;/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&').replace(/&#x([0-9a-f]+);/gi, (_m, h) => String.fromCharCode(parseInt(h, 16)))
-          .replace(/\s+/g, ' ').trim();
-      };
-      let fullTextAvailable = false;
-      let text = '';
-      let sourceUrl = htmlUrl;
-      const resHtml = await fetch(htmlUrl, { headers: { 'user-agent': 'MathLabStudio/1.0' }, signal: AbortSignal.timeout(20_000) }).catch(() => null);
-      if (resHtml?.ok) {
-        const body = await resHtml.text();
-        if (body.length > 1500 && !/HTML is not available/i.test(body)) {
-          fullTextAvailable = true;
-          text = stripHtml(body);
-        }
-      }
-      if (!text) {
-        sourceUrl = absUrl;
-        const resAbs = await fetch(absUrl, { headers: { 'user-agent': 'MathLabStudio/1.0' }, signal: AbortSignal.timeout(15_000) });
-        if (!resAbs.ok) return fail(c, new Error(`arXiv returned HTTP ${resAbs.status}`), 502);
-        const absBody = await resAbs.text();
-        const m = /<blockquote class="abstract[^>]*>([\s\S]*?)<\/blockquote>/i.exec(absBody);
-        text = stripHtml(m?.[1] ?? absBody).replace(/^Abstract:\s*/i, '');
-      }
-      // Pull extra keywords from this study's latest open blocking review issue so we land on the exact section/equations.
       const topIssue = engine.store.get<{ location: string; description: string; required_repair: string }>(
         "SELECT location, description, required_repair FROM issues WHERE research_id = ? AND status = 'OPEN' ORDER BY CASE severity WHEN 'CRITICAL' THEN 0 WHEN 'MAJOR' THEN 1 ELSE 2 END LIMIT 1",
         id,
       );
-      const hintText = [b.hint ?? '', topIssue?.location ?? '', topIssue?.description ?? '', topIssue?.required_repair ?? ''].join(' ');
-      const WIN = 3400;
-      let excerpt = text.slice(0, WIN);
-      if (text.length > WIN) {
-        const terms = [...new Set((hintText.match(/p_?\d|Section\s*\d(?:\.\d)?|Sec\.\s*\d(?:\.\d)?|Theorem\s*\d|Lemma\s*\d|Proposition\s*\d|equation|denominator|formula/gi) ?? []))].slice(0, 10);
-        // Prefer body sections (after Abstract/Introduction when available).
-        const bodyStart = Math.max(0, text.search(/\b(?:2|3)\s+[A-Z]|\bSection\s*[23]\b|\b3\.1\b/i));
-        let bestPos = bodyStart; let bestScore = -1;
-        for (let pos = bodyStart; pos < text.length; pos += 400) {
-          const win = text.slice(pos, pos + WIN);
-          const low = win.toLowerCase();
-          let score = terms.reduce((s, t) => s + (low.includes(t.toLowerCase()) ? 3 : 0), 0);
-          score += Math.min(8, (win.match(/\$\$|\$/g) ?? []).length / 4); // prefer equation-dense sections
-          if (score > bestScore) { bestScore = score; bestPos = pos; }
-        }
-        excerpt = text.slice(bestPos, bestPos + WIN);
-      }
-      return c.json({ ok: true, arxivId: cleanId, url: sourceUrl, fullTextAvailable, excerpt });
+      const hintText = [r.statement, b.hint ?? '', topIssue?.location ?? '', topIssue?.description ?? '', topIssue?.required_repair ?? ''].join(' ');
+      const res = await fetchArxivExcerpt(b.arxivId, hintText, { maxChars: 3500 });
+      return c.json({ ok: true, ...res });
     } catch (e) { return fail(c, e, 502); }
   });
 
