@@ -16,7 +16,7 @@ export type OpenStatus = 'CONFIRMED_OPEN' | 'APPARENTLY_OPEN' | 'PARTIALLY_SOLVE
 export interface ProgressItem { kind: 'solved' | 'partial' | 'bound' | 'computation' | 'method' | 'obstacle'; text: string; source: string; year: string | null; verifiedId: boolean }
 export interface PriorWork {
   status: OpenStatus; statusReason: string; queries: string[]; databases: SearchReport['databases'];
-  papers: Array<{ title: string; id: string; year: string | null; similarity: number; verified: boolean; signals: string[] }>;
+  papers: Array<{ title: string; id: string; year: string | null; similarity: number; verified: boolean; signals: string[]; openSentences?: string[] }>;
   progress: ProgressItem[]; methods: string[]; obstacles: string[]; indexMatches: Array<Pick<IndexedProblem, 'id' | 'title' | 'status' | 'source' | 'references'>>;
   experience: Array<{ id: string; title: string; verification: string; origin: string }>; dossier: string; checkedAt: string;
 }
@@ -34,8 +34,8 @@ export function queriesFor(c: { title: string; statement: string; alternativeNam
   return [...new Set([plain(c.title), ...(c.alternativeNames ?? []).map(plain), words, c.source?.title ? plain(c.source.title) : '', /A\d{6}/.exec(`${c.title} ${c.statement}`)?.[0] ?? ''].filter((q) => q.length > 3))].slice(0, 5);
 }
 
-export async function priorWork(c: { title: string; statement: string; alternativeNames?: string[]; source?: { title?: string }; domain?: string }, deps: { store: MemoryStore; lib?: ExperienceLibrary; search?: typeof searchAll }): Promise<PriorWork> {
-  const queries = queriesFor(c);
+export async function priorWork(c: { title: string; statement: string; alternativeNames?: string[]; source?: { title?: string }; domain?: string; screeningQueries?: string[] }, deps: { store: MemoryStore; lib?: ExperienceLibrary; search?: typeof searchAll }): Promise<PriorWork> {
+  const queries = [...new Set([...queriesFor(c), ...(c.screeningQueries ?? []).slice(0, 3)])];
   let report: SearchReport = { records: [], queries, databases: [] };
   try { report = await (deps.search ?? searchAll)(queries, { perSource: 6 }); } catch (e) { report.databases.push({ name: 'all', ok: false, count: 0, error: (e as Error).message }); }
   const key = plain(`${c.title} ${c.statement}`);
@@ -55,7 +55,8 @@ export async function priorWork(c: { title: string; statement: string; alternati
       }
       for (const m of METHOD_TERMS) if (text.toLowerCase().includes(m.toLowerCase())) methods.add(m);
     }
-    papers.push({ title: r.title, id: src, year: year(r), similarity: Number(sim.toFixed(2)), verified: r.verification === 'VERIFIED', signals: [...new Set(signals)] });
+    papers.push({ title: r.title, id: src, year: year(r), similarity: Number(sim.toFixed(2)), verified: r.verification === 'VERIFIED', signals: [...new Set(signals)],
+      openSentences: sentences(r.abstract ?? '').filter((sentence) => /\b(?:remains? open|open (?:problem|question|conjecture)|(?:we|it is) conjectur(?:e|ed)|still unknown|unresolved|yet to be (?:proved|resolved))\b/i.test(sentence)).slice(0, 8) });
   }
   papers.sort((a, b) => b.similarity - a.similarity);
   const index = searchProblems(deps.store, { text: `${c.title} ${plain(c.statement)}`, limit: 5 }).filter((p) => titleSimilarity(p.title, c.title) >= 0.3 || titleSimilarity(plain(p.statement), key) >= 0.35);

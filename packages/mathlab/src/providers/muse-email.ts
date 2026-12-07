@@ -61,23 +61,41 @@ export class MuseEmailProvider extends ManualHandoffProvider {
     const s = this.cfg()!; const rid = req.researchId ?? 'adhoc';
     const statePath = this.statePath(rid, p.id);
     if (!existsSync(statePath)) {
-      const body = [
-        'Hi Muse — this is an automated request from my MathLab Studio research tool (sent from my own address).',
-        'Please do the task below and REPLY TO THIS EMAIL with ONE JSON object in the body (or attach it as literature_report.json). Do not include anything else in the JSON.',
-        '', '----- TASK -----', req.system, '', req.prompt,
-        req.jsonSchema ? `\n----- REQUIRED JSON SCHEMA -----\n${JSON.stringify(req.jsonSchema)}` : '',
-      ].join('\n');
-      try {
-        const sent = await t.send({ from: s.userAddress, to: s.museAddress, subject: this.subject(p.id), text: body });
-        writeFileSync(statePath, JSON.stringify({ handoffId: p.id, sentAt: new Date().toISOString(), messageId: sent.messageId, transport: t.kind, to: s.museAddress }, null, 2));
-      } catch (e) {
-        throw new ProviderError('CONFIG', `Could not email Muse: ${(e as Error).message}`, { remedy: 'Check Settings → Muse email (address, app password / Mail.app permission), or turn the bridge off to use manual handoff.' });
-      }
-      // Keep the manual fallback prompt next to it.
-      try { await super['executeOnce'](req); } catch { /* HANDOFF_PENDING expected */ }
+      // Persist the exact request before sending, including when the email bridge is activated later.
+      try { await super['executeOnce'](req); } catch (e) { if (!(e instanceof ProviderError) || e.kind !== 'HANDOFF_PENDING') throw e; }
+      await this.resend(rid, p.id);
     }
     if (await this.poll(rid, p.id)) return super['executeOnce'](req);
     throw new ProviderError('HANDOFF_PENDING', `request emailed to Muse (${s.museAddress}); waiting for its reply`, { handoffId: p.id });
+  }
+
+  private readonly sending = new Set<string>();
+
+  async resend(researchId: string, handoffId: string): Promise<{ sent: boolean }> {
+    if (!/^[a-zA-Z0-9_.-]+-[a-f0-9]{12}$/.test(handoffId)) throw new Error('Invalid Muse handoff ID.');
+    const key = `${researchId}:${handoffId}`;
+    if (this.sending.has(key)) throw new Error('This Muse request is already being sent.');
+    this.sending.add(key);
+    try {
+      const dir = this.handoffDir(researchId);
+      if (existsSync(join(dir, `${handoffId}.response.json`))) return { sent: false };
+      const t = await this.readyTransport(); const settings = this.cfg();
+      if (!t || !settings) throw new Error('Enable and configure Muse email before resending.');
+      const req = JSON.parse(readFileSync(join(dir, `${handoffId}.request.json`), 'utf8')) as ExecuteRequest;
+      const body = [
+        'Please complete the task below and reply to this email with one JSON object, in the body or as a JSON attachment.',
+        '', '----- TASK -----', req.system, '', req.prompt,
+        req.jsonSchema ? `\n----- REQUIRED JSON SCHEMA -----\n${JSON.stringify(req.jsonSchema)}` : '',
+      ].join('\n');
+      const path = this.statePath(researchId, handoffId);
+      const previous = existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) as { sentAt: string } : undefined;
+      const sentAt = previous?.sentAt ?? new Date().toISOString();
+      const sent = await t.send({ from: settings.userAddress, to: settings.museAddress, subject: this.subject(handoffId), text: body });
+      writeFileSync(path, JSON.stringify({ handoffId, sentAt, lastSentAt: new Date().toISOString(), messageId: sent.messageId, transport: t.kind, to: settings.museAddress }, null, 2));
+      return { sent: true };
+    } catch (e) {
+      throw new ProviderError('CONFIG', `Could not email Muse: ${(e as Error).message}`, { remedy: 'Check Settings → Muse email.' });
+    } finally { this.sending.delete(key); }
   }
 
   /** Check the inbox for Muse's reply; import it if found. Returns true when imported. */

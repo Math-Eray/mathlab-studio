@@ -7,7 +7,7 @@ export interface ResearchModePreset { id: string; zh: string; en: string; descri
 
 export const RESEARCH_MODES: ResearchModePreset[] = [
   { id: 'quick-solve', zh: '快速求解', en: 'Quick Solve', descriptionZh: '轮数和调用上限较小。', descriptionEn: 'Small round and call limits.', available: true,
-    config: { mode: 'exploratory', solverStrategy: 'escalate', searchPolicy: 'v1-linear', budget: { maxRounds: 3, maxModelCalls: 40 } } },
+    config: { mode: 'exploratory', solverStrategy: 'escalate', searchPolicy: 'best-first', budget: { maxRounds: 3, maxModelCalls: 40 } } },
   { id: 'deep-solve', zh: '深度求解', en: 'Deep Solve', descriptionZh: '一个模型求证；审稿不过时由调度器在局部修补、换路线和整体修补之间选择；按验证记录选模型。', descriptionEn: 'One prover; after a failed review the scheduler chooses between local repair, another route and a full repair; models routed by verification record.', available: true,
     config: { mode: 'exploratory', solverStrategy: 'escalate', searchPolicy: 'best-first', routingPolicy: 'calibrated' } },
   { id: 'formal-proof', zh: '形式化证明', en: 'Formal Proof', descriptionZh: '必须有 Lean 证明；形式化命题由两家模型独立写出并核对等价，盲反译核对含义。', descriptionEn: 'A Lean proof is required; the formal statement is written independently twice and checked for equivalence, plus a blind back-translation.', available: true,
