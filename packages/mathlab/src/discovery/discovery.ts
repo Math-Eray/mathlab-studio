@@ -412,11 +412,11 @@ Declared total computational cases: ${route.maxCases}`, w.priorWork?.dossier].fi
       const gap = c.researchGap;
       w.priorWork.dossier = `Cited boundary: ${gap.knownBoundary} (${c.source.title}, ${gap.locator})\nOpen gap claimed by Muse: ${gap.missingResult}\nWhy existing results may not imply it: ${gap.whyNotImplied}\n\n${w.priorWork.dossier}`;
     }
-    if (row.lit_status === 'PARTIALLY_SOLVED') {
+    if (row.lit_status === 'PARTIALLY_SOLVED' || c.researchGap || c.knownResults.length > 0) {
       const wG = w as typeof w & { guidance?: Array<{ id: string; text: string; at: string }> };
-      const known = c.researchGap?.knownBoundary || c.knownResults.slice(0, 3).join('; ') || 'existing partial results in the literature';
+      const known = c.researchGap?.knownBoundary || c.knownResults.slice(0, 3).join('; ') || 'the cited external literature results';
       const missing = c.researchGap?.missingResult || c.boundedRoute?.firstResult || 'the remaining open gap';
-      const note = `Continue from existing partial results — do NOT waste rounds re-proving already established literature boundaries unless needed as a local dependency. Known boundary: ${known}. Focus directly on closing the remaining open gap: ${missing}.`;
+      const note = `External literature workflow: (1) Briefly verify the cited prior result's exact statement, hypotheses, domain, and consistency (run a small sanity check if helpful). (2) Once confirmed sound, cite and use it directly as a known building block — do NOT waste rounds re-proving published results from scratch. Known boundary: ${known}. Focus directly on closing the remaining open gap: ${missing}.`;
       wG.guidance = [...(wG.guidance ?? []), { id: newId('gd'), text: note.slice(0, 4000), at: nowIso() }].slice(-12);
     }
     w.nextActions = ['Literature review (prior work already gathered)', ...c.initialLemmas.slice(0, 3).map((l) => `Try lemma: ${l.slice(0, 80)}`), ...c.obstacles.slice(0, 2).map((x) => `Obstacle: ${x.slice(0, 80)}`)];
