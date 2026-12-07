@@ -28,7 +28,7 @@ import { RESEARCH_STATES } from '../types.ts';
 import { listSkills } from '../skills.ts';
 import { pollEmailHandoffs } from '../email/watcher.ts';
 import { MuseEmailProvider } from '../providers/muse-email.ts';
-import { githubStatus, listRemoteProjects, localReadiness, openResultsPR } from '../github/github.ts';
+import { githubStatus, listRemoteProjects, localReadiness, openResultsPR, pushResultsToMain } from '../github/github.ts';
 import { ExperienceService } from '../experience/service.ts';
 import { GitHubResearchSync } from '../github/sync.ts';
 import { mountMemorySyncRoutes, syncConfig } from './memory-sync-api.ts';
@@ -154,6 +154,28 @@ export function createApp(engine: ResearchEngine, opts: { staticDir?: string; ex
     try { const pr = await openResultsPR({ org: ghOrg(), repo, exportDir: join(exportsDir, latest), slug, title: r.title.replace(/\[[^\]]*\]\s*/g, ''), body: prBody }); engine.event(id, 'github.pr_opened', { url: pr.url, repo: `${ghOrg()}/${repo}` }); return c.json(pr); }
     catch (e) { return c.json({ error: (e as Error).message }, 502); }
   });
+  api.post('/research/:id/github-push', async (c) => {
+    const id = c.req.param('id'); const r = engine.research(id);
+    const body = (await c.req.json().catch(() => ({}))) as { repo?: string; branch?: string };
+    const repo = body.repo ?? (loadSettings() as any).github?.prRepo ?? '001';
+    const exportsDir = join(r.workspace, 'exports');
+    let latest = existsSync(exportsDir) ? readdirSync(exportsDir).sort().pop() : undefined;
+    if (!latest) {
+      await exportPackage(engine, id, { partial: r.state !== 'COMPLETED' && r.state !== 'READY_FOR_EXPORT', reason: 'auto export before GitHub push' });
+      latest = existsSync(exportsDir) ? readdirSync(exportsDir).sort().pop() : undefined;
+    }
+    if (!latest) return c.json({ error: '还没有成果包：先点「导出」。 / Export the research first.' }, 400);
+    const slug = r.title.toLowerCase().replace(/\[[^\]]*\]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || id;
+    const branch = (body.branch ?? 'main').trim() || 'main';
+    if (!/^[A-Za-z0-9._/-]{1,100}$/.test(branch) || branch.includes('..') || branch.startsWith('-')) {
+      return c.json({ error: '无效的分支名称 / Invalid branch name' }, 400);
+    }
+    try {
+      const pushed = await pushResultsToMain({ org: ghOrg(), repo, exportDir: join(exportsDir, latest), slug, title: r.title.replace(/\[[^\]]*\]\s*/g, ''), branch });
+      engine.event(id, 'github.pushed_main', { url: pushed.url, repo: `${ghOrg()}/${repo}`, branch: pushed.branch, sha: pushed.sha });
+      return c.json(pushed);
+    } catch (e) { return c.json({ error: (e as Error).message }, 502); }
+  });
   api.post('/muse-email/check', async (c) => { const p = engine.registry.get('muse-email'); return c.json(p instanceof MuseEmailProvider ? await p.health_check() : { ok: false }); });
   api.post('/research/:id/muse-resend', async (c) => {
     try {
@@ -227,9 +249,16 @@ export function createApp(engine: ResearchEngine, opts: { staticDir?: string; ex
     try {
       const r = engine.research(id);
       const count = (sql: string) => (engine.store.get<{ n: number }>(sql, id)?.n ?? 0);
+      const w = engine.working(id);
+      let manuscriptAbstract = '';
+      if (w.manuscript?.dir && existsSync(join(w.manuscript.dir, 'paper.tex'))) {
+        const tex = readFileSync(join(w.manuscript.dir, 'paper.tex'), 'utf8');
+        manuscriptAbstract = /\\begin\{abstract\}([\s\S]*?)\\end\{abstract\}/.exec(tex)?.[1]?.replace(/\s+/g, ' ').trim() ?? '';
+      }
       return c.json({
-        ...r, config: engine.config(id), working: engine.working(id), running: engine.isRunning(id), progress: progress(id),
+        ...r, config: engine.config(id), working: w, running: engine.isRunning(id), progress: progress(id),
         significance: assessSignificance(engine, id),
+        manuscriptAbstract,
         statementTranslations: readStatementTranslations(engine.store, id, r.statement_hash),
         counts: { candidates: count('SELECT count(*) AS n FROM candidates WHERE research_id = ?'), reviews: count('SELECT count(*) AS n FROM reviews WHERE research_id = ?'), openIssues: count("SELECT count(*) AS n FROM issues WHERE research_id = ? AND status = 'OPEN'"), failures: count('SELECT count(*) AS n FROM failures WHERE research_id = ?'), literature: count('SELECT count(*) AS n FROM literature WHERE research_id = ?'), events: count('SELECT count(*) AS n FROM events WHERE research_id = ?') },
         usage: engine.store.all('SELECT provider, model, slot, billing, count(*) AS calls, sum(tokens) AS tokens, sum(cost_usd) AS cost FROM usage WHERE research_id = ? GROUP BY provider, model, slot, billing', id),

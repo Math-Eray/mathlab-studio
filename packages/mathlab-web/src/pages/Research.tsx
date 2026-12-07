@@ -440,13 +440,17 @@ function SignificanceCard({ s }: { s: any }) {
 
 function PublishPanel({ id, r }: { id: string; r: any }) {
   const { data: gh } = useResource<any>('/github/status', 0);
-  const [state, setState] = useState<{ busy?: boolean; url?: string; err?: string }>({});
+  const [branch, setBranch] = useState('main');
+  const [state, setState] = useState<{ busy?: boolean; url?: string; pushedBranch?: string; err?: string }>({});
   const target = gh ? `${gh.org}/${gh.prRepo}` : 'Math-Eray/001';
-  const open = async () => {
-    if (!confirm(L(`把这项研究的成果包放到 ${target} 的一个新分支，并开一个 PR？\n不会直接改 main，合不合并由你在 GitHub 上决定。`, `Put this study's package on a new branch of ${target} and open a PR? main is not changed.`))) return;
+  const cleanBranch = branch.trim() || 'main';
+  const pushBranch = async () => {
+    if (!confirm(L(`把这项研究的成果包直接提交并推送到 ${target} 的 ${cleanBranch} 分支？`, `Commit and push this study's package directly to branch ${cleanBranch} of ${target}?`))) return;
     setState({ busy: true });
-    try { const res = await api<{ url: string }>(`/research/${id}/github-pr`, { json: {} }); setState({ url: res.url }); }
-    catch (e) { setState({ err: (e as Error).message }); }
+    try {
+      const res = await api<{ url: string; branch: string }>(`/research/${id}/github-push`, { json: { branch: cleanBranch } });
+      setState({ url: res.url, pushedBranch: res.branch });
+    } catch (e) { setState({ err: (e as Error).message }); }
   };
   return (
     <section className="rounded-[14px] border border-line bg-panel p-5">
@@ -456,25 +460,49 @@ function PublishPanel({ id, r }: { id: string; r: any }) {
       </div>
       <div className="mt-3"><ReadinessDetail r={r.progress.readiness} compact /></div>
       <div className="mt-4 border-t border-line pt-3">
-        {state.url ? <a href={state.url} target="_blank" rel="noreferrer noopener" className="text-[12.5px] font-medium text-accent hover:underline">{L('PR 已创建，去 GitHub 查看', 'PR opened — view on GitHub')}</a>
-          : <Button variant="outline" size="sm" disabled={state.busy || gh?.ok === false} onClick={open}>{state.busy ? L('正在提交…', 'Opening…') : L(`提交到 ${target}（开 PR）`, `Open a PR on ${target}`)}</Button>}
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="flex items-center gap-1.5 text-[12px] text-ink-3">
+            <span>{L('目标分支', 'Branch')}</span>
+            <input
+              type="text"
+              value={branch}
+              onChange={(e) => setBranch(e.target.value)}
+              placeholder="main"
+              className="mono h-[28px] w-[112px] rounded-[7px] border border-line bg-panel-2 px-2 text-[12px] text-ink outline-none focus:border-accent"
+            />
+          </label>
+          {state.url ? (
+            <a href={state.url} target="_blank" rel="noreferrer noopener" className="text-[12.5px] font-medium text-accent hover:underline">
+              {L(`已推送到 ${state.pushedBranch ?? cleanBranch}，去 GitHub 查看`, `Pushed to ${state.pushedBranch ?? cleanBranch} — view on GitHub`)}
+            </a>
+          ) : (
+            <Button variant="outline" size="sm" disabled={state.busy || gh?.ok === false} onClick={pushBranch}>
+              {state.busy ? L(`正在推送到 ${cleanBranch}…`, `Pushing to ${cleanBranch}…`) : L(`提交到 ${target} (${cleanBranch})`, `Push to ${target} (${cleanBranch})`)}
+            </Button>
+          )}
+        </div>
         {state.err && <p className="mt-2 text-[12px] text-bad">{state.err}</p>}
-        {r.state === 'COMPLETED' && r.working?.manuscript?.pdf && <ZenodoPublish id={id} title={r.title} />}
+        {r.state === 'COMPLETED' && (
+          <ZenodoPublish id={id} title={r.title} defaultAbstract={r.manuscriptAbstract ?? ''} hasPdf={!!r.working?.manuscript?.pdf} />
+        )}
         {gh?.ok === false && <p className="mt-2 text-[12px] text-ink-3">{L('GitHub 未连接：', 'GitHub not connected: ')}{gh.detail}</p>}
       </div>
     </section>
   );
 }
 
-function ZenodoPublish({ id, title }: { id: string; title: string }) {
+function ZenodoPublish({ id, title, defaultAbstract, hasPdf }: { id: string; title: string; defaultAbstract: string; hasPdf: boolean }) {
   const settings = useResource<{ secrets?: { zenodo_token?: boolean } }>('/settings');
   const [open, setOpen] = useState(false);
-  const [metadata, setMetadata] = useState({ title, author: '', abstract: '', token: '' });
+  const [metadata, setMetadata] = useState({ title, author: 'Tian, Ruiming', abstract: defaultAbstract, token: '' });
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [record, setRecord] = useState<{ url: string; doi?: string }>();
+  useEffect(() => {
+    setMetadata((prev) => ({ ...prev, title: prev.title || title, abstract: prev.abstract || defaultAbstract }));
+  }, [title, defaultAbstract]);
   const publish = async () => {
-    if (!confirm(L('公开发布最终 PDF 到 Zenodo，按 CC BY 4.0 授权，并申请 DOI？', 'Publish the final PDF publicly on Zenodo under CC BY 4.0 and request a DOI?'))) return;
+    if (!confirm(L('公开发布最终 PDF 到正式版 Zenodo（zenodo.org），按 CC BY 4.0 授权并永久申请 DOI？', 'Publish the final PDF publicly on Zenodo (zenodo.org) under CC BY 4.0 and mint a permanent DOI?'))) return;
     setBusy(true); setMessage('');
     try {
       setRecord(await api(`/research/${id}/zenodo`, { json: { ...metadata, token: metadata.token || undefined } }));
@@ -483,20 +511,21 @@ function ZenodoPublish({ id, title }: { id: string; title: string }) {
   };
   return (
     <div className="mt-3 border-t border-line pt-3">
-      {record ? <a className="text-[12.5px] text-accent underline" href={record.url} target="_blank" rel="noreferrer">{record.doi ?? L('去 Zenodo 查看记录', 'View Zenodo record')}</a>
-        : <Button size="sm" variant="outline" onClick={() => setOpen(!open)}>{L('发布到 Zenodo', 'Publish to Zenodo')}</Button>}
-      {open && <form className="mt-2 grid gap-2" onSubmit={(e) => { e.preventDefault(); void publish(); }}>
-        {([['title', '论文标题', 'Title'], ['author', '作者（姓, 名）', 'Author (family, given)'], ['abstract', '摘要', 'Abstract']] as const).map(([key, zh, en]) => (
+      {record ? <a className="text-[12.5px] font-medium text-accent underline" href={record.url} target="_blank" rel="noreferrer">{record.doi ? `Zenodo DOI: ${record.doi}` : L('去 Zenodo 查看记录', 'View Zenodo record')}</a>
+        : <Button size="sm" variant="primary" disabled={!hasPdf} onClick={() => setOpen(!open)}>{L('发布到 Zenodo（申请正式 DOI）', 'Publish to Zenodo (DOI)')}</Button>}
+      {!hasPdf && !record && <p className="mt-1.5 text-[11.5px] text-ink-3">{L('当前成果还没有编译出 paper.pdf，暂无法上传 Zenodo。', 'No compiled paper.pdf yet; build the PDF before publishing to Zenodo.')}</p>}
+      {open && <form className="mt-2.5 grid gap-2" onSubmit={(e) => { e.preventDefault(); void publish(); }}>
+        {([['title', '论文标题', 'Title'], ['author', '作者（姓, 名）', 'Author (family, given)'], ['abstract', '摘要（已自动填入，可修改）', 'Abstract (auto-filled, editable)']] as const).map(([key, zh, en]) => (
           <label key={key} className="grid gap-1 text-[12px] text-ink-2">{L(zh, en)}
-            <textarea required rows={key === 'abstract' ? 4 : 1} className="w-full rounded border border-line bg-panel-2 p-1.5"
+            <textarea required rows={key === 'abstract' ? 4 : 1} className="w-full rounded border border-line bg-panel-2 p-1.5 text-[12px] text-ink"
               value={metadata[key]} onChange={(e) => setMetadata({ ...metadata, [key]: e.target.value })} />
           </label>
         ))}
         {!settings.data?.secrets?.zenodo_token && <label className="grid gap-1 text-[12px] text-ink-2">
           {L('Zenodo 访问令牌（deposit:write、deposit:actions）', 'Zenodo access token (deposit:write, deposit:actions)')}
-          <input type="password" required autoComplete="off" className="w-full rounded border border-line bg-panel-2 p-1.5" value={metadata.token} onChange={(e) => setMetadata({ ...metadata, token: e.target.value })} />
+          <input type="password" required autoComplete="off" className="w-full rounded border border-line bg-panel-2 p-1.5 text-[12px] text-ink" value={metadata.token} onChange={(e) => setMetadata({ ...metadata, token: e.target.value })} />
         </label>}
-        <Button size="sm" variant="primary" disabled={busy} type="submit">{busy ? L('发布中…', 'Publishing…') : L('确认公开发布', 'Confirm public release')}</Button>
+        <Button size="sm" variant="primary" disabled={busy} type="submit">{busy ? L('发布中…', 'Publishing…') : L('确认公开发布到 Zenodo', 'Confirm public release on Zenodo')}</Button>
         {message && <p role="alert" className="text-[12px] text-bad">{message}</p>}
       </form>}
     </div>

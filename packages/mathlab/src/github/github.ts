@@ -157,3 +157,37 @@ export async function openResultsPR(opts: { org: string; repo: string; exportDir
     return { url: r.stdout.trim().split('\n').pop()!, branch };
   } finally { rmSync(work, { recursive: true, force: true }); }
 }
+
+/** Explicit user action: commit a MathLab export directly to the repository's main branch and push. */
+export async function pushResultsToMain(opts: { org: string; repo: string; exportDir: string; slug: string; title: string; branch?: string }): Promise<{ url: string; branch: string; sha: string }> {
+  if (!existsSync(opts.exportDir)) throw new Error('No export package found — export the research first.');
+  const ghBin = await gh();
+  const user = JSON.parse(await ghApi('user', '{id: .id, login: .login}')) as { id: number; login: string };
+  const email = `${user.id}+${user.login}@users.noreply.github.com`;
+  const targetBranch = opts.branch ?? 'main';
+  const work = mkdtempSync(join(tmpdir(), 'mathlab-push-'));
+  try {
+    const repoDir = join(work, 'repo');
+    let r = await runProcess(ghBin, ['repo', 'clone', `${opts.org}/${opts.repo}`, repoDir, '--', '--depth', '1', '--branch', targetBranch], { timeoutMs: 180_000 });
+    if (r.code !== 0) {
+      r = await runProcess(ghBin, ['repo', 'clone', `${opts.org}/${opts.repo}`, repoDir, '--', '--depth', '1'], { timeoutMs: 180_000 });
+      if (r.code !== 0) throw new Error(`clone failed: ${r.stderr.slice(-300)}`);
+    }
+    const git = (args: string[]) => runProcess('git', ['-C', repoDir, ...args], { timeoutMs: 180_000 });
+    const dest = join(repoDir, 'results', `mathlab-${opts.slug}`);
+    if (existsSync(dest)) rmSync(dest, { recursive: true, force: true });
+    cpSync(opts.exportDir, dest, { recursive: true });
+    for (const f of readdirSync(dest)) if (/\.(log|aux)$/.test(f)) rmSync(join(dest, f), { force: true });
+    await git(['add', '-A']);
+    const st = await git(['status', '--porcelain']);
+    if (st.stdout.trim()) {
+      r = await git(['-c', `user.name=${user.login}`, '-c', `user.email=${email}`, 'commit', '-q', '-m', `results: add MathLab study "${opts.title}"`]);
+      if (r.code !== 0) throw new Error(`commit failed: ${r.stderr.slice(-300)}`);
+      r = await git(['push', 'origin', `HEAD:refs/heads/${targetBranch}`]);
+      if (r.code !== 0) throw new Error(`push failed: ${r.stderr.slice(-300)}`);
+    }
+    const rev = await git(['rev-parse', 'HEAD']);
+    const sha = rev.stdout.trim();
+    return { url: `https://github.com/${opts.org}/${opts.repo}/commit/${sha}`, branch: targetBranch, sha };
+  } finally { rmSync(work, { recursive: true, force: true }); }
+}
