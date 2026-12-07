@@ -9,6 +9,7 @@
  */
 import { verificationCertificate } from './certificate.ts';
 import { buildLedger, evidenceLabels } from './evidence.ts';
+import { assessSignificance, renderSignificanceMarkdown } from './significance.ts';
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -94,6 +95,10 @@ export async function compilePdf(dir: string): Promise<{ pdf: boolean; log: stri
 export function renderManuscriptTex(engine: ResearchEngine, id: string, m: ManuscriptOutput, citations: CitationCheck[]): string {
   const cfg = engine.config(id);
   const { facts, source } = manuscriptLeanFacts(engine, id);
+  const novelty = engine.working(id).novelty?.reclassification;
+  const knownResultNotice = novelty && novelty !== 'NONE'
+    ? '\\section*{Research contribution}\nThis manuscript presents a known result. Its contribution is exposition or replication. Originality claim withdrawn.'
+    : '';
   const esc = (s: string) => s.replace(/([#$%&_{}])/g, '\\$1');
   const tex = [
     '\\documentclass[11pt]{article}',
@@ -105,6 +110,7 @@ export function renderManuscriptTex(engine: ResearchEngine, id: string, m: Manus
     `\\begin{abstract}\n${sanitizeLatex(m.abstract)}\n\\end{abstract}`,
     renderVerificationBox(facts, cfg.mode),
     sanitizeLatex(m.latexBody),
+    knownResultNotice,
     renderLeanAppendix(facts, source),
     '\\section*{AI usage disclosure}', esc(`This draft was produced by an automated research harness. Models and roles: ${disclosure(engine, id)}. Citations were checked against Crossref/arXiv: ${citations.filter((c) => c.status === 'VERIFIED').length} verified, ${citations.filter((c) => c.status !== 'VERIFIED').length} not verified.`),
     m.bibtex.trim() ? '\\bibliographystyle{plain}\n\\bibliography{references}' : '',
@@ -174,8 +180,10 @@ export async function exportPackage(engine: ResearchEngine, id: string, opts: { 
   const openIssues = engine.store.all<Row>("SELECT severity, category, location, description FROM issues WHERE research_id = ? AND status = 'OPEN'", id);
   const mainStatus = r.state === 'REFUTED' ? 'REFUTED' : w.formal?.verified ? 'FORMALLY_VERIFIED' : finals.length ? (policyPass ? 'REVIEWED_UNFORMALIZED' : 'REVIEW_INCOMPLETE_OR_FAILED') : 'UNPROVEN';
   const used = slotsUsed(engine, id);
+  const significance = assessSignificance(engine, id);
   put('research-summary.md', [
     `# ${r.title}`, '', `Research ID: ${id}`, `Final state: **${r.state}**${r.status_note ? ` — ${r.status_note}` : ''}`, `Main result status: **${mainStatus}**`, '',
+    renderSignificanceMarkdown(significance), '',
     '## Original statement', '', r.statement, '',
     '## What was established', '', w.formal?.verified ? `- Lean 4 kernel-checked proof of the locked statement \`${w.formal.statement}\`.` : '- No formal (Lean) verification was completed.',
     `- Independent final reviews on manuscript ${w.manuscript?.hash?.slice(0, 16) ?? '—'}: ${finals.map((f) => `${f.slot}=${f.verdict}`).join(', ') || 'none'} (${policy ? `final-review policy: ${policy.join(' + ')} must all pass — ${policyPass ? 'met' : 'NOT met'}; this is not the three-model triple review` : `strict triple pass: ${strictTriple ? 'yes' : 'no'}`}).`,
@@ -206,6 +214,7 @@ export async function exportPackage(engine: ResearchEngine, id: string, opts: { 
   const manifest = {
     researchId: id, packageType: opts.partial ? 'PARTIAL' : 'FULL', createdAt: nowIso(), state: r.state, reason: opts.reason ?? r.status_note,
     mainResultStatus: mainStatus, isMockRun: mock,
+    significance,
     evidence: { labels: ledger.claims[0]!.labels.map((l) => l.qualifier ? `${l.label} (${l.qualifier})` : l.label), lemmaClaims: ledger.claims.length - 1, ledgerRootHash: ledger.rootHash, note: 'Hashes prove the records were not changed, not that their content is correct.' },
     ablations: engine.ablations(id), evaluationRun: process.env.MATHLAB_EVAL === '1',
     artifactHashes: hashes, manuscriptHash: w.manuscript?.hash ?? null,

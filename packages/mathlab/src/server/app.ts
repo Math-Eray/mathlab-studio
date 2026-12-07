@@ -1,3 +1,5 @@
+import { mountZenodoRoutes } from './zenodo-api.ts';
+import { readStatementTranslations } from '../memory/statement-translations.ts';
 /**
  * Local research API (spec §24 "mathlab-research-v1"). Loopback only.
  * Guards: Host must be loopback (DNS-rebinding), Origin (when present) must be the same loopback
@@ -21,6 +23,7 @@ import { defaultSlots, loadSettings, policyFrom, saveSettings, type MathlabSetti
 import { writeSecret, hasSecret } from '../util/system.ts';
 import { describeTools } from '../tools/registry.ts';
 import { exportPackage } from '../export/package.ts';
+import { assessSignificance } from '../export/significance.ts';
 import { RESEARCH_STATES } from '../types.ts';
 import { listSkills } from '../skills.ts';
 import { pollEmailHandoffs } from '../email/watcher.ts';
@@ -152,9 +155,26 @@ export function createApp(engine: ResearchEngine, opts: { staticDir?: string; ex
     catch (e) { return c.json({ error: (e as Error).message }, 502); }
   });
   api.post('/muse-email/check', async (c) => { const p = engine.registry.get('muse-email'); return c.json(p instanceof MuseEmailProvider ? await p.health_check() : { ok: false }); });
-  api.post('/muse-email/poll', async (c) => c.json(await pollEmailHandoffs(engine)));
+  api.post('/research/:id/muse-resend', async (c) => {
+    try {
+      const id = c.req.param('id');
+      const { handoffId } = z.object({ handoffId: z.string().max(200) }).parse(await c.req.json());
+      const pending = engine.working(id).waiting?.handoffs?.some((h) => h.provider === 'muse-email' && h.handoffId === handoffId);
+      if (engine.research(id).state !== 'WAITING_FOR_HUMAN' || !pending) throw new Error('This Muse request is no longer pending.');
+      const provider = engine.registry.get('muse-email');
+      if (!(provider instanceof MuseEmailProvider)) throw new Error('Muse email provider is unavailable.');
+      const result = await provider.resend(id, handoffId);
+      if (result.sent) engine.event(id, 'muse.email_resent', { handoffId });
+      else await pollEmailHandoffs(engine, { researchId: id });
+      return c.json(result);
+    } catch (e) { return err(c, e); }
+  });
+  api.post('/muse-email/poll', async (c) => {
+    const { researchId } = z.object({ researchId: z.string().optional() }).parse(await c.req.json().catch(() => ({})));
+    return c.json(await pollEmailHandoffs(engine, { researchId }));
+  });
   api.post('/providers/:id/auth', async (c) => c.json(await engine.registry.get(c.req.param('id')).authenticate()));
-  api.get('/settings', async (c) => c.json({ ...loadSettings(), secrets: { gemini_api_key: await hasSecret('gemini_api_key'), openai_api_key: await hasSecret('openai_api_key'), meta_api_key: await hasSecret('meta_api_key'), email_app_password: await hasSecret('email_app_password') } }));
+  api.get('/settings', async (c) => c.json({ ...loadSettings(), secrets: { zenodo_token: await hasSecret('zenodo_token'), gemini_api_key: await hasSecret('gemini_api_key'), openai_api_key: await hasSecret('openai_api_key'), meta_api_key: await hasSecret('meta_api_key'), email_app_password: await hasSecret('email_app_password') } }));
   api.put('/settings', async (c) => {
     const body = (await c.req.json()) as Partial<MathlabSettings>;
     const s = { ...loadSettings(), ...body };
@@ -209,6 +229,8 @@ export function createApp(engine: ResearchEngine, opts: { staticDir?: string; ex
       const count = (sql: string) => (engine.store.get<{ n: number }>(sql, id)?.n ?? 0);
       return c.json({
         ...r, config: engine.config(id), working: engine.working(id), running: engine.isRunning(id), progress: progress(id),
+        significance: assessSignificance(engine, id),
+        statementTranslations: readStatementTranslations(engine.store, id, r.statement_hash),
         counts: { candidates: count('SELECT count(*) AS n FROM candidates WHERE research_id = ?'), reviews: count('SELECT count(*) AS n FROM reviews WHERE research_id = ?'), openIssues: count("SELECT count(*) AS n FROM issues WHERE research_id = ? AND status = 'OPEN'"), failures: count('SELECT count(*) AS n FROM failures WHERE research_id = ?'), literature: count('SELECT count(*) AS n FROM literature WHERE research_id = ?'), events: count('SELECT count(*) AS n FROM events WHERE research_id = ?') },
         usage: engine.store.all('SELECT provider, model, slot, billing, count(*) AS calls, sum(tokens) AS tokens, sum(cost_usd) AS cost FROM usage WHERE research_id = ? GROUP BY provider, model, slot, billing', id),
       });
@@ -330,6 +352,7 @@ export function createApp(engine: ResearchEngine, opts: { staticDir?: string; ex
   mountMemorySyncRoutes(api, engine, { experience: opts.experience ?? new ExperienceService(engine.store, { memoryDir }), sync: opts.sync ?? new GitHubResearchSync(engine, syncConfig), memoryDir });
   mountResearchEntryRoutes(api, engine, opts.discovery);
   mountStudyRoutes(api, engine);
+  mountZenodoRoutes(api, engine);
   app.route('/api/v1', api);
 
   if (opts.staticDir && existsSync(opts.staticDir)) {

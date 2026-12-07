@@ -40,8 +40,16 @@ export class GmailTransport implements MailTransport {
   }
   private async client(): Promise<ImapFlow> {
     const c = new ImapFlow({ host: 'imap.gmail.com', port: 993, secure: true, auth: { user: this.user, pass: await this.pass() }, logger: false });
-    await c.connect();
-    return c;
+    // ImapFlow extends EventEmitter and emits async 'error' events on socket/auth drops;
+    // without a listener Node.js crashes the whole server process.
+    c.on('error', () => undefined);
+    try {
+      await c.connect();
+      return c;
+    } catch (e) {
+      try { c.close(); } catch { /* ignore */ }
+      throw e;
+    }
   }
   async search(token: string, opts: { from: string; sinceDays?: number }): Promise<IncomingMail[]> {
     const c = await this.client();
