@@ -103,6 +103,7 @@ function RequestDetail({ id, onChange }: { id: string; onChange: () => void }) {
   const { data, reload } = useResource<any>(`/discovery/requests/${id}`, busy === 'verify' ? 1500 : 0);
   const [answer, setAnswer] = useState(''); const [prompt, setPrompt] = useState<string>();
   const [open, setOpen] = useState<string>();
+  const [startMode, setStartMode] = useState<'exploratory' | 'strict-formal'>('exploratory');
   const req = data?.request;
   const hasVerifying = ((data?.candidates ?? []) as any[]).some((c) => c.status === 'VERIFYING');
   useEffect(() => { if (!hasVerifying) return; const h = setInterval(reload, 1500); return () => clearInterval(h); }, [hasVerifying, reload]);
@@ -135,9 +136,24 @@ function RequestDetail({ id, onChange }: { id: string; onChange: () => void }) {
 
       {cands.length > 0 && (
         <>
-          <div className="mt-6 flex flex-wrap items-baseline justify-between gap-3">
+          <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
             <h3 className="display text-[24px] text-ink">{L('候选问题', 'Candidates')}</h3>
-            {proposed > 0 && <Button variant="primary" size="sm" disabled={!!busy} onClick={() => void act('verify', async () => { const r = await api(`/discovery/requests/${id}/verify`, { json: {} }); if (r.autoSelect) setMsg({ tone: 'ok', text: r.autoSelect.reason }); })}><Search size={13} />{busy === 'verify' ? L('正在查文献…', 'Checking the literature…') : L(`查文献、看前人进展并排序（${proposed}）`, `Check literature & prior work, rank (${proposed})`)}</Button>}
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="inline-flex items-center gap-1 rounded-[10px] border border-line bg-panel-2 p-1 text-[12px]">
+                <span className="px-2 text-ink-3">{L('研究模式', 'Mode')}</span>
+                {(['exploratory', 'strict-formal'] as const).map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => setStartMode(m)}
+                    className={cn('h-[28px] rounded-[7px] px-2.5 transition-colors', startMode === m ? 'bg-panel font-medium text-ink shadow-sm' : 'text-ink-3 hover:text-ink')}
+                  >
+                    {m === 'exploratory' ? L('探索', 'Exploratory') : L('严格形式化（Lean 4）', 'Strict formal (Lean 4)')}
+                  </button>
+                ))}
+              </div>
+              {proposed > 0 && <Button variant="primary" size="sm" disabled={!!busy} onClick={() => void act('verify', async () => { const r = await api(`/discovery/requests/${id}/verify`, { json: {} }); if (r.autoSelect) setMsg({ tone: 'ok', text: r.autoSelect.reason }); })}><Search size={13} />{busy === 'verify' ? L('正在查文献…', 'Checking the literature…') : L(`查文献、看前人进展并排序（${proposed}）`, `Check literature & prior work, rank (${proposed})`)}</Button>}
+            </div>
           </div>
           {isChecking && (
             <div className="mt-3 rounded-[12px] border border-line bg-panel px-4 py-3">
@@ -188,14 +204,14 @@ function RequestDetail({ id, onChange }: { id: string; onChange: () => void }) {
                     <div className="mt-3 flex flex-wrap gap-2">
                       {c.status === 'VERIFIED' && (
                         <Button size="sm" variant="primary" disabled={!!busy} onClick={() => void act(`start_${c.id}`, async () => {
-                          const r = await api<any>(`/discovery/candidates/${c.id}/start`, { json: { force: false } });
+                          const r = await api<any>(`/discovery/candidates/${c.id}/start`, { json: { force: false, mode: startMode } });
                           if (r?.duplicateOf) setOpen(c.id);
                           else if (r?.researchId) go(`r/${r.researchId}`);
                         })}>{busy === `start_${c.id}` ? L('正在创建…', 'Starting…') : c.lit_status === 'PARTIALLY_SOLVED' ? L('基于部分结果继续研究', 'Continue from partial results') : L('开始研究', 'Start research')}</Button>
                       )}
                       {c.status === 'INVESTIGATE' && c.lit_status !== 'ALREADY_SOLVED' && (
                         <Button size="sm" variant="outline" disabled={!!busy} onClick={() => void act(`start_${c.id}`, async () => {
-                          const r = await api<any>(`/discovery/candidates/${c.id}/start`, { json: { force: true } });
+                          const r = await api<any>(`/discovery/candidates/${c.id}/start`, { json: { force: true, mode: startMode } });
                           if (r?.duplicateOf) setOpen(c.id);
                           else if (r?.researchId) go(`r/${r.researchId}`);
                         })}>{busy === `start_${c.id}` ? L('正在创建…', 'Starting…') : c.lit_status === 'PARTIALLY_SOLVED' ? L('仍然基于部分结果开始', 'Start from partial results anyway') : L('仍然开始研究', 'Start anyway')}</Button>
@@ -210,7 +226,7 @@ function RequestDetail({ id, onChange }: { id: string; onChange: () => void }) {
           </ol>
         </>
       )}
-      <CandidateDrawer id={open} onClose={() => setOpen(undefined)} onDone={() => { reload(); onChange(); }} weights={data.weights} />
+      <CandidateDrawer id={open} onClose={() => setOpen(undefined)} onDone={() => { reload(); onChange(); }} weights={data.weights} mode={startMode} onModeChange={setStartMode} />
       <Drawer open={!!prompt} onClose={() => setPrompt(undefined)} title={L('给 Muse 的提示词', 'Prompt for Muse')} width={640}>
         {prompt && <><Button size="sm" variant="outline" onClick={() => void navigator.clipboard.writeText(prompt)}><Copy size={13} />{L('复制', 'Copy')}</Button><Code className="mt-3 border-0 bg-transparent p-0 text-[12px]">{prompt}</Code></>}
       </Drawer>
@@ -218,12 +234,12 @@ function RequestDetail({ id, onChange }: { id: string; onChange: () => void }) {
   );
 }
 
-function CandidateDrawer({ id, onClose, onDone, weights }: { id?: string; onClose: () => void; onDone: () => void; weights: Record<string, number> }) {
+function CandidateDrawer({ id, onClose, onDone, weights, mode, onModeChange }: { id?: string; onClose: () => void; onDone: () => void; weights: Record<string, number>; mode: 'exploratory' | 'strict-formal'; onModeChange: (m: 'exploratory' | 'strict-formal') => void }) {
   const { data: c, reload } = useResource<any>(id ? `/discovery/candidates/${id}` : null, 0);
   const [reason, setReason] = useState(''); const [busy, setBusy] = useState(false); const [msg, setMsg] = useState<{ tone: Tone; text: string; dup?: any }>();
   const act = async (fn: () => Promise<any>) => { setBusy(true); setMsg(undefined); try { const r = await fn(); onDone(); reload(); return r; } catch (e) { setMsg({ tone: 'bad', text: (e as Error).message }); } finally { setBusy(false); } };
   const start = async (force = false) => {
-    const r = await act(() => api(`/discovery/candidates/${id}/start`, { json: { force } }));
+    const r = await act(() => api(`/discovery/candidates/${id}/start`, { json: { force, mode } }));
     if (r?.duplicateOf) setMsg({ tone: 'warn', text: r.duplicateOf.kind === 'repository' ? L(`你的仓库里已经有对应项目：${r.duplicateOf.title}。可以去“继续已有研究”接着做。`, `Your repository already has this project: ${r.duplicateOf.title}. Use “Continue existing research”.`) : L(`已有对应的研究：${r.duplicateOf.title}`, `A matching study exists: ${r.duplicateOf.title}`), dup: r.duplicateOf });
     else if (r?.researchId) go(`r/${r.researchId}`);
   };
@@ -284,6 +300,19 @@ function CandidateDrawer({ id, onClose, onDone, weights }: { id?: string; onClos
           {msg && <div className={cn('text-[12.5px]', msg.tone === 'bad' ? 'text-bad' : 'text-warn')}>{msg.text}{msg.dup && <div className="mt-2 flex gap-2">{msg.dup.kind === 'study' ? <Button size="sm" variant="outline" onClick={() => go(`r/${msg.dup.id}`)}>{L('打开已有研究', 'Open it')}</Button> : <Button size="sm" variant="outline" onClick={() => go('new/github')}>{L('去继续已有研究', 'Continue existing research')}</Button>}<Button size="sm" variant="ghost" onClick={() => void start(true)}>{L('仍然新建', 'Start anyway')}</Button></div>}</div>}
           {c.status !== 'STARTED' && c.status !== 'REJECTED' && (
             <div className="flex flex-col gap-2 border-t border-line pt-4">
+              <div className="inline-flex w-fit items-center gap-1 rounded-[10px] border border-line bg-panel-2 p-1 text-[12px]">
+                <span className="px-2 text-ink-3">{L('研究模式', 'Mode')}</span>
+                {(['exploratory', 'strict-formal'] as const).map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => onModeChange(m)}
+                    className={cn('h-[28px] rounded-[7px] px-2.5 transition-colors', mode === m ? 'bg-panel font-medium text-ink shadow-sm' : 'text-ink-3 hover:text-ink')}
+                  >
+                    {m === 'exploratory' ? L('探索', 'Exploratory') : L('严格形式化（Lean 4）', 'Strict formal (Lean 4)')}
+                  </button>
+                ))}
+              </div>
               <div className="flex flex-wrap gap-2">
                 <Button variant="primary" disabled={busy || (c.status !== 'VERIFIED' && c.status !== 'INVESTIGATE') || c.lit_status === 'ALREADY_SOLVED'} onClick={() => void start(c.status === 'INVESTIGATE')}>{c.lit_status === 'PARTIALLY_SOLVED' ? L('基于部分结果继续研究', 'Continue from partial results') : c.status === 'INVESTIGATE' ? L('仍然开始研究', 'Start anyway') : L('开始研究', 'Start research')}</Button>
                 <Button variant="outline" disabled={busy} onClick={() => void act(() => api(`/discovery/candidates/${id}/investigate`, { json: { note: 'requested by user' } }))}>{L('再查一遍', 'Investigate further')}</Button>

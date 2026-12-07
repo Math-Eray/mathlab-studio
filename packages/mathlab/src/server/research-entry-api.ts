@@ -90,7 +90,7 @@ export function mountResearchEntryRoutes(api: Hono, engine: ResearchEngine, disc
   api.get('/recovery/cache', (c) => c.json({ dir: repoCacheDir(c.req.query('repo') ?? 'Math-Eray/001') }));
 
   // ─── Discover new research with Muse ──────────────────────────────────────────
-  api.post('/discovery/requests', async (c) => { try { return c.json(await discovery.create(DiscoveryConfig.parse(await c.req.json()))); } catch (e) { return fail(c, e); } });
+  api.post('/discovery/requests', async (c) => { try { return c.json(await discovery.create(DiscoveryConfig.parse({ difficulty: 'single-gap', ...await c.req.json() }))); } catch (e) { return fail(c, e); } });
   api.get('/discovery/requests', (c) => c.json(discovery.requests().map((r) => ({ ...r, config: JSON.parse(String(r.config_json)), candidates: engine.store.get<{ n: number }>('SELECT COUNT(*) AS n FROM discovery_candidates WHERE request_id = ?', r.id)?.n ?? 0 }))));
   api.get('/discovery/requests/:id', (c) => { const r = discovery.request(c.req.param('id')); return r ? c.json({ request: { ...r, config: JSON.parse(String(r.config_json)) }, candidates: discovery.candidates(c.req.param('id')).map(({ json, prior_json, scores_json, ...rest }) => rest), weights: discovery.weights() }) : c.json({ error: 'not found' }, 404); });
   api.get('/discovery/requests/:id/prompt', (c) => {
@@ -111,9 +111,10 @@ export function mountResearchEntryRoutes(api: Hono, engine: ResearchEngine, disc
   });
   api.post('/discovery/candidates/:id/start', async (c) => {
     try {
-      const b = z.object({ force: z.boolean().default(false), autoStart: z.boolean().default(true) }).parse(await c.req.json());
+      const b = z.object({ force: z.boolean().default(false), autoStart: z.boolean().default(true), mode: z.enum(['exploratory', 'strict-formal']).optional() }).parse(await c.req.json());
       const repoProjects = [...scans.values()].flatMap((s) => s.projects.map((p) => ({ id: p.id, title: p.title, conjecture: p.conjecture, key: p.key })));
-      return c.json(await discovery.start(c.req.param('id'), { config: studyDefaults(), slots: loadSettings().defaultSlots, force: b.force, autoStart: b.autoStart, repoProjects }));
+      const cfg = { ...studyDefaults(), ...(b.mode ? { mode: b.mode } : {}) };
+      return c.json(await discovery.start(c.req.param('id'), { config: cfg, slots: loadSettings().defaultSlots, force: b.force, autoStart: b.autoStart, repoProjects }));
     } catch (e) { return fail(c, e); }
   });
   api.post('/discovery/candidates/:id/reject', async (c) => { try { const b = z.object({ reason: z.string().min(3).max(1000) }).parse(await c.req.json()); discovery.reject(c.req.param('id'), b.reason); return c.json({ ok: true }); } catch (e) { return fail(c, e); } });
