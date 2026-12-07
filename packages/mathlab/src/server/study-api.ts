@@ -192,6 +192,10 @@ export function mountStudyRoutes(api: Hono, engine: ResearchEngine): StudyChat {
       const criticals = openIssues.filter((i) => i.severity === 'CRITICAL').length;
       const majors = openIssues.filter((i) => i.severity === 'MAJOR').length;
       const missingPaperIssue = topBlocking.find((i) => /obtain the actual text|read.*paper|arXiv:\d{4}\.\d+|transcribe.*formula|bibliographic|verify it from the paper/i.test(`${i.description} ${i.required_repair}`));
+      const coreUnproved = topBlocking.some(
+        (i) => i.severity === 'CRITICAL' && /original statement.*not proved|not a proof of the frozen statement|main (?:theorem|claim|result).*(?:not proved|unproved)|unresolvedobligations|no counterexample is given|only unconditional upper bound/i.test(`${i.location} ${i.description}`),
+      );
+      const repairExhausted = (w.repairAttempts ?? 0) >= 4 || (r.state === 'STAGNATED' && (w.repairAttempts ?? 0) >= 2);
       if (missingPaperIssue) {
         const arxiv = /arXiv:\d{4}\.\d+(?:v\d+)?/i.exec(`${missingPaperIssue.description} ${missingPaperIssue.required_repair}`)?.[0];
         options.push({
@@ -209,44 +213,54 @@ export function mountStudyRoutes(api: Hono, engine: ResearchEngine): StudyChat {
       for (const [idx, issue] of topBlocking.entries()) {
         if (missingPaperIssue && issue.id === missingPaperIssue.id) continue;
         const loc = issue.location || issue.category;
-        const recFix = !missingPaperIssue && idx === 0 && (criticals === 0 || (w.repairAttempts ?? 0) < 4);
+        const recFix = !missingPaperIssue && !coreUnproved && !repairExhausted && idx === 0;
         options.push({
           id: `issue_${idx}`,
-          badge: recFix ? '最推荐 · 定向补缺' : issue.severity === 'CRITICAL' ? '核心卡点' : '关键缺口',
+          badge: recFix ? '最推荐 · 定向补缺' : issue.severity === 'CRITICAL' ? '核心卡点（慎点修旧稿）' : '关键缺口',
           title: `专门补全 ${loc}`,
           summary: issue.description.slice(0, 140) + (issue.description.length > 140 ? '…' : ''),
           target: 'repair',
           guidance: `集中攻克审稿指出的 ${issue.severity} 问题（${loc}）：${issue.required_repair || issue.description}. 不要泛泛重复已经证完的部分，直接给出这一块的严格推导或反例检验。`,
           source: 'local',
           recommended: recFix,
-          whyRecommended: recFix ? (criticals === 0 ? `零致命漏洞，只剩 ${majors} 个主要缺口，定向修复最容易一次过审。` : '当前修复次数不多，直接针对唯一核心卡点定向补洞胜率最高。') : undefined,
+          whyRecommended: recFix ? (criticals === 0 ? `零致命漏洞，只剩 ${majors} 个主要缺口，定向修复最容易一次过审。` : '当前修复次数不多，直接针对唯一局部卡点定向补洞胜率最高。') : undefined,
         });
       }
       if (w.selectedCandidate) {
-        const recFresh = !missingPaperIssue && !options.some((o) => o.recommended) && ((w.repairAttempts ?? 0) >= 4 || r.state === 'STAGNATED');
+        const recFresh = !missingPaperIssue && !options.some((o) => o.recommended) && (coreUnproved || repairExhausted || r.state === 'STAGNATED') && (w.round ?? 1) < 2;
         options.push({
           id: 'fresh_prove',
           badge: recFresh ? '最推荐 · 换新思路' : '换思路',
           title: '跳出当前草稿，换新方法重新求证',
-          summary: `当前草稿已经修了 ${w.repairAttempts ?? 0} 次仍未通过审稿，改开一轮新求证避免在旧路径里原地打转。`,
+          summary: coreUnproved
+            ? '当前致命缺口是主定理本身尚未证出，在旧草稿上继续修补容易原地打转；建议直接换一条新证明路线或转向系统反例搜索。'
+            : `当前草稿已经修了 ${w.repairAttempts ?? 0} 次仍未通过审稿，改开一轮新求证避免在旧路径里原地打转。`,
           target: 'prove',
-          guidance: '放弃之前反复修不通的局部路径，从已有已验证引理出发，尝试新的数学工具（例如换用局部赋值/同余约束、结构归纳、或计算反例筛查）重新构造主证明。',
+          guidance: '放弃之前反复修不通的旧草稿路径，从已验证引理出发，彻底更换证明思路（例如换用更强的结构定理、全局诱导/势能方法，或写 Python 脚本做系统反例搜索）。',
           source: 'local',
           recommended: recFresh,
-          whyRecommended: recFresh ? '旧草稿已反复卡住，继续原地微调收益很低，换一条新思路（或顺便在右侧换更强模型）胜率更高。' : undefined,
+          whyRecommended: recFresh
+            ? (coreUnproved
+              ? '当前致命缺口不是局部小步骤，而是主定理核心本身尚未证出；继续点「定向补全」容易卡死，建议直接跳出旧草稿换新思路（或点「拆小目标」重新规划）。'
+              : '旧草稿已连续多轮停滞，继续原地微调收益很低，换一条新思路（或顺便在右侧换更强模型）破局概率更高。')
+            : undefined,
         });
       }
       if (r.state === 'PARTIAL_RESULT' || openIssues.length > 0) {
+        const recPlan = !missingPaperIssue && !options.some((o) => o.recommended) && (coreUnproved || repairExhausted || r.state === 'STAGNATED');
         options.push({
           id: 'replan',
-          badge: '拆小目标',
+          badge: recPlan ? '最推荐 · 拆小目标' : '拆小目标',
           title: '把卡住的大目标重新拆成更小的引理',
           summary: '让 Planner 重新审视现有进展和失败记录，把未解决的缺口拆成可逐个击破的小步骤。',
           target: 'plan',
           guidance: '基于目前已验证的引理和审稿指出的未证缺口，重新拆解研究计划：把最关键的一个未证子命题细分成可独立验证的更小引理，并明确每一步需要的计算或形式化检查。',
           source: 'local',
+          recommended: recPlan,
+          whyRecommended: recPlan ? '已尝试多轮求证仍未攻克核心目标，建议让 Planner 重新拆解为可逐个验证的小引理或先明确反例搜索方案。' : undefined,
         });
       }
+      options.sort((a, b) => Number(!!b.recommended) - Number(!!a.recommended));
       const best = options.find((o) => o.recommended);
       const locList = topBlocking.map((i) => i.location || i.category).join('、');
       const diagnosis = best?.whyRecommended
