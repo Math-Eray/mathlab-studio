@@ -62,13 +62,21 @@ export function mountStudyRoutes(api: Hono, engine: ResearchEngine): StudyChat {
       if (!/^\d{4}\.\d{4,5}(?:v\d+)?$/.test(cleanId)) return fail(c, new Error('Invalid arXiv identifier'));
       const htmlUrl = `https://arxiv.org/html/${cleanId}`;
       const absUrl = `https://arxiv.org/abs/${cleanId}`;
-      const stripHtml = (raw: string) => raw
-        .replace(/<script[\s\S]*?<\/script>/gi, ' ')
-        .replace(/<style[\s\S]*?<\/style>/gi, ' ')
-        .replace(/<annotation[^>]*encoding="application\/x-tex"[^>]*>([\s\S]*?)<\/annotation>/gi, ' $$$1$$ ')
-        .replace(/<[^>]+>/g, ' ')
-        .replace(/&nbsp;/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&').replace(/&#x([0-9a-f]+);/gi, (_m, h) => String.fromCharCode(parseInt(h, 16)))
-        .replace(/\s+/g, ' ').trim();
+      const stripHtml = (raw: string) => {
+        // Focus on the actual LaTeXML paper body (<article>) and drop arXiv page chrome, TOC, and feedback modals.
+        const art = /<article\b[^>]*>([\s\S]*?)<\/article>/i.exec(raw)?.[1] ?? raw;
+        return art
+          .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+          .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+          .replace(/<nav[\s\S]*?<\/nav>/gi, ' ')
+          .replace(/<header[\s\S]*?<\/header>/gi, ' ')
+          .replace(/<footer[\s\S]*?<\/footer>/gi, ' ')
+          .replace(/<div[^>]*class="[^"]*ltx_TOC[^"]*"[^>]*>[\s\S]*?<\/div>/gi, ' ')
+          .replace(/<annotation[^>]*encoding="application\/x-tex"[^>]*>([\s\S]*?)<\/annotation>/gi, ' $$$1$$ ')
+          .replace(/<[^>]+>/g, ' ')
+          .replace(/&nbsp;/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&').replace(/&#x([0-9a-f]+);/gi, (_m, h) => String.fromCharCode(parseInt(h, 16)))
+          .replace(/\s+/g, ' ').trim();
+      };
       let fullTextAvailable = false;
       let text = '';
       let sourceUrl = htmlUrl;
@@ -88,17 +96,27 @@ export function mountStudyRoutes(api: Hono, engine: ResearchEngine): StudyChat {
         const m = /<blockquote class="abstract[^>]*>([\s\S]*?)<\/blockquote>/i.exec(absBody);
         text = stripHtml(m?.[1] ?? absBody).replace(/^Abstract:\s*/i, '');
       }
-      // Pick the most relevant ~2600-char window matching hint terms if present.
-      let excerpt = text.slice(0, 2600);
-      if (text.length > 2600 && b.hint) {
-        const terms = (b.hint.match(/p_?\d|Sec(?:tion)?\.?\s*\d|Theorem\s*\d|Lemma\s*\d|[A-Za-z]{4,}/gi) ?? []).slice(0, 6);
-        let bestPos = 0; let bestScore = -1;
-        for (let pos = 0; pos < text.length; pos += 500) {
-          const win = text.slice(pos, pos + 2600).toLowerCase();
-          const score = terms.reduce((s, t) => s + (win.includes(t.toLowerCase()) ? 1 : 0), 0);
+      // Pull extra keywords from this study's latest open blocking review issue so we land on the exact section/equations.
+      const topIssue = engine.store.get<{ location: string; description: string; required_repair: string }>(
+        "SELECT location, description, required_repair FROM issues WHERE research_id = ? AND status = 'OPEN' ORDER BY CASE severity WHEN 'CRITICAL' THEN 0 WHEN 'MAJOR' THEN 1 ELSE 2 END LIMIT 1",
+        id,
+      );
+      const hintText = [b.hint ?? '', topIssue?.location ?? '', topIssue?.description ?? '', topIssue?.required_repair ?? ''].join(' ');
+      const WIN = 3400;
+      let excerpt = text.slice(0, WIN);
+      if (text.length > WIN) {
+        const terms = [...new Set((hintText.match(/p_?\d|Section\s*\d(?:\.\d)?|Sec\.\s*\d(?:\.\d)?|Theorem\s*\d|Lemma\s*\d|Proposition\s*\d|equation|denominator|formula/gi) ?? []))].slice(0, 10);
+        // Prefer body sections (after Abstract/Introduction when available).
+        const bodyStart = Math.max(0, text.search(/\b(?:2|3)\s+[A-Z]|\bSection\s*[23]\b|\b3\.1\b/i));
+        let bestPos = bodyStart; let bestScore = -1;
+        for (let pos = bodyStart; pos < text.length; pos += 400) {
+          const win = text.slice(pos, pos + WIN);
+          const low = win.toLowerCase();
+          let score = terms.reduce((s, t) => s + (low.includes(t.toLowerCase()) ? 3 : 0), 0);
+          score += Math.min(8, (win.match(/\$\$|\$/g) ?? []).length / 4); // prefer equation-dense sections
           if (score > bestScore) { bestScore = score; bestPos = pos; }
         }
-        excerpt = text.slice(bestPos, bestPos + 2600);
+        excerpt = text.slice(bestPos, bestPos + WIN);
       }
       return c.json({ ok: true, arxivId: cleanId, url: sourceUrl, fullTextAvailable, excerpt });
     } catch (e) { return fail(c, e, 502); }
