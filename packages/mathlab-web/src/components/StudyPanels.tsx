@@ -490,7 +490,7 @@ export function StuckRecoveryPanel({ id, r, onOpenChat, onDone }: { id: string; 
     } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
   };
 
-  const leanBlockedOnly = r.state === 'PARTIAL_RESULT' && !!r.working?.selectedCandidate && (r.counts?.openIssues ?? 0) === 0 && !r.working?.formal?.verified;
+  const leanBlockedOnly = r.state === 'PARTIAL_RESULT' && !!r.working?.selectedCandidate && !r.working?.formal?.verified && ((r.working?.formalAttempts ?? 0) > 0 || !!r.working?.formal?.aligned);
 
   const modes: Array<{ id: 'repair' | 'prove' | 'plan'; zh: string; en: string; descZh: string; descEn: string }> = [
     { id: 'repair', zh: '继续修复 (+5 次)', en: 'Continue repair (+5)', descZh: '保留现有证明草稿，按你的指导继续修', descEn: 'Keep current draft, repair with your hint' },
