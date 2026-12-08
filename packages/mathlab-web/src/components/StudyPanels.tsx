@@ -482,6 +482,16 @@ export function StuckRecoveryPanel({ id, r, onOpenChat, onDone }: { id: string; 
     } catch (e) { setAiErr((e as Error).message); } finally { setSpinBusy(false); }
   };
 
+  const continueDirect = async (directTarget: 'manuscript' | 'lean') => {
+    setBusy(true); setErr(undefined);
+    try {
+      await api(`/research/${id}/continue`, { json: { target: directTarget, extraRepairs: 5, extraRounds: 5 } });
+      onDone();
+    } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
+  };
+
+  const leanBlockedOnly = r.state === 'PARTIAL_RESULT' && !!r.working?.selectedCandidate && (r.counts?.openIssues ?? 0) === 0 && !r.working?.formal?.verified;
+
   const modes: Array<{ id: 'repair' | 'prove' | 'plan'; zh: string; en: string; descZh: string; descEn: string }> = [
     { id: 'repair', zh: '继续修复 (+5 次)', en: 'Continue repair (+5)', descZh: '保留现有证明草稿，按你的指导继续修', descEn: 'Keep current draft, repair with your hint' },
     { id: 'prove', zh: '换思路重新求证', en: 'Fresh proof attempt', descZh: '用你的新方向开一轮新求证', descEn: 'Start a fresh proving round with your direction' },
@@ -491,6 +501,22 @@ export function StuckRecoveryPanel({ id, r, onOpenChat, onDone }: { id: string; 
 
   return (
     <div className="mt-4 flex flex-col gap-4 border-t border-line pt-4">
+      {leanBlockedOnly && (
+        <div className="rounded-[11px] border border-ok/40 bg-panel p-4">
+          <div className="text-[13px] font-semibold text-ok">{L('好消息：数学证明已通过审稿（0 未解缺口），只是卡在 Lean 4 形式化！', 'Good news: the mathematical proof passed review (0 open issues) — only Lean 4 formalization stalled.')}</div>
+          <p className="mt-1 text-[12.5px] leading-relaxed text-ink-2">
+            {L('复杂图论/组合博弈在 Lean 4 里从零形式化很重。你可以直接跳过 Lean 4（转为探索模式），立刻进入写标准期刊论文 → 终审 → Muse 原创性核查，先看这篇到底能不能发表！', 'Formalizing complex graph/game theory in Lean 4 is heavy. You can skip Lean 4 (switch to exploratory mode) to write the AMS-style paper, run final review, and run the novelty audit right now.')}
+          </p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <Button size="sm" variant="primary" disabled={busy} onClick={() => void continueDirect('manuscript')}>
+              <Play size={13} /> {L('跳过 Lean 4，直接写论文 + 终审 + 查原创度（推荐）', 'Skip Lean 4 → Write paper, final review & novelty audit')}
+            </Button>
+            <Button size="sm" variant="outline" disabled={busy} onClick={() => void continueDirect('lean')}>
+              {L('继续重试 Lean 4 验证（+4 次）', 'Retry Lean 4 verification (+4)')}
+            </Button>
+          </div>
+        </div>
+      )}
       <div>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="text-[13px] font-semibold text-ink">{L('1. AI 还能怎么做（点选方案或自己写指导）', '1. What the AI can still do (pick an option or write guidance)')}</div>

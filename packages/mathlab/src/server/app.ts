@@ -281,7 +281,7 @@ export function createApp(engine: ResearchEngine, opts: { staticDir?: string; ex
     const id = c.req.param('id');
     if (engine.isRunning(id)) return c.json({ error: 'already running' }, 409);
     const body = z.object({
-      target: z.enum(['repair', 'prove', 'plan']).optional(),
+      target: z.enum(['repair', 'prove', 'plan', 'manuscript', 'lean']).optional(),
       guidance: z.string().max(4000).optional(),
       extraRepairs: z.number().int().min(1).max(50).optional(),
       extraRounds: z.number().int().min(1).max(50).optional(),

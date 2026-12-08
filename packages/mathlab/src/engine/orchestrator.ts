@@ -241,7 +241,7 @@ export class ResearchEngine extends EventEmitter {
    * exhausted budgets, resets stagnation, and transitions to the chosen next stage.
    * Never alters the frozen statement or verification labels.
    */
-  prepareContinue(id: string, opts: { target?: 'repair' | 'prove' | 'plan'; guidance?: string; extraRepairs?: number; extraRounds?: number } = {}): { state: ResearchState; guidanceId?: string } {
+  prepareContinue(id: string, opts: { target?: 'repair' | 'prove' | 'plan' | 'manuscript' | 'lean'; guidance?: string; extraRepairs?: number; extraRounds?: number } = {}): { state: ResearchState; guidanceId?: string } {
     if (this.isRunning(id)) throw new Error('research is already running');
     const r = this.research(id);
     const recoverable: ResearchState[] = ['PARTIAL_RESULT', 'STAGNATED', 'BUDGET_EXCEEDED', 'FAILED', 'PAUSED'];
@@ -259,7 +259,16 @@ export class ResearchEngine extends EventEmitter {
     }
 
     let next: ResearchState;
-    if (opts.target === 'plan') {
+    if (opts.target === 'manuscript') {
+      if (!w.selectedCandidate) throw new Error('no reviewed proof candidate exists yet');
+      cfg.mode = 'exploratory';
+      if (w.plan) w.plan.needsLean = false;
+      next = 'MANUSCRIPT_GENERATION';
+    } else if (opts.target === 'lean') {
+      if (!w.selectedCandidate) throw new Error('no reviewed proof candidate exists yet');
+      w.formalAttempts = 0;
+      next = w.formal?.aligned ? 'FORMAL_VERIFICATION' : 'FORMALIZING_PROBLEM';
+    } else if (opts.target === 'plan') {
       next = 'PLANNING';
       w.roundOpen = false; w.candidatesThisRound = [];
     } else if (opts.target === 'prove') {
