@@ -92,19 +92,25 @@ export function statementContextIssues(src: string, lockedStatement: string): Le
     ['pre-statement-attribute', /(?:^|\n)\s*attribute\s*\[/, 'an attribute change before the theorem can change how the statement elaborates'],
   ];
   for (const [rule, re, detail] of pre) if (re.test(before)) issues.push({ rule, detail });
-  const used = new Set((norm(lockedStatement).replace(new RegExp(`^theorem\\s+${THEOREM_NAME}`), '').match(/[A-Za-z_][A-Za-z0-9_'.]*/g) ?? []).flatMap((n) => [n, n.split('.').at(-1)!]));
-  for (const m of code.matchAll(/(?:^|\n)\s*(?:@\[[^\]]*\]\s*)?(?:(?:private|protected|noncomputable|partial|local|scoped)\s+)*(?:def|abbrev|structure|inductive|class|theorem|lemma)\s+([A-Za-z_][A-Za-z0-9_'.]*)/g)) {
+  const lockedCode = stripComments(lockedStatement);
+  const lockedDefs = new Set<string>();
+  const defRe = /(?:^|\n)\s*(?:@\[[^\]]*\]\s*)?(?:(?:private|protected|noncomputable|partial|local|scoped)\s+)*(?:def|abbrev|structure|inductive|class|theorem|lemma)\s+([A-Za-z_][A-Za-z0-9_'.]*)/g;
+  for (const m of lockedCode.matchAll(defRe)) lockedDefs.add(m[1]!);
+  const used = new Set((norm(lockedStatement).replace(new RegExp(`\\btheorem\\s+${THEOREM_NAME}\\b`), '').match(/[A-Za-z_][A-Za-z0-9_'.]*/g) ?? []).flatMap((n) => [n, n.split('.').at(-1)!]));
+  for (const m of code.matchAll(defRe)) {
     const name = m[1]!; if (name === THEOREM_NAME) continue;
+    // Helper definitions that are part of the locked statement itself are verified verbatim by statementLocked().
+    if (lockedDefs.has(name)) continue;
     if (used.has(name) || used.has(name.split('.').at(-1)!)) issues.push({ rule: 'definition-substitution', detail: `the file defines \`${name}\`, which the locked statement uses` });
   }
   return issues;
 }
 
-/** The locked statement must appear verbatim (modulo whitespace) as `theorem mathlab_main …`. */
+/** The locked statement (including any helper defs it declares before `theorem mathlab_main`) must appear verbatim (modulo whitespace). */
 export function statementLocked(src: string, lockedStatement: string): boolean {
   const s = norm(stripComments(src));
   const l = norm(lockedStatement).replace(/\s*:=\s*$/, '');
-  if (!l.startsWith(`theorem ${THEOREM_NAME}`)) return false;
+  if (!new RegExp(`\\btheorem\\s+${THEOREM_NAME}\\b`).test(l)) return false;
   const idx = s.indexOf(l);
   if (idx < 0) return false;
   const after = s.slice(idx + l.length).trimStart();
