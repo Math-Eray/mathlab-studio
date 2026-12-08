@@ -13,7 +13,7 @@ const input = z.object({
   abstract: z.string().trim().min(1).max(12000),
   token: z.string().trim().min(1).max(512).optional(),
 });
-type Deposition = { id: number; submitted?: boolean; doi?: string; links?: { bucket?: string } };
+type Deposition = { id: number; submitted?: boolean; doi?: string; metadata?: { prereserve_doi?: { doi?: string } }; links?: { bucket?: string; record_html?: string; html?: string } };
 
 export function mountZenodoRoutes(api: Hono, engine: ResearchEngine) {
   const working = new Set<string>();
@@ -37,16 +37,16 @@ export function mountZenodoRoutes(api: Hono, engine: ResearchEngine) {
       if (!token) throw new Error('Enter a Zenodo access token with deposit:write and deposit:actions.');
       if (body.token) await writeSecret('zenodo_token', body.token);
 
-      const request = async (path: string, method: string, payload?: string | Blob, type = 'application/json') => {
+      const request = async (path: string, method: string, payload?: string | Uint8Array, type?: string) => {
         const url = new URL(path, origin);
         if (url.origin !== origin || !url.pathname.startsWith('/api/') || url.username || url.password) throw new Error('Invalid Zenodo API URL.');
-        const response = await fetch(url, { method, body: payload, redirect: 'error', signal: AbortSignal.timeout(120_000),
-          headers: {
-            authorization: `Bearer ${token}`,
-            'content-type': type,
-            accept: 'application/json',
-            'user-agent': 'MathLabStudio/1.0 (https://github.com/Math-Eray/mathlab-studio)',
-          } });
+        const headers: Record<string, string> = {
+          authorization: `Bearer ${token}`,
+          accept: 'application/json',
+          'user-agent': 'MathLabStudio/1.0 (https://github.com/Math-Eray/mathlab-studio)',
+        };
+        if (payload !== undefined) headers['content-type'] = type ?? 'application/json';
+        const response = await fetch(url, { method, body: payload as BodyInit | undefined, redirect: 'error', signal: AbortSignal.timeout(120_000), headers });
         if (!response.ok) {
           const detail = await response.text().then((t) => {
             try { const j = JSON.parse(t) as { message?: string; errors?: Array<{ field?: string; message?: string }> }; return [j.message, ...(j.errors ?? []).map((e) => `${e.field ?? ''}: ${e.message ?? ''}`)].filter(Boolean).join('; '); }
@@ -74,12 +74,13 @@ export function mountZenodoRoutes(api: Hono, engine: ResearchEngine) {
         await request(`${base}/${deposit.id}`, 'PUT', metadata);
         const bucket = new URL(deposit.links?.bucket ?? '/', origin);
         if (bucket.origin !== origin || !/^\/api\/files\/[a-zA-Z0-9-]+\/?$/.test(bucket.pathname)) throw new Error('Zenodo did not return a valid file bucket.');
-        await request(`${bucket.pathname.replace(/\/$/, '')}/paper.pdf`, 'PUT', new Blob([new Uint8Array(pdf)]), 'application/pdf');
+        await request(`${bucket.pathname.replace(/\/$/, '')}/paper.pdf`, 'PUT', new Uint8Array(pdf), 'application/octet-stream');
         deposit = await (await request(`${base}/${deposit.id}/actions/publish`, 'POST')).json() as Deposition;
       }
-      const url = `${origin}/records/${deposit.id}`;
-      engine.event(id, 'zenodo.publication_requested', { manuscriptHash: m.hash, depositionId: deposit.id, doi: deposit.doi ?? null });
-      return c.json({ url, doi: deposit.doi ?? null, submitted: !!deposit.submitted });
+      const doi = deposit.doi ?? deposit.metadata?.prereserve_doi?.doi ?? null;
+      const url = deposit.links?.record_html ?? deposit.links?.html ?? `${origin}/records/${deposit.id}`;
+      engine.event(id, 'zenodo.publication_requested', { manuscriptHash: m.hash, depositionId: deposit.id, doi });
+      return c.json({ url, doi, submitted: !!deposit.submitted });
     } catch (e) {
       return c.json({ error: e instanceof z.ZodError ? 'Check the required Zenodo metadata.' : (e as Error).message }, 400);
     } finally {
