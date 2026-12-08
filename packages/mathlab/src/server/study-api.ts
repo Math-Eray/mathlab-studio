@@ -22,7 +22,15 @@ export interface NextOption {
 }
 
 const SuggestSchema = z.object({
-  diagnosis: z.string().min(1).max(1200),
+  diagnosis: z.string().min(1).max(1600),
+  feasibility: z.enum(['VIABLE', 'NARROW_SUBPROBLEM', 'STOP_AND_SALVAGE']).optional(),
+  honestVerdict: z.string().max(1600).optional(),
+  salvage: z.object({
+    worthPublishing: z.enum(['YES_AS_NOTE', 'NEEDS_NARROWING', 'NO_ARCHIVE_ONLY']),
+    summary: z.string().max(1200),
+    narrowedTitle: z.string().max(240).optional(),
+    narrowedStatement: z.string().max(4000).optional(),
+  }).optional(),
   options: z.array(z.object({
     badge: z.string().max(40).optional(),
     title: z.string().min(1).max(160),
@@ -290,15 +298,18 @@ export function mountStudyRoutes(api: Hono, engine: ResearchEngine): StudyChat {
         id,
       );
       const system = [
-        'You are a mathematical research strategist inside MathLab Studio.',
-        'The current research run has stopped or stalled. Propose 3 to 4 concrete, distinct next actions the AI harness can take next.',
-        'Return ONLY valid JSON matching: {"diagnosis":"brief Chinese diagnosis (1-2 sentences)","options":[{"badge":"2-5字标签","title":"简短中文标题","summary":"一句话说明AI具体会做什么、为什么值得一试","target":"repair|prove|plan","guidance":"直接发给下一步AI的具体数学指令（中文或中英数学混合）"}]}',
-        'Ground every option in the actual open issues and proved lemmas below. Be honest if the full conjecture likely needs a narrower subproblem or new mathematical tool.',
+        'You are a candid, rigorous mathematical research advisor inside MathLab Studio.',
+        'The current research run has stopped or stalled. Give the user an honest, direct assessment in Chinese:',
+        '1) Is there genuinely a concrete, realistic mathematical route left to prove/refute the full frozen statement, or is it a famous/hard open problem where further retries will just burn tokens?',
+        '2) If the full statement is unlikely to be proved, evaluate what has ALREADY been proved so far: is it worth organizing into a publishable note/paper, or can we extract a crisp, narrowed, provable theorem statement to start a new study and finish cleanly?',
+        '3) Propose 2 to 4 concrete next-step options if the user still wants to try.',
+        'Return ONLY valid JSON matching: {"diagnosis":"brief Chinese diagnosis (1-2 sentences)","feasibility":"VIABLE|NARROW_SUBPROBLEM|STOP_AND_SALVAGE","honestVerdict":"像导师一样坦诚的中文判断：到底还有没有真实可行路线，还是应该止损","salvage":{"worthPublishing":"YES_AS_NOTE|NEEDS_NARROWING|NO_ARCHIVE_ONLY","summary":"目前已证出哪些有意义的结论/计算验证/障碍，以及它们本身能不能发表","narrowedTitle":"可选：若建议收窄成可证完的新题，给出简洁标题","narrowedStatement":"可选：给出完整、严谨、可独立证明的新命题陈述（英文数学陈述）"},"options":[{"badge":"2-5字标签","title":"简短中文标题","summary":"一句话说明AI具体会做什么、为什么值得一试","target":"repair|prove|plan","guidance":"直接发给下一步AI的具体数学指令（中文或中英数学混合）"}]}',
+        'Ground every judgment in the actual open issues, round count, and proved lemmas below. Never hype or invent progress.',
       ].join('\n');
       const prompt = [
         chat.context(id),
         openIssues.length ? `OPEN REVIEW ISSUES:\n${openIssues.map((i) => `- [${i.severity}] ${i.location}: ${i.description}\n  Required: ${i.required_repair}`).join('\n')}` : '',
-        'Produce 3 to 4 concrete next-step options in JSON.',
+        'Give your candid feasibility verdict, salvage/publishability assessment, and concrete next-step options in JSON.',
       ].filter(Boolean).join('\n\n');
       const p = engine.registry.get(slot.provider);
       const res = await p.execute({ researchId: `suggest_${id}`, tag: `SUGGEST-${Date.now()}`, system, prompt, model: slot.model, effort: slot.effort, timeoutMs: 5 * 60_000 } as never);
@@ -306,6 +317,9 @@ export function mountStudyRoutes(api: Hono, engine: ResearchEngine): StudyChat {
       const parsed = SuggestSchema.parse(raw);
       return c.json({
         diagnosis: parsed.diagnosis,
+        feasibility: parsed.feasibility,
+        honestVerdict: parsed.honestVerdict,
+        salvage: parsed.salvage,
         model: res.reportedModel ?? slot.model ?? slot.provider,
         options: parsed.options.map((o, idx) => ({ id: `ai_${idx}`, badge: o.badge ?? 'AI 建议', ...o, source: 'ai' as const })),
       });

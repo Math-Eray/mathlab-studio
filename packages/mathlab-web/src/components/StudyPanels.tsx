@@ -370,9 +370,17 @@ export function StuckRecoveryPanel({ id, r, onOpenChat, onDone }: { id: string; 
   const pickedSolver = choices.find((c) => c.key === solverKey);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string>();
-  const [aiSuggest, setAiSuggest] = useState<{ diagnosis: string; model?: string; options: Array<{ id: string; badge: string; title: string; summary: string; target: 'repair' | 'prove' | 'plan'; guidance: string; source: 'local' | 'ai'; recommended?: boolean }> }>();
+  const [aiSuggest, setAiSuggest] = useState<{
+    diagnosis: string;
+    feasibility?: 'VIABLE' | 'NARROW_SUBPROBLEM' | 'STOP_AND_SALVAGE';
+    honestVerdict?: string;
+    salvage?: { worthPublishing: 'YES_AS_NOTE' | 'NEEDS_NARROWING' | 'NO_ARCHIVE_ONLY'; summary: string; narrowedTitle?: string; narrowedStatement?: string };
+    model?: string;
+    options: Array<{ id: string; badge: string; title: string; summary: string; target: 'repair' | 'prove' | 'plan'; guidance: string; source: 'local' | 'ai'; recommended?: boolean }>;
+  }>();
   const [aiBusy, setAiBusy] = useState(false);
   const [aiErr, setAiErr] = useState<string>();
+  const [spinBusy, setSpinBusy] = useState(false);
   const [fetchBusy, setFetchBusy] = useState<string>();
   const [fetchMsg, setFetchMsg] = useState<{ ok: boolean; text: string }>();
   const [gitBusy, setGitBusy] = useState(false);
@@ -462,6 +470,18 @@ export function StuckRecoveryPanel({ id, r, onOpenChat, onDone }: { id: string; 
     } catch (e) { setGitMsg({ ok: false, text: (e as Error).message }); } finally { setGitBusy(false); }
   };
 
+  const spinOffNarrowed = async (mode: 'exploratory' | 'strict-formal') => {
+    const sal = aiSuggest?.salvage;
+    if (!sal?.narrowedTitle || !sal?.narrowedStatement) return;
+    setSpinBusy(true); setAiErr(undefined);
+    try {
+      const created = await api<{ id: string }>('/research', {
+        json: { title: sal.narrowedTitle, statement: sal.narrowedStatement, mode, autoStart: true },
+      });
+      if (created?.id) go(`r/${created.id}`);
+    } catch (e) { setAiErr((e as Error).message); } finally { setSpinBusy(false); }
+  };
+
   const modes: Array<{ id: 'repair' | 'prove' | 'plan'; zh: string; en: string; descZh: string; descEn: string }> = [
     { id: 'repair', zh: '继续修复 (+5 次)', en: 'Continue repair (+5)', descZh: '保留现有证明草稿，按你的指导继续修', descEn: 'Keep current draft, repair with your hint' },
     { id: 'prove', zh: '换思路重新求证', en: 'Fresh proof attempt', descZh: '用你的新方向开一轮新求证', descEn: 'Start a fresh proving round with your direction' },
@@ -476,13 +496,60 @@ export function StuckRecoveryPanel({ id, r, onOpenChat, onDone }: { id: string; 
           <div className="text-[13px] font-semibold text-ink">{L('1. AI 还能怎么做（点选方案或自己写指导）', '1. What the AI can still do (pick an option or write guidance)')}</div>
           <div className="flex items-center gap-1.5">
             <Button size="sm" variant="outline" disabled={aiBusy} onClick={() => void askAiOptions()}>
-              <Sparkles size={13} /> {aiBusy ? L('AI 分析中…', 'Analyzing…') : aiSuggest ? L('重新让 AI 分析', 'Re-analyze with AI') : L('让 AI 深度分析破局思路', 'Ask AI for next moves')}
+              <Sparkles size={13} /> {aiBusy ? L('AI 评估中…', 'Analyzing…') : aiSuggest ? L('重新评估破局与发表价值', 'Re-assess feasibility & salvage') : L('让 AI 评估：还有没有路 / 能否整理发表', 'Ask AI: any path left or salvage to publish?')}
             </Button>
             <Button size="sm" variant="ghost" onClick={onOpenChat}><MessageSquare size={13} /> {L('打开对话框讨论', 'Open chat')}</Button>
           </div>
         </div>
         {aiErr && <p className="mt-1.5 text-[12px] text-bad">{aiErr}</p>}
         {fetchMsg && <p className={cn('mt-1.5 text-[12px]', fetchMsg.ok ? 'text-ok' : 'text-bad')}>{fetchMsg.text}</p>}
+        {aiSuggest && (aiSuggest.honestVerdict || aiSuggest.salvage) && (
+          <div className="mt-2.5 rounded-[11px] border border-line bg-panel p-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[12.5px] font-semibold text-ink">{L('AI 导师坦诚评估', 'Candid AI Advisor Verdict')}</span>
+              {aiSuggest.feasibility && (
+                <Badge tone={aiSuggest.feasibility === 'VIABLE' ? 'ok' : aiSuggest.feasibility === 'NARROW_SUBPROBLEM' ? 'accent' : 'warn'}>
+                  {aiSuggest.feasibility === 'VIABLE'
+                    ? L('仍有可行破局路线', 'Viable path remains')
+                    : aiSuggest.feasibility === 'NARROW_SUBPROBLEM'
+                      ? L('建议收窄成可证新命题', 'Narrow to a provable subproblem')
+                      : L('建议止损并整理现有成果', 'Stop & salvage partial results')}
+                </Badge>
+              )}
+            </div>
+            {aiSuggest.honestVerdict && <p className="mt-2 text-[12.5px] leading-relaxed text-ink-2">{aiSuggest.honestVerdict}</p>}
+            {aiSuggest.salvage && (
+              <div className="mt-2.5 rounded-[9px] border border-line bg-panel-2 p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[12px] font-medium text-ink">{L('现有成果整理与发表建议', 'Salvage & publishability')}</span>
+                  <Badge tone={aiSuggest.salvage.worthPublishing === 'YES_AS_NOTE' ? 'ok' : aiSuggest.salvage.worthPublishing === 'NEEDS_NARROWING' ? 'accent' : 'plain'}>
+                    {aiSuggest.salvage.worthPublishing === 'YES_AS_NOTE'
+                      ? L('可整理成短注发表', 'Publishable as note')
+                      : aiSuggest.salvage.worthPublishing === 'NEEDS_NARROWING'
+                        ? L('收窄命题后可冲发表', 'Publishable after narrowing')
+                        : L('建议归档为研究笔记', 'Archive as notes')}
+                  </Badge>
+                </div>
+                <p className="mt-1.5 text-[12px] leading-relaxed text-ink-2">{aiSuggest.salvage.summary}</p>
+                {aiSuggest.salvage.narrowedTitle && aiSuggest.salvage.narrowedStatement && (
+                  <div className="mt-2.5 border-t border-line pt-2.5">
+                    <div className="text-[11.5px] font-medium text-ink-3">{L('建议直接独立出来的新命题：', 'Suggested narrowed theorem to spin off:')}</div>
+                    <div className="mt-1 text-[12.5px] font-semibold text-ink">{aiSuggest.salvage.narrowedTitle}</div>
+                    <p className="mt-1 text-[12px] leading-relaxed text-ink-2"><Tex>{aiSuggest.salvage.narrowedStatement}</Tex></p>
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      <Button size="sm" variant="primary" disabled={spinBusy} onClick={() => void spinOffNarrowed('strict-formal')}>
+                        {spinBusy ? L('正在创建…', 'Creating…') : L('用这个收窄命题新建研究（严格 Lean 4）', 'Start narrowed study (Strict Lean 4)')}
+                      </Button>
+                      <Button size="sm" variant="outline" disabled={spinBusy} onClick={() => void spinOffNarrowed('exploratory')}>
+                        {L('用这个收窄命题新建研究（探索模式）', 'Start narrowed study (Exploratory)')}
+                      </Button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
         {activeNext && (
           <div className="mt-2.5 flex flex-col gap-2">
             <p className="text-[12.5px] leading-relaxed text-ink-2">
