@@ -55,7 +55,6 @@ export function Research({ id, tab }: { id: string; tab: string }) {
             {!r.running && parked && w.waiting?.kind !== 'approval' && <Button variant="primary" className="h-[34px] px-4" disabled={busy} onClick={() => act('resume')}><RotateCcw size={14} /> {t('Resume')}</Button>}
             {r.running && <Button variant="outline" className="h-[34px]" disabled={busy} onClick={() => act('pause')}><Pause size={14} /> {t('Pause')}</Button>}
             <Button variant={chatOpen ? 'primary' : 'outline'} className="h-[34px]" onClick={() => setChatOpen(!chatOpen)}><MessageSquare size={14} /> {L('和研究对话', 'Talk')}</Button>
-            <Button variant="outline" className="h-[34px]" disabled={busy} onClick={() => act('export')}><Download size={14} /> {t('Export')}</Button>
             {!terminal && <Button variant="ghost" className="h-[34px] text-ink-3" disabled={busy} onClick={() => confirm(t('Cancel this research? A partial package will be exported.')) && act('cancel')}><Ban size={14} /> {t('Cancel')}</Button>}
           </div>
         </div>

@@ -42,7 +42,13 @@ export function mountZenodoRoutes(api: Hono, engine: ResearchEngine) {
         if (url.origin !== origin || !url.pathname.startsWith('/api/') || url.username || url.password) throw new Error('Invalid Zenodo API URL.');
         const response = await fetch(url, { method, body: payload, redirect: 'error', signal: AbortSignal.timeout(120_000),
           headers: { authorization: `Bearer ${token}`, 'content-type': type } });
-        if (!response.ok) throw new Error(`Zenodo returned HTTP ${response.status} during ${method}. Check the token scopes and deposition details.`);
+        if (!response.ok) {
+          const detail = await response.text().then((t) => {
+            try { const j = JSON.parse(t) as { message?: string; errors?: Array<{ field?: string; message?: string }> }; return [j.message, ...(j.errors ?? []).map((e) => `${e.field ?? ''}: ${e.message ?? ''}`)].filter(Boolean).join('; '); }
+            catch { return t.slice(0, 200); }
+          }).catch(() => '');
+          throw new Error(`Zenodo returned HTTP ${response.status} during ${method}${detail ? `: ${detail}` : ''}. Check token scopes (deposit:write, deposit:actions) and verify your Zenodo account email.`);
+        }
         return response;
       };
       const key = `zenodo:${id}:${m.hash}`;

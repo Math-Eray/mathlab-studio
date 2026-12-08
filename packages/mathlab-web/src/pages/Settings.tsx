@@ -67,7 +67,7 @@ export function Settings() {
                 <SelectMenu
                   ariaLabel={t('API keys')}
                   value={keyName}
-                  options={[{ value: 'gemini_api_key', label: t('Gemini API') }, { value: 'openai_api_key', label: t('OpenAI API') }, { value: 'meta_api_key', label: t('Meta Model API (Muse)') }]}
+                  options={[{ value: 'gemini_api_key', label: t('Gemini API') }, { value: 'openai_api_key', label: t('OpenAI API') }, { value: 'meta_api_key', label: t('Meta Model API (Muse)') }, { value: 'zenodo_token', label: 'Zenodo Token' }]}
                   onChange={(v) => setKeyName(v)}
                 />
               </div>

@@ -209,7 +209,7 @@ export function createApp(engine: ResearchEngine, opts: { staticDir?: string; ex
   });
   api.post('/secrets/:name', async (c) => {
     const name = c.req.param('name');
-    if (!['gemini_api_key', 'openai_api_key', 'meta_api_key', 'email_app_password'].includes(name)) return c.json({ error: 'unknown secret' }, 400);
+    if (!['gemini_api_key', 'openai_api_key', 'meta_api_key', 'email_app_password', 'zenodo_token'].includes(name)) return c.json({ error: 'unknown secret' }, 400);
     const { value } = (await c.req.json()) as { value: string };
     try { await writeSecret(name, value); healthCache.clear(); return c.json({ stored: true }); } catch (e) { return err(c, e); }
   });
