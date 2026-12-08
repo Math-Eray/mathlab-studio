@@ -101,7 +101,8 @@ export function renderManuscriptTex(engine: ResearchEngine, id: string, m: Manus
     : '';
   const esc = (s: string) => s.replace(/([#$%&_{}])/g, '\\$1');
   const cleanTitle = sanitizeLatex(m.title).replace(/[#%&]/g, (c) => `\\${c}`);
-  const shortTitle = cleanTitle.replace(/\\[a-zA-Z]+\{([^{}]*)\}/g, '$1').slice(0, 58);
+  // Plain-text running header so slicing never splits a LaTeX math span `$...$`.
+  const shortTitle = cleanTitle.replace(/\$[^$]*\$/g, (s) => s.slice(1, -1)).replace(/\\[a-zA-Z]+\{([^{}]*)\}/g, '$1').replace(/\\[a-zA-Z]+/g, '').replace(/[${}_^]/g, '').replace(/\s+/g, ' ').trim().slice(0, 58);
   const tex = [
     '\\documentclass[11pt,a4paper]{article}',
     '\\usepackage[margin=1.05in,headheight=14pt]{geometry}',
