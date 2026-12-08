@@ -46,7 +46,7 @@ export function mountZenodoRoutes(api: Hono, engine: ResearchEngine) {
           'user-agent': 'MathLabStudio/1.0 (https://github.com/Math-Eray/mathlab-studio)',
         };
         if (payload !== undefined) headers['content-type'] = type ?? 'application/json';
-        const response = await fetch(url, { method, body: payload as BodyInit | undefined, redirect: 'error', signal: AbortSignal.timeout(120_000), headers });
+        const response = await fetch(url, { method, body: payload as never, redirect: 'error', signal: AbortSignal.timeout(120_000), headers });
         if (!response.ok) {
           const detail = await response.text().then((t) => {
             try { const j = JSON.parse(t) as { message?: string; errors?: Array<{ field?: string; message?: string }> }; return [j.message, ...(j.errors ?? []).map((e) => `${e.field ?? ''}: ${e.message ?? ''}`)].filter(Boolean).join('; '); }
