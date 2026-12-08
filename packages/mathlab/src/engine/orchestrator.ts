@@ -849,7 +849,7 @@ export class ResearchEngine extends EventEmitter {
     const err = `${report.stage}: ${summarizeLeanFailure(report, source)}${automationNote ? `\n${automationNote}` : ''}`;
     if (w.lastLeanErrors.slice(-2).some((e) => e.slice(0, 300) === err.slice(0, 300))) { w.stagnation += 1; this.event(id, 'stagnation.signal', { reason: 'same Lean error repeated' }); }
     w.lastLeanErrors.push(err); this.store.saveWorking(id, w);
-    if (w.formalAttempts < 4) return 'FORMAL_VERIFICATION';
+    if (w.formalAttempts < 3) return 'FORMAL_VERIFICATION';
     if (cfg.mode === 'strict-formal') return 'PARTIAL_RESULT';
     return 'MANUSCRIPT_GENERATION'; // exploratory: proceed, manuscript is labelled UNFORMALIZED
   }
@@ -865,7 +865,7 @@ export class ResearchEngine extends EventEmitter {
       else if (!gate.ok) { this.event(id, 'firewall.final_gate', { candidate: row.id, reason: gate.reason }); throw new NodeBlocked('blocked', `Semantic firewall: ${gate.reason}`, { remedy: 'Inspect the research graph (Verification Center); repair the proof or record the result as partial.' }); }
     }
     const ctx = this.baseContext(id, 'Write the paper body for the reviewed result. State the verification status exactly as given. Do not add results that are not in the candidate.');
-    ctx.add('dependencies', { text: String(row.json).slice(0, 30_000), source: String(row.id), untrusted: true });
+    ctx.add('dependencies', { text: String(row.json).slice(0, 20_000), source: String(row.id), untrusted: true });
     ctx.add('verified', `Formal verification: ${w.formal?.verified ? `PASSED (Lean, statement hash ${w.formal.hash.slice(0, 12)})` : 'NOT COMPLETED — the result is UNFORMALIZED'}`);
     const prevFinal = this.store.all<Row>("SELECT i.* FROM issues i JOIN reviews v ON v.id = i.review_id WHERE i.research_id = ? AND v.kind = 'final' AND i.status = 'OPEN'", id);
     for (const i of prevFinal) ctx.add('issues', `[${i.id}] ${i.severity} at ${i.location}: ${i.description} → ${i.required_repair}`);
@@ -973,7 +973,7 @@ export class ResearchEngine extends EventEmitter {
       this.event(id, 'final.citations_waived', { finalRounds, citationProblems: m.citationProblems, note: 'all referees passed; proceeding after citation retry to prevent quota loop' });
       return 'NOVELTY_AUDIT';
     }
-    const maxFinalRounds = Math.min(cfg.budget.maxRepairAttempts + 2, 4);
+    const maxFinalRounds = Math.min(cfg.budget.maxRepairAttempts + 2, 3);
     if (finalRounds >= maxFinalRounds) { this.event(id, 'final.rounds_exhausted', { finalRounds, maxFinalRounds }); return 'PARTIAL_RESULT'; }
     // The proof itself already passed adversarial review (and Lean, if run): first treat final-review
     // findings as manuscript defects; only if they persist after two revisions reopen the proof.

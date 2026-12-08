@@ -36,24 +36,24 @@ export const AgentSlot = z.object({
 export type AgentSlot = z.infer<typeof AgentSlot>;
 
 export const Budget = z.object({
-  maxRounds: z.number().int().positive().default(20),
-  maxModelCalls: z.number().int().positive().default(200),
+  maxRounds: z.number().int().positive().default(8),
+  maxModelCalls: z.number().int().positive().default(45),
   maxRuntimeMinutes: z.number().positive().default(24 * 60),
   maxApiCostUsd: z.number().nonnegative().default(0),
   maxParallelSolvers: z.number().int().positive().default(2),
   maxParallelReviewers: z.number().int().positive().default(3),
-  maxContextTokens: z.number().int().positive().default(60_000),
+  maxContextTokens: z.number().int().positive().default(36_000),
   maxToolExecutions: z.number().int().positive().default(500),
-  maxRepairAttempts: z.number().int().positive().default(8),
-  stagnationThreshold: z.number().int().positive().default(5),
+  maxRepairAttempts: z.number().int().positive().default(5),
+  stagnationThreshold: z.number().int().positive().default(3),
   /** Escalating solver strategy: repairs of one solver's candidate before switching to the next solver. */
-  escalateAfterRepairs: z.number().int().positive().default(3),
+  escalateAfterRepairs: z.number().int().positive().default(2),
   /** Branch expansion budget (Phase 2b): research branches that may exist at once, main branch included. */
   maxBranches: z.number().int().positive().default(4),
   /** Repairs/reviews charged to one branch before it is exhausted (kernel-enforced, Phase 2b). */
   maxActionsPerBranch: z.number().int().positive().default(12),
   /** Lemma-level local repair (Phase 3a): attempts (strategies) per flagged lemma before falling back to a full repair. */
-  maxLemmaAttempts: z.number().int().positive().default(3),
+  maxLemmaAttempts: z.number().int().positive().default(2),
   paidApiFallback: z.literal(false).default(false), // fallback to paid API is never automatic
 });
 export type Budget = z.infer<typeof Budget>;
