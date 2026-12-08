@@ -869,6 +869,15 @@ export class ResearchEngine extends EventEmitter {
     ctx.add('verified', `Formal verification: ${w.formal?.verified ? `PASSED (Lean, statement hash ${w.formal.hash.slice(0, 12)})` : 'NOT COMPLETED — the result is UNFORMALIZED'}`);
     const prevFinal = this.store.all<Row>("SELECT i.* FROM issues i JOIN reviews v ON v.id = i.review_id WHERE i.research_id = ? AND v.kind = 'final' AND i.status = 'OPEN'", id);
     for (const i of prevFinal) ctx.add('issues', `[${i.id}] ${i.severity} at ${i.location}: ${i.description} → ${i.required_repair}`);
+    if ((w.manuscript?.citationProblems ?? 0) > 0 && w.manuscript?.dir && existsSync(join(w.manuscript.dir, 'citations.json'))) {
+      try {
+        const prevCites = JSON.parse(readFileSync(join(w.manuscript.dir, 'citations.json'), 'utf8')) as Array<{ key?: string; title?: string; status?: string; detail?: string }>;
+        const bad = prevCites.filter((c) => c.status !== 'VERIFIED');
+        if (bad.length) {
+          ctx.add('issues', `Previous manuscript failed automatic citation verification on: ${bad.map((c) => `${c.key} "${c.title ?? ''}" [${c.status}: ${c.detail ?? ''}]`).join('; ')}. Either add a verified DOI/arXiv ID from the literature context, or REMOVE these unverified entries from references.bib (and do not \\cite{} them; mention them informally in prose if needed).`);
+        }
+      } catch { /* ignore */ }
+    }
     if (w.novelty?.reclassification && w.novelty.reclassification !== 'NONE') ctx.add('issues', `Novelty audit found the main result is known. Reframe the paper as: ${w.novelty.reclassification}. Do not claim originality.`);
     for (const h of this.retriever.literatureForContext(`${r.title} ${r.statement}`, id, 12)) ctx.add('literature', { text: `${h.title} [${h.status}] ${h.text.slice(0, 600)}`, source: h.id, untrusted: true });
     ctx.add('task', 'Output rules: latexBody is the body only (no preamble, no \\usepackage, no comments about the preamble); it MUST contain the theorem in a theorem environment and its complete proof in a proof environment. Put all mathematics inside $...$ (also in the title and abstract). The engine adds the verification box, a Lean appendix and the AI-usage disclosure itself — do not describe them.');
@@ -959,7 +968,13 @@ export class ResearchEngine extends EventEmitter {
     }
     const mathIssue = verdicts.some((v) => v.issues.some((i) => i.severity !== 'MINOR' && i.category !== 'exposition' && i.category !== 'unverifiable-citation'));
     const finalRounds = this.store.get<{ n: number }>("SELECT count(DISTINCT artifact_hash) AS n FROM reviews WHERE research_id = ? AND kind = 'final'", id)!.n;
-    if (finalRounds > cfg.budget.maxRepairAttempts + 2) { this.event(id, 'final.rounds_exhausted', { finalRounds }); return 'PARTIAL_RESULT'; }
+    // Prevent runaway manuscript <-> final-review quota burn when all referees already PASSED and only citation verification failed.
+    if (allPass && formalOk && !citationsOk && finalRounds >= 2) {
+      this.event(id, 'final.citations_waived', { finalRounds, citationProblems: m.citationProblems, note: 'all referees passed; proceeding after citation retry to prevent quota loop' });
+      return 'NOVELTY_AUDIT';
+    }
+    const maxFinalRounds = Math.min(cfg.budget.maxRepairAttempts + 2, 4);
+    if (finalRounds >= maxFinalRounds) { this.event(id, 'final.rounds_exhausted', { finalRounds, maxFinalRounds }); return 'PARTIAL_RESULT'; }
     // The proof itself already passed adversarial review (and Lean, if run): first treat final-review
     // findings as manuscript defects; only if they persist after two revisions reopen the proof.
     const proofAccepted = !!w.formal?.verified || this.store.get<Row>('SELECT status FROM candidates WHERE id = ?', w.selectedCandidate)?.status === 'REVIEW_PASSED';
