@@ -278,7 +278,7 @@ function ProgressView({ id, r, p, events, agent, reload, act, busy, onOpenChat }
             </div>
             {r.state === 'PAUSED' && !r.running && w.waiting?.kind === 'blocked' && <SwitchSubscription id={id} r={r} onDone={reload} />}
             {!r.running && ['PARTIAL_RESULT', 'STAGNATED', 'BUDGET_EXCEEDED', 'FAILED'].includes(r.state) && <StuckRecoveryPanel id={id} r={r} onOpenChat={onOpenChat} onDone={reload} />}
-            {r.significance && (['COMPLETED', 'READY_FOR_EXPORT', 'REFUTED'].includes(r.state) || (r.state === 'WAITING_FOR_HUMAN' && w.waiting?.kind === 'approval')) && (
+            {r.significance && (['COMPLETED', 'READY_FOR_EXPORT', 'REFUTED', 'STAGNATED', 'PARTIAL_RESULT', 'BUDGET_EXCEEDED'].includes(r.state) || (r.state === 'WAITING_FOR_HUMAN' && w.waiting?.kind === 'approval')) && (
               <SignificanceCard s={r.significance} />
             )}
             {parked && w.waiting && (w.waiting.kind === 'approval' || (w.waiting.handoffs ?? []).length > 0) && <div className="mt-4 border-t border-line pt-4"><WaitingBar id={id} r={r} onDone={reload} /></div>}
@@ -427,6 +427,29 @@ function SignificanceCard({ s }: { s: any }) {
                 </li>
               );
             })}
+          </ul>
+        </div>
+      )}
+      {Array.isArray(s.provedPartialLemmas) && s.provedPartialLemmas.length > 0 && (
+        <div className="mt-3 rounded-[9px] border border-line bg-panel-2 p-3">
+          <div className="text-[11.5px] font-medium text-ink-3">{L('目前已证出的阶段性引理 / 充分条件', 'Partial lemmas / sufficient conditions proved so far')}</div>
+          <ul className="mt-2 space-y-1.5">
+            {s.provedPartialLemmas.map((l: any, idx: number) => (
+              <li key={idx} className="text-[12px] leading-relaxed text-ink-2">
+                <span className="mono mr-1.5 font-medium text-ink">{l.id}</span>
+                <Tex>{l.statement}</Tex>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {Array.isArray(s.discoveredBarriers) && s.discoveredBarriers.length > 0 && (
+        <div className="mt-3 rounded-[9px] border border-line bg-panel-2 p-3">
+          <div className="text-[11.5px] font-medium text-ink-3">{L('已探明的关键数学障碍', 'Discovered mathematical barriers')}</div>
+          <ul className="mt-2 list-disc space-y-1 pl-4 text-[12px] leading-relaxed text-ink-2">
+            {s.discoveredBarriers.map((b: string, idx: number) => (
+              <li key={idx}><Tex>{b}</Tex></li>
+            ))}
           </ul>
         </div>
       )}

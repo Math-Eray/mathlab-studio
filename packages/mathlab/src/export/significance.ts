@@ -34,6 +34,8 @@ export interface SignificanceAssessment {
   noveltyAudited: boolean;
   reclassification: string | null;
   theorems: TheoremNoveltySummary[];
+  provedPartialLemmas?: Array<{ id: string; statement: string }>;
+  discoveredBarriers?: string[];
 }
 
 const NOVEL_CLASSES = new Set(['NOVEL', 'POSSIBLY_NOVEL', 'NEW', 'ORIGINAL']);
@@ -99,23 +101,60 @@ export function assessSignificance(engine: ResearchEngine, id: string): Signific
   }
 
   if (!finalReviewPassed || !noveltyAudited) {
+    const candRow = engine.store.get<{ json: string }>('SELECT json FROM candidates WHERE research_id = ? ORDER BY rowid DESC LIMIT 1', id);
+    const cand = candRow ? (() => { try { return JSON.parse(candRow.json) as any; } catch { return null; } })() : null;
+    const provedPartialLemmas: Array<{ id: string; statement: string }> = Array.isArray(cand?.lemmas)
+      ? cand.lemmas
+        .filter((l: any) => String(l?.status ?? '').toLowerCase() === 'proved' && typeof l?.statement === 'string' && l.statement.trim().length > 10)
+        .slice(0, 6)
+        .map((l: any, idx: number) => ({ id: String(l.id ?? `L${idx + 1}`), statement: String(l.statement).trim().slice(0, 260) }))
+      : [];
+    const discoveredBarriers: string[] = Array.isArray(cand?.approachesTried)
+      ? cand.approachesTried
+        .filter((a: any) => a?.failed && typeof a?.outcome === 'string' && a.outcome.trim().length > 15)
+        .slice(0, 3)
+        .map((a: any) => String(a.outcome).trim().slice(0, 220))
+      : [];
+    const isStoppedPartial = ['STAGNATED', 'PARTIAL_RESULT', 'BUDGET_EXCEEDED'].includes(r.state);
     return {
       tier: 'D',
-      labelZh: 'D 级 · 阶段性草稿 / 未完成核查',
-      labelEn: 'Tier D · Draft / Unaudited',
-      headlineZh: !finalReviewPassed ? '尚未通过终审，目前属于阶段性研究草稿' : '已通过终审，但尚未完成原创性核查',
-      headlineEn: !finalReviewPassed ? 'Not yet passed final review — working draft' : 'Final review passed, awaiting novelty audit',
-      detailZh: !finalReviewPassed
-        ? '证明或论文尚未走完终审闭环，暂时无法评估最终发表含金量。'
-        : '数学推理已通过审稿，但还未对照文献库检查是否已被前人证明，不能判断原创度。',
-      detailEn: !finalReviewPassed
-        ? 'The proof/manuscript has not cleared final review yet, so significance cannot be certified.'
-        : 'The argument passed review, but has not been audited against the literature for originality.',
-      benchmarkZh: '当前定位：过程性草稿 / 半成品记录。',
-      benchmarkEn: 'Current standing: work-in-progress draft.',
-      nextStepZh: !finalReviewPassed ? '先补齐剩余审稿缺口并跑完终审。' : '运行原创性审核（Novelty Audit）确认哪些结论是新的。',
-      nextStepEn: !finalReviewPassed ? 'Close remaining review issues and complete final review.' : 'Run the novelty audit to separate known vs. new claims.',
+      labelZh: isStoppedPartial ? 'D 级 · 主定理未证出（仅有阶段性部分成果）' : 'D 级 · 阶段性草稿 / 未完成核查',
+      labelEn: isStoppedPartial ? 'Tier D · Main Theorem Unproved (Partial Progress Only)' : 'Tier D · Draft / Unaudited',
+      headlineZh: isStoppedPartial
+        ? (provedPartialLemmas.length
+          ? `主命题尚未证出，但已证出 ${provedPartialLemmas.length} 条局部引理/充分条件${discoveredBarriers.length ? `，并定位了 ${discoveredBarriers.length} 处关键障碍` : ''}`
+          : '主命题尚未证出，目前停留在探索与障碍排查阶段')
+        : (!finalReviewPassed ? '尚未通过终审，目前属于阶段性研究草稿' : '已通过终审，但尚未完成原创性核查'),
+      headlineEn: isStoppedPartial
+        ? (provedPartialLemmas.length
+          ? `Main conjecture not proved yet, but ${provedPartialLemmas.length} partial lemma(s)/sufficient conditions were proved`
+          : 'Main conjecture not proved yet; currently exploratory partial progress')
+        : (!finalReviewPassed ? 'Not yet passed final review — working draft' : 'Final review passed, awaiting novelty audit'),
+      detailZh: isStoppedPartial
+        ? '不能作为原猜想的完整证明发表；已证出的局部引理与障碍分析可作为科研笔记存档，本身通常不足以直接投稿，除非从中提炼出一个独立且前人未覆盖的子定理重新立项。'
+        : (!finalReviewPassed
+          ? '证明或论文尚未走完终审闭环，暂时无法评估最终发表含金量。'
+          : '数学推理已通过审稿，但还未对照文献库检查是否已被前人证明，不能判断原创度。'),
+      detailEn: isStoppedPartial
+        ? 'Cannot be published as a proof of the original conjecture. Proved partial lemmas and barriers are useful research notes, but typically need to be reframed as a standalone narrowed theorem and audited before publication.'
+        : (!finalReviewPassed
+          ? 'The proof/manuscript has not cleared final review yet, so significance cannot be certified.'
+          : 'The argument passed review, but has not been audited against the literature for originality.'),
+      benchmarkZh: isStoppedPartial
+        ? '能不能发表：目前不能直接发表（主定理未证出，且局部引理未做独立原创性核查与 Lean 验证）。适合先存 Git 作为科研笔记或下一步收窄命题的跳板。'
+        : '当前定位：过程性草稿 / 半成品记录。',
+      benchmarkEn: isStoppedPartial
+        ? 'Publishability: Not publishable as-is (main theorem unproved; partial lemmas unaudited). Archive to Git or spin off a narrowed subproblem.'
+        : 'Current standing: work-in-progress draft.',
+      nextStepZh: isStoppedPartial
+        ? '如果已经连续多轮卡在主定理核心，不建议继续盲目点拆小目标烧额度；建议先存 Git 止损，再挑一条有价值的局部条件或子类另开新研究（把新命题设为可完整证完的定理）。'
+        : (!finalReviewPassed ? '先补齐剩余审稿缺口并跑完终审。' : '运行原创性审核（Novelty Audit）确认哪些结论是新的。'),
+      nextStepEn: isStoppedPartial
+        ? 'If stuck for multiple rounds on a hard open conjecture, archive to Git and spin off a narrowed, provable subproblem as a new study.'
+        : (!finalReviewPassed ? 'Close remaining review issues and complete final review.' : 'Run the novelty audit to separate known vs. new claims.'),
       formalVerified, finalReviewPassed, noveltyAudited, reclassification, theorems,
+      provedPartialLemmas,
+      discoveredBarriers,
     };
   }
 
@@ -216,6 +255,14 @@ export function renderSignificanceMarkdown(s: SignificanceAssessment): string {
     for (const t of s.theorems) {
       lines.push(`- **${t.claimId}** — \`${t.classification}\`${t.methodNovelty ? ` · ${t.methodNovelty}` : ''}`);
     }
+  }
+  if (s.provedPartialLemmas?.length) {
+    lines.push('', '### Partial results proved so far (目前已证出的阶段性引理)', '');
+    for (const l of s.provedPartialLemmas) lines.push(`- **${l.id}**: ${l.statement}`);
+  }
+  if (s.discoveredBarriers?.length) {
+    lines.push('', '### Discovered mathematical barriers (已探明的主要障碍)', '');
+    for (const b of s.discoveredBarriers) lines.push(`- ${b}`);
   }
   return lines.join('\n');
 }

@@ -193,8 +193,9 @@ export function mountStudyRoutes(api: Hono, engine: ResearchEngine): StudyChat {
       const majors = openIssues.filter((i) => i.severity === 'MAJOR').length;
       const missingPaperIssue = topBlocking.find((i) => /obtain the actual text|read.*paper|arXiv:\d{4}\.\d+|transcribe.*formula|bibliographic|verify it from the paper/i.test(`${i.description} ${i.required_repair}`));
       const coreUnproved = topBlocking.some(
-        (i) => i.severity === 'CRITICAL' && /original statement.*not proved|not a proof of the frozen statement|main (?:theorem|claim|result).*(?:not proved|unproved)|unresolvedobligations|no counterexample is given|only unconditional upper bound/i.test(`${i.location} ${i.description}`),
+        (i) => i.severity === 'CRITICAL' && /original statement.*not proved|not a proof of the frozen statement|main (?:theorem|claim|result).*(?:not proved|unproved)|unresolvedobligations|no counterexample is given|only unconditional upper bound|does not prove the frozen statement/i.test(`${i.location} ${i.description}`),
       );
+      const stopLoss = coreUnproved && ((w.round ?? 1) >= 3 || (w.repairAttempts ?? 0) >= 6);
       const repairExhausted = (w.repairAttempts ?? 0) >= 4 || (r.state === 'STAGNATED' && (w.repairAttempts ?? 0) >= 2);
       if (missingPaperIssue) {
         const arxiv = /arXiv:\d{4}\.\d+(?:v\d+)?/i.exec(`${missingPaperIssue.description} ${missingPaperIssue.required_repair}`)?.[0];
@@ -227,7 +228,7 @@ export function mountStudyRoutes(api: Hono, engine: ResearchEngine): StudyChat {
         });
       }
       if (w.selectedCandidate) {
-        const recFresh = !missingPaperIssue && !options.some((o) => o.recommended) && (coreUnproved || repairExhausted || r.state === 'STAGNATED') && (w.round ?? 1) < 2;
+        const recFresh = !missingPaperIssue && !stopLoss && !options.some((o) => o.recommended) && (coreUnproved || repairExhausted || r.state === 'STAGNATED') && (w.round ?? 1) < 2;
         options.push({
           id: 'fresh_prove',
           badge: recFresh ? '最推荐 · 换新思路' : '换思路',
@@ -247,7 +248,7 @@ export function mountStudyRoutes(api: Hono, engine: ResearchEngine): StudyChat {
         });
       }
       if (r.state === 'PARTIAL_RESULT' || openIssues.length > 0) {
-        const recPlan = !missingPaperIssue && !options.some((o) => o.recommended) && (coreUnproved || repairExhausted || r.state === 'STAGNATED');
+        const recPlan = !missingPaperIssue && !stopLoss && !options.some((o) => o.recommended) && (coreUnproved || repairExhausted || r.state === 'STAGNATED');
         options.push({
           id: 'replan',
           badge: recPlan ? '最推荐 · 拆小目标' : '拆小目标',
@@ -263,11 +264,13 @@ export function mountStudyRoutes(api: Hono, engine: ResearchEngine): StudyChat {
       options.sort((a, b) => Number(!!b.recommended) - Number(!!a.recommended));
       const best = options.find((o) => o.recommended);
       const locList = topBlocking.map((i) => i.location || i.category).join('、');
-      const diagnosis = best?.whyRecommended
-        ? `当前共 ${openIssues.length} 条未关闭审稿意见（${criticals} 致命 / ${majors} 主要${locList ? `，卡点：${locList}` : ''}）。建议优先选标「最推荐」的方案：${best.whyRecommended}`
-        : topBlocking.length
-          ? `当前共有 ${openIssues.length} 条未关闭审稿意见，最主要的卡点在 ${topBlocking.map((i) => i.location || i.category).join('、')}。你可以点下面任意一条直接填入指导，或者让 AI 深度分析更多破局方向。`
-          : `研究停在 ${r.state}（已修复 ${w.repairAttempts ?? 0} 次）。可以选一条下面的方向继续，或让 AI 深度分析下一步能做什么。`;
+      const diagnosis = stopLoss
+        ? `⚠️ 建议止损：已尝试 ${w.round ?? 1} 轮 / 修复 ${w.repairAttempts ?? 0} 次，主定理核心仍未证出（${criticals} 致命）。对这类高难开放猜想继续点「拆小目标」或重跑大概率只会空耗 token——建议先看下方「成果含金量评估」里的已证部分引理、打包存 Git，再把范围收窄成一个可完整证完的子命题另开新研究。`
+        : best?.whyRecommended
+          ? `当前共 ${openIssues.length} 条未关闭审稿意见（${criticals} 致命 / ${majors} 主要${locList ? `，卡点：${locList}` : ''}）。建议优先选标「最推荐」的方案：${best.whyRecommended}`
+          : topBlocking.length
+            ? `当前共有 ${openIssues.length} 条未关闭审稿意见，最主要的卡点在 ${topBlocking.map((i) => i.location || i.category).join('、')}。你可以点下面任意一条直接填入指导，或者让 AI 深度分析更多破局方向。`
+            : `研究停在 ${r.state}（已修复 ${w.repairAttempts ?? 0} 次）。可以选一条下面的方向继续，或让 AI 深度分析下一步能做什么。`;
       return c.json({ diagnosis, options });
     } catch (e) { return fail(c, e, 404); }
   });
