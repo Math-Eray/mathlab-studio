@@ -41,7 +41,12 @@ export function mountZenodoRoutes(api: Hono, engine: ResearchEngine) {
         const url = new URL(path, origin);
         if (url.origin !== origin || !url.pathname.startsWith('/api/') || url.username || url.password) throw new Error('Invalid Zenodo API URL.');
         const response = await fetch(url, { method, body: payload, redirect: 'error', signal: AbortSignal.timeout(120_000),
-          headers: { authorization: `Bearer ${token}`, 'content-type': type } });
+          headers: {
+            authorization: `Bearer ${token}`,
+            'content-type': type,
+            accept: 'application/json',
+            'user-agent': 'MathLabStudio/1.0 (https://github.com/Math-Eray/mathlab-studio)',
+          } });
         if (!response.ok) {
           const detail = await response.text().then((t) => {
             try { const j = JSON.parse(t) as { message?: string; errors?: Array<{ field?: string; message?: string }> }; return [j.message, ...(j.errors ?? []).map((e) => `${e.field ?? ''}: ${e.message ?? ''}`)].filter(Boolean).join('; '); }
